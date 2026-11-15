@@ -108,3 +108,65 @@ the 0.162.1 emitter SHA-256 is
 `f1efb61fb5227a2eb643033f1a95970d256f79d1973df9fc65880bcbba6d2754`.
 This is a source-supported correction with separate fixture and release checks,
 not proof of another native call.
+
+
+## 2026-11-15 exact-device review
+
+This review adds only the following Windows x64 identities; prior reviewed
+profiles and the separate acquisition catalog remain unchanged:
+
+| Runtime | Version | Executable SHA-256 |
+| --- | --- | --- |
+| Codex | 0.167.2 | `6f65c42e3769209976cce097a400720b5d877e1d24ec8bb6272bf0f02d5e0fd7` |
+| Claude Code | 2.1.323 | `5064e6e0572dca86257363ca04d48653eef20ef27f1bd04b504ed7199ed3fd13` |
+
+Installed Codex generated its schemas using an empty operational home. The
+structural comparison with 0.163.0 leaves `model/list`, `config/read`, thread-start
+parameters, token-usage notifications and warning notifications unchanged. New
+optional initialization capabilities, account variants, image/audio fields and
+error enums do not widen UCLI's admitted authentication, input or event paths.
+The [0.167.2 terminal emitter](https://github.com/openai/codex/blob/rust-v0.167.2/codex-rs/app-server/src/bespoke_event_handling.rs#L1402)
+and [final-message tracker](https://github.com/openai/codex/blob/rust-v0.167.2/codex-rs/app-server/src/thread_state.rs#L240)
+retain the singleton-summary contract described above. Unknown critical events
+still refuse completion; this review introduces no stream-parser exceptions.
+
+The [tagged feature declarations](https://github.com/openai/codex/blob/rust-v0.167.2/codex-rs/features/src/lib.rs)
+add startup plugin prefetch and optional shared MCP/runtime-agent behavior, and
+change tool-catalog defaults. This exact profile disables plugin prefetch, shared
+MCP connections and tool-list updates, early app-resource discovery, runtime-agent
+registration, agent-message wakeup, inherited subagent environments, incremental
+tool catalogs, deferred tool world state and inherited prediction tools. Effective
+configuration must confirm literal `false` for every override before a user turn.
+Async compaction remains disabled on both 0.163.0 and 0.167.2; 0.162.1 receives no
+unknown feature switch. Endpoint, native-account identity, executable hash,
+permissions and two-process configuration preflight remain independently checked.
+
+Claude's official [2.1.323 release manifest](https://downloads.claude.ai/claude-code-releases/2.1.323/manifest.json)
+matches the installed 367,634,080-byte file. Its detached signature verifies with
+the previously documented Anthropic signing fingerprint
+`31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`. Isolated native help and bounded installed
+program inspection retain safe-mode, explicit setting sources, strict empty MCP,
+tool controls, session identity, model and permission confirmation, and SDK
+initialization/catalog fields. The public
+[CLI reference](https://code.claude.com/docs/en/cli-reference) documents auth-status
+exit codes and configuration-directory metadata; the
+[SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript) describes
+initialization and supported-model metadata. No proprietary source is copied
+into this repository. Older Claude 2.1.299 and 2.1.304 bindings remain valid.
+
+A changed native executable does not silently replace an existing connection's
+execution pin. Only an explicit reuse/relink action can adopt a reviewed build
+after fresh same-account inspection. Ordinary cached listing and status refresh
+cannot establish that authorization. Unsupported versions now explain that the
+warning is UCLI adapter compatibility, not sign-out; signing in again cannot
+supply missing protocol support. Diagnostic display accepts only a bounded numeric
+version and platform, never a path, hash, account identity or native payload.
+
+Private evidence is retained under `.build/selection-login-20261115/`: exact
+native inventory, schema hashes and structural comparison, tagged source hashes,
+manifest verification, red/green regression receipts and separate zero-user-turn
+inspection receipts. The first GPG tooling attempts retained their path/socket
+errors; the isolated fingerprint and detached-signature checks subsequently
+succeeded. Offline fixtures, metadata inspection, and any later packaged user
+turn are separate evidence scopes. No newer version or additional platform
+inherits admission from this review.

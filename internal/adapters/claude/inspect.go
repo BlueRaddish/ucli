@@ -21,7 +21,7 @@ import (
 	"ucli.local/ucli/internal/runtimes"
 )
 
-const Version = "2.1.304"
+const Version = "2.1.323"
 
 type Model struct {
 	ID, Name, DefaultEffort string

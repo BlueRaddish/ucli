@@ -7,6 +7,8 @@ import (
 
 func TestReviewedNativeProfilesAreExactAndDoNotChangeAcquisition(t *testing.T) {
 	profiles := []struct{ id, version, digest string }{
+		{"codex", "0.167.2", "6f65c42e3769209976cce097a400720b5d877e1d24ec8bb6272bf0f02d5e0fd7"},
+		{"claude", "2.1.323", "5064e6e0572dca86257363ca04d48653eef20ef27f1bd04b504ed7199ed3fd13"},
 		{"codex", "0.162.1", "dd13bdb162a184fa04039488b234a8258ef9b76f84e926c505d5742b19249a6a"},
 		{"codex", "0.163.0", "2692c8c7bb2cf8b0aefe638741fc90236f4b824c59578ce84994f9de58200993"},
 		{"claude", "2.1.299", "295b49ec092f31a7de9c6ff286d9d8f120a4f029b9ad9a5ac0b12c35cbf4df2b"},

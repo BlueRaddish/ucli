@@ -39,7 +39,7 @@ func TestCodexNativeProbe(t *testing.T) {
 		receipt["failure"] = err.Error()
 		t.Fatal(err)
 	}
-	receipt["inspection"] = inspection
+	receipt["inspection"] = map[string]any{"auth_mode": inspection.AuthMode, "models": inspection.Models, "quota_available": inspection.QuotaAvailable, "identity_confirmed": inspection.Identity != ""}
 	if inspection.AuthMode != "chatgpt" {
 		t.Fatal("explicit probe requires signed-in ChatGPT connection")
 	}

@@ -20,8 +20,9 @@ import (
 	"ucli.local/ucli/internal/runtimes"
 )
 
-const reviewedSHA256 = "2692c8c7bb2cf8b0aefe638741fc90236f4b824c59578ce84994f9de58200993"
-const reviewedVersion = "codex-cli 0.163.0"
+const reviewedSHA256 = "6f65c42e3769209976cce097a400720b5d877e1d24ec8bb6272bf0f02d5e0fd7"
+const octoberSHA256 = "2692c8c7bb2cf8b0aefe638741fc90236f4b824c59578ce84994f9de58200993"
+const reviewedVersion = "codex-cli 0.167.2"
 
 type Model struct {
 	ID            string   `json:"id"`
@@ -51,7 +52,7 @@ func admissionError(message string) error {
 func validateBinding(b adapters.NativeBinding, executing bool) error {
 	_, reviewed := runtimes.ReviewedNativeVersion("codex", strings.TrimPrefix(b.Version, "codex-cli "), b.SHA256, runtime.GOOS, runtime.GOARCH)
 	if b.Runtime != "codex" || !reviewed {
-		return admissionError("This Codex build/platform has not been reviewed for native execution.")
+		return admissionError("Codex " + displayVersion(b.Version) + " on " + runtime.GOOS + "/" + runtime.GOARCH + " is not supported by this UCLI adapter yet. This is an app compatibility check, not a sign-out. Signing in again will not fix it; use the native Codex client until this build is supported.")
 	}
 	if (b.HomeMode != "existing" && b.HomeMode != "separate") || !filepath.IsAbs(b.Executable) || !filepath.IsAbs(b.Home) || strings.ContainsAny(b.Executable+b.Home, "\x00\r\n") || (b.AuthMode != "" && b.AuthMode != "chatgpt") || (executing && (b.AuthMode != "chatgpt" || !validID(b.ID) || len(b.Identity) != 64)) {
 		return admissionError("Codex needs an explicit native executable, home and verified ChatGPT connection.")
@@ -122,12 +123,23 @@ func nativeArgs(scratch, permission, homeMode string) []string {
 	return args
 }
 
-// 0.163.0 adds optional background model compaction. Keep it explicitly off in
-// this foreground-owned envelope without sending an unknown feature to 0.162.1.
+// These switches are version-specific so earlier reviewed binaries receive no
+// unknown features. 0.167.2 adds startup prefetch/shared connections and changes
+// tool-catalog defaults; this owner keeps those outside its execution envelope.
+func disabledProfileFeatures(b adapters.NativeBinding) []string {
+	switch b.SHA256 {
+	case octoberSHA256:
+		return []string{"async_compaction"}
+	case reviewedSHA256:
+		return []string{"async_compaction", "plugin_discovery_prefetch", "mcp_connection_sharing", "mcp_tool_list_changed", "apps_early_resource_discovery", "runtime_agent_instances", "wake_on_agent_messages", "subagent_thread_environments", "incremental_tools", "deferred_tool_world_state", "prediction_preserve_parent_tools"}
+	}
+	return nil
+}
+
 func boundNativeArgs(scratch, permission string, b adapters.NativeBinding) []string {
 	args := nativeArgs(scratch, permission, b.HomeMode)
-	if b.SHA256 == reviewedSHA256 {
-		args = append(args, "-c", "features.async_compaction=false")
+	for _, feature := range disabledProfileFeatures(b) {
+		args = append(args, "-c", "features."+feature+"=false")
 	}
 	return args
 }
@@ -136,7 +148,34 @@ func safeBoundNativeConfig(config map[string]json.RawMessage, permission string,
 	if !safeNativeConfig(config, permission, b.HomeMode) {
 		return false
 	}
-	return b.SHA256 != reviewedSHA256 || string(objectFields(config["features"])["async_compaction"]) == "false"
+	features := objectFields(config["features"])
+	for _, feature := range disabledProfileFeatures(b) {
+		if string(features[feature]) != "false" {
+			return false
+		}
+	}
+	return true
+}
+
+// A stored version is display data, not an authority. Reflect only a bounded
+// numeric release label; paths, private diagnostics and terminal controls stay out.
+func displayVersion(value string) string {
+	value = strings.TrimPrefix(value, "codex-cli ")
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 || len(value) > 32 {
+		return "(unknown version)"
+	}
+	for _, part := range parts {
+		if part == "" {
+			return "(unknown version)"
+		}
+		for _, c := range part {
+			if c < '0' || c > '9' {
+				return "(unknown version)"
+			}
+		}
+	}
+	return value
 }
 
 func nativeEnv(home, scratch string) []string {

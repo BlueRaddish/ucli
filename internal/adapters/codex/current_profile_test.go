@@ -8,7 +8,7 @@ import (
 
 func TestCurrentProfileDisablesAndChecksAsyncCompaction(t *testing.T) {
 	old := adapters.NativeBinding{SHA256: "dd13bdb162a184fa04039488b234a8258ef9b76f84e926c505d5742b19249a6a", HomeMode: "existing"}
-	current := adapters.NativeBinding{SHA256: reviewedSHA256, HomeMode: "existing"}
+	current := adapters.NativeBinding{SHA256: octoberSHA256, HomeMode: "existing"}
 	for _, permission := range []string{"read-only", "sandbox"} {
 		if strings.Contains(strings.Join(boundNativeArgs("scratch", permission, old), " "), "async_compaction") {
 			t.Fatal("new feature sent to old profile")
