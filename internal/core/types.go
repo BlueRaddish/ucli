@@ -58,6 +58,8 @@ type Model struct {
 	Efforts   []string `json:"efforts"`
 	Available bool     `json:"available"`
 	Reason    string   `json:"reason,omitempty"`
+	// Readiness describes cached catalog evidence, never execution admission.
+	Readiness string `json:"readiness,omitempty"`
 }
 type Account struct {
 	ID       string `json:"id"`

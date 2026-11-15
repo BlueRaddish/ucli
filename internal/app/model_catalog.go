@@ -85,30 +85,18 @@ func nativeCatalogModels(items []connections.Connection) []core.Model {
 		if item.Provider != "codex" && item.Provider != "claude" && item.Provider != "agy" {
 			continue
 		}
-		available := item.AuthState == "authenticated" && item.Identity != "" && item.SHA256 != "" &&
-			(item.Provider == "codex" && item.AuthMode == "chatgpt" || item.Provider == "claude" && item.AuthMode == "claude.ai")
-		reason := "Cached native catalog; fresh identity, version, model and permission checks are required before dispatch. Listing does not prove quota or entitlement."
-		if !available {
-			reason = "Account is not ready in UCLI. Check or connect its native sign-in; your current selection is kept."
-		}
-		if item.Provider == "agy" {
-			reason = "Native AGY catalog only. UCLI cannot execute this model or verify its account entitlement; use Antigravity itself."
-		}
 		for _, model := range item.Models {
 			id := universalModelID(item.Provider, model.ID)
 			var efforts []string
 			for _, effort := range nativePublicEfforts(item.Provider, model.Efforts) {
 				efforts = append(efforts, effort.Level)
 			}
-			modelAvailable, modelReason := available, reason
-			if limitation := nativeModelLimitation(item, model); limitation != "" {
-				modelAvailable, modelReason = false, limitation
-			}
-			entry := core.Model{ID: id, Label: model.Name, Runtime: item.Provider, Efforts: efforts, Available: modelAvailable, Reason: modelReason}
+			readiness, reason, available := nativeCatalogReadiness(item, model)
+			entry := core.Model{ID: id, Label: model.Name, Runtime: item.Provider, Efforts: efforts, Available: available, Reason: reason, Readiness: readiness}
 			if index, exists := indices[id]; exists {
-				// A signed-out connection must not hide the same model offered
-				// by an authenticated one. No account pin is changed here.
-				if modelAvailable && !result[index].Available {
+				// Catalog rows aggregate accounts; they never select or rebind one.
+				// Prefer a usable source, then a stable explicit recovery priority.
+				if preferCatalogReadiness(entry, result[index]) {
 					result[index] = entry
 				}
 				continue
@@ -120,24 +108,94 @@ func nativeCatalogModels(items []connections.Connection) []core.Model {
 	return result
 }
 
-func nativeModelLimitation(item connections.Connection, model connections.Model) string {
+// This cache-only classification does not inspect age, files, credentials or
+// provider entitlement. Available keeps its existing browsing semantics; fresh
+// identity, executable, model, effort and permission checks still own admission.
+func nativeCatalogReadiness(item connections.Connection, model connections.Model) (string, string, bool) {
+	if item.Provider == "agy" {
+		return "catalog-only", "Native AGY catalog only. UCLI cannot execute this model or verify its account entitlement; use Antigravity itself.", false
+	}
+	if item.AuthState == "identity-changed" {
+		return "identity-changed", "The native account no longer matches this saved connection. Unlink it and reconnect the intended account; your current selection is kept.", false
+	}
 	if item.Compatibility == "unknown" {
-		return "Native executable or catalog compatibility is unknown. Cached model and account references were kept; execution requires review."
+		status, reason := nativeModelRestriction(item, model)
+		return status, reason, false
+	}
+	if item.AuthState == "signed-out" {
+		return "sign-in-required", "The native client was signed out at the last check. Sign in through the provider, then check this connection; your current selection is kept.", false
+	}
+	if item.AuthState != "authenticated" || item.Identity == "" || item.SHA256 == "" ||
+		!(item.Provider == "codex" && item.AuthMode == "chatgpt" || item.Provider == "claude" && item.AuthMode == "claude.ai") {
+		return "check-required", "This account has not been verified for UCLI. Check the existing native sign-in first; a new sign-in may not be needed. Your current selection is kept.", false
+	}
+	if status, reason := nativeModelRestriction(item, model); status != "" {
+		return status, reason, false
+	}
+	return "cached-ready", "Cached native catalog; fresh identity, version, model and permission checks are required before dispatch. Listing does not prove quota or entitlement.", true
+}
+
+func preferCatalogReadiness(candidate, current core.Model) bool {
+	if candidate.Available != current.Available {
+		return candidate.Available
+	}
+	if candidate.Available {
+		return false
+	}
+	// Prefer a directly actionable source over an unsupported installation. The
+	// order is independent of connection iteration; no account pin is implied.
+	priority := func(status string) int {
+		switch status {
+		case "catalog-refresh-required":
+			return 0
+		case "sign-in-required":
+			return 1
+		case "check-required":
+			return 2
+		case "identity-changed":
+			return 3
+		case "compatibility-unknown":
+			return 4
+		case "effort-unknown":
+			return 5
+		case "fixed-effort":
+			return 6
+		case "native-unavailable":
+			return 7
+		case "catalog-only":
+			return 8
+		default:
+			return 9
+		}
+	}
+	return priority(candidate.Readiness) < priority(current.Readiness)
+}
+
+func nativeModelLimitation(item connections.Connection, model connections.Model) string {
+	_, reason := nativeModelRestriction(item, model)
+	return reason
+}
+
+// Shared with route construction: these are the existing model restrictions,
+// with a machine-readable presentation key added alongside each original reason.
+func nativeModelRestriction(item connections.Connection, model connections.Model) (string, string) {
+	if item.Compatibility == "unknown" {
+		return "compatibility-unknown", "Native executable or catalog compatibility is unknown. Cached model and account references were kept; execution requires review."
 	}
 	if model.Unavailable {
-		return "The native CLI marks this model unavailable. No entitlement or quota is inferred from its listing."
+		return "native-unavailable", "The native CLI marks this model unavailable. No entitlement or quota is inferred from its listing."
 	}
 	if item.Provider != "claude" {
-		return ""
+		return "", ""
 	}
 	if model.ResolvedID == "" {
-		return "Native model resolution is unverified. Refresh its catalog before using this model; no alias prefix is assumed."
+		return "catalog-refresh-required", "Native model resolution is unverified. Refresh its catalog before using this model; no alias prefix is assumed."
 	}
 	if model.EffortState == "unsupported" {
-		return "This model reports fixed effort. UCLI currently requires a model with explicit effort choices; no effort setting was invented."
+		return "fixed-effort", "This model reports fixed effort. UCLI currently requires a model with explicit effort choices; no effort setting was invented."
 	}
 	if model.EffortState != "supported" || len(nativePublicEfforts(item.Provider, model.Efforts)) == 0 {
-		return "Native effort capabilities are unknown or not mapped. Refresh its catalog; explicit effort will not be lowered."
+		return "effort-unknown", "Native effort capabilities are unknown or not mapped. Refresh its catalog; explicit effort will not be lowered."
 	}
-	return ""
+	return "", ""
 }
