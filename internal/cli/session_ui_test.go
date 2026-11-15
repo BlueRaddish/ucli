@@ -56,6 +56,7 @@ func TestSessionUIProgressUsesObservedBoundariesAndSavedOutcome(t *testing.T) {
 
 func TestSessionUIInspectorOpensDuringPreparationWithoutSubmitting(t *testing.T) {
 	u, p := shellHarness(t, 80, 24, false)
+	p.Send(tea.KeyPressMsg{Code: tea.KeyF2}) // Explicit click navigation.
 	composer := terminalFrame{Lines: []terminalLine{{Text: "> Keep this unsent"}, {Text: composerHint(80)}}, CursorRow: 0, CursorCol: 10}
 	_ = u.paintComposer(composer)
 	p.Send(terminalJobMsg{TaskID: "task_one", Title: "Example task", Model: "claude/example", Phase: jobPreparing})
@@ -115,6 +116,7 @@ func TestSessionUIFooterPlacesSettingsBelowInputInBothPalettes(t *testing.T) {
 
 func TestSessionUIClickTargetsAreVisibleAndScoped(t *testing.T) {
 	u, p := shellHarness(t, 80, 24, false)
+	p.Send(tea.KeyPressMsg{Code: tea.KeyF2}) // Explicit click navigation.
 	_ = u.paintComposer(terminalFrame{Lines: []terminalLine{{Text: "> "}, {Text: composerHint(80)}}, CursorRow: 0})
 	p.Send(tea.MouseClickMsg{X: 1, Y: 23, Button: tea.MouseLeft})
 	e, err := u.next(context.Background())

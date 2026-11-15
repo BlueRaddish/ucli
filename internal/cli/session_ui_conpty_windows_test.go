@@ -34,7 +34,7 @@ func TestPackagedConPTYSessionUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := startConPTYOptions(t, binary, home, cwd, false, "--no-motion", "--ascii")
+	p := startConPTYOptions(t, binary, home, cwd, false, "--no-motion", "--ascii", "--mouse")
 	awaitShellFrame(t, p, p.resizes, "session-ui-restored", func(f shellCapturedFrame) bool {
 		return len(f.Rows) == 24 && strings.Contains(strings.Join(f.Rows, "\n"), "Review this local example.") && strings.Contains(f.Rows[23], "? shortcuts")
 	})
@@ -110,7 +110,7 @@ func TestPackagedConPTYWorkflowDemo(t *testing.T) {
 	}
 	t.Setenv("TERM", "xterm-256color")
 	home, cwd := t.TempDir(), t.TempDir()
-	p := startConPTYInvocation(t, binary, home, cwd, false, false, false, "--no-motion", "--ascii", "workflow", "view", file)
+	p := startConPTYInvocation(t, binary, home, cwd, false, false, false, "--no-motion", "--ascii", "--mouse", "workflow", "view", file)
 	p.awaitVisible(t, 0, "Plan · not executed")
 	p.resize(t, 120, 30)
 	frame := awaitShellFrame(t, p, p.resizes, "workflow-demo-plan", func(f shellCapturedFrame) bool {

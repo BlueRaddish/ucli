@@ -486,6 +486,9 @@ func (m terminalModel) shellFrame(width, height int) terminalFrame {
 	lines = append(lines, popup...)
 	if budget.notice > 0 {
 		notice := m.mascotNotice(width)
+		if m.mouseFeedback != "" {
+			notice = terminalLine{Text: m.mouseFeedback, Tone: toneInfo}
+		}
 		if !m.interruptUntil.IsZero() {
 			notice = m.interruptNotice(width)
 		}
@@ -533,7 +536,7 @@ func (m terminalModel) shellView(width, height int) tea.View {
 	}
 	view := tea.NewView(strings.Join(rendered, "\n"))
 	view.AltScreen = true
-	if !m.mouseDisabled {
+	if m.mouseEnabled {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	if frame.CursorRow >= 0 && frame.CursorRow < height {

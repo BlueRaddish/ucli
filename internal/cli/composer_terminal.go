@@ -209,7 +209,7 @@ func composerActions() []choice {
 		{"/workflow", "Workflow - inspect a plan and its steps"},
 		{"/voice", "Voice - dictate into this prompt"},
 		{"/result", "Results - read saved responses"},
-		{"/help", "All shortcuts - Enter sends; Alt+Enter newline; Shift+drag copies; F2 mouse on/off; / commands"},
+		{"/help", "All shortcuts - Enter sends; Alt+Enter newline; Drag selects text; F2 toggles clicks; / commands"},
 	}
 }
 

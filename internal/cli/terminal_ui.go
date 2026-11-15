@@ -110,7 +110,8 @@ type terminalModel struct {
 	jobs                terminalJobs
 	jobInspector        bool
 	jobScroll           int
-	mouseDisabled       bool
+	mouseEnabled        bool
+	mouseFeedback       string
 }
 
 func (m terminalModel) Init() tea.Cmd {
@@ -200,6 +201,7 @@ func (m terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.frame = terminalFrame(value)
 		}
 	case terminalNoticeMsg:
+		m.mouseFeedback = ""
 		if value.Kind == toneError || value.Kind == toneWarning || m.mascot.id == "wave" || m.mascot.id == "done" {
 			m.stopMascot()
 		}
@@ -233,6 +235,7 @@ func (m terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.height.Store(int64(max(1, value.Height)))
 		event, emit = keyEvent{kind: keyResize}, true
 	case tea.PasteMsg:
+		m.mouseFeedback = ""
 		m.clearInterruptConfirmation()
 		if m.jobInspector {
 			return m, nil // A read-only overlay cannot paste into its hidden draft.
@@ -243,8 +246,14 @@ func (m terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		event, emit = keyEvent{kind: keyPaste, text: value.Content}, true
 	case tea.KeyPressMsg:
+		m.mouseFeedback = ""
 		if value.Keystroke() == "f2" && m.shell.enabled {
-			m.mouseDisabled = !m.mouseDisabled
+			m.clearInterruptConfirmation()
+			m.mouseEnabled = !m.mouseEnabled
+			m.mouseFeedback = "Mouse off · drag to select text"
+			if m.mouseEnabled {
+				m.mouseFeedback = "Mouse on · F2 for text selection"
+			}
 			return m, nil
 		}
 		if value.Keystroke() == "f3" && m.shell.enabled {
@@ -380,7 +389,7 @@ func newTerminalUI(in io.Reader, out io.Writer, interrupt context.CancelFunc, co
 	if len(options) > 0 {
 		configured = options[0]
 	}
-	program := tea.NewProgram(terminalModel{ui: u, color: color, options: configured, mouseDisabled: configured.NoMouse, frame: terminalFrame{CursorRow: -1}}, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithoutSignalHandler(), tea.WithFPS(60))
+	program := tea.NewProgram(terminalModel{ui: u, color: color, options: configured, mouseEnabled: configured.Mouse && !configured.NoMouse, frame: terminalFrame{CursorRow: -1}}, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithoutSignalHandler(), tea.WithFPS(60))
 	u.program = program
 	go func() {
 		_, err := program.Run()

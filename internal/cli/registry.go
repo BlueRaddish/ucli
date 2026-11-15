@@ -23,7 +23,8 @@ var flags = []flagSpec{
 	{"plain", "", "", "use static text without color"},
 	{"no-color", "", "", "disable color; keep terminal keyboard navigation"},
 	{"no-motion", "", "", "keep terminal cats static; retain keyboard navigation"},
-	{"no-mouse", "", "", "disable terminal clicks; F2 toggles while open"},
+	{"mouse", "", "", "enable terminal clicks; F2 returns to text selection"},
+	{"no-mouse", "", "", "keep native text selection (default); F2 toggles clicks"},
 	{"ascii", "", "", "use ASCII cat artwork in the rich terminal"},
 	{"model", "", "MODEL", "choose a model (new task default: auto)"},
 	{"effort", "", "EFFORT", "choose auto|low|medium|high|max (new task: auto)"},
@@ -241,6 +242,9 @@ func parse(args []string) (invocation, error) {
 	}
 	if p.help || p.version {
 		return p, nil
+	}
+	if p.set["mouse"] && p.set["no-mouse"] {
+		return p, usageError("choose --mouse or --no-mouse, not both")
 	}
 	if p.pageLimit < 1 || p.pageLimit > 100 {
 		return p, usageError("--limit must be between 1 and 100")

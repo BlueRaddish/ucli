@@ -101,7 +101,7 @@ func (m *terminalModel) activate(action string) {
 }
 
 func (m *terminalModel) click(mouse tea.MouseClickMsg) {
-	if m.mouseDisabled || mouse.Button != tea.MouseLeft || mouse.Mod&tea.ModShift != 0 {
+	if !m.mouseEnabled || mouse.Button != tea.MouseLeft || mouse.Mod&tea.ModShift != 0 {
 		return
 	}
 	width, height := int(m.ui.width.Load()), int(m.ui.height.Load())
@@ -142,7 +142,7 @@ func (m *terminalModel) inspectKey(event keyEvent) bool {
 }
 
 func (m *terminalModel) wheel(mouse tea.MouseWheelMsg) {
-	if m.mouseDisabled || mouse.Mod&tea.ModShift != 0 {
+	if !m.mouseEnabled || mouse.Mod&tea.ModShift != 0 {
 		return
 	}
 	direction := -3
