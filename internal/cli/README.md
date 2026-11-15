@@ -76,14 +76,7 @@ synthesized tool-event groups. Job progress uses the stable row described below.
 Other transient status appears in the notice row, while warnings and errors remain
 retained in the transcript.
 
-When the latest retained prompt heading scrolls above the viewport body, `Latest prompt`
-(`Ctrl+Up`) reveals it, pauses auto-following, and leaves the composer intact. `PageUp`
-and `PageDown` preserve source-text anchors across incoming output and terminal resizes,
-while `Latest output` (`Ctrl+End`) resumes following. Open menus capture keyboard input.
-Visible controls and choices accept pointer input: mouse reporting is enabled by
-default, `F2` toggles it, and `--no-mouse` starts with it disabled for native terminal
-text selection. Shift-drag selection remains available where the terminal supports
-bypassing mouse reporting, and keyboard navigation remains complete.
+When the latest retained prompt heading scrolls above the viewport body, `Latest prompt` (`Ctrl+Up`) reveals it, pauses auto-following, and leaves the composer intact. `PageUp` and `PageDown` preserve source-text anchors across incoming output and terminal resizes, while `Latest output` (`Ctrl+End`) resumes following. Open menus capture keyboard input, and all keyboard controls remain complete. By default, UCLI starts with mouse reporting off so ordinary drag selection belongs to the terminal, with no UCLI clipboard integration or automatic copying added. Passing `--mouse` explicitly enables clickable controls and choices, whereas `--no-mouse` explicitly selects terminal text selection; passing `--mouse` with `--no-mouse` is rejected. Pressing `F2` toggles click reporting on or off and shows mode feedback. When click reporting is on, Shift-drag may bypass it where the terminal supports it.
 
 Replies and system messages use a two-cell reading gutter with separate speaker captions
 and inter-message spacing. Prose wraps at word boundaries, while literal paragraphs,
@@ -118,7 +111,7 @@ In the rich editor, `Enter` sends one nonempty composition without repeated auto
 
 During idle editing or active rich operations, the first `Ctrl+C` shows a two-second confirmation notice without canceling work or erasing text. A second `Ctrl+C` within that window confirms interruption or exit while keeping processed unsent text; typing or pressing `Esc` disarms the notice, and timeout restores the latest notice. Noninteractive `SIGINT` still cancels immediately. Interruption does not prove remote cancellation. Uncertain native outcomes retain their guard, with no automatic retry or resume.
 
-The `/models` view leads with friendly names rather than raw model IDs and keeps model, account, effort, and permission pins independent. Setup, info, cancel, and refresh actions never silently alter any pin. In interactive `/login`, the default Use account already signed in on this computer option only checks and reuses local state, while a separate Sign in action starts a supported native browser or device flow. Binary installation, cached sign-in, version compatibility, and execution support are tracked separately—authentication or catalog data never proves entitlement or execution—with plain-English next steps, AGY models shown as unavailable, and GitHub as identity-only.
+The `/models` view leads with friendly names rather than raw model IDs, browsing cache-only from CLI to model to effort while keeping model, account, effort, and permission pins independent. Setup, info, cancel, and refresh actions never silently alter any pin. Summaries separate last-known sign-in, app support, and saved model count. In interactive `/login`, `Use existing account` explicitly checks app support and current native sign-in and refreshes models without starting browser or device sign-in; for a saved connection it uses that exact saved native profile and account and may adopt only a reviewed update. A separate `Sign in` action begins supported browser or device steps only if needed. Because an unreviewed native version is a UCLI support problem, signing in again does not fix it. AGY remains catalog-only and GitHub is identity-only.
 
 Running `/sessions` opens a read-only overview where you can inspect session details and choose Back while keeping your search query, focus, active draft, pins, and revision across refreshes. It displays recorded task and attempt status plus a bounded saved event and output feed; a recorded running status does not prove the owner process is still alive, and unknown outcomes stay unknown. The view never runs task graphs or dependencies, dispatches, switches the active task, cancels, detaches, resumes natively, or recovers uncertain work. Use `/tasks` to open earlier work for follow-up, where native follow-ups start fresh sessions using only your new input without automatic conversation handoff.
 

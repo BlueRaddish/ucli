@@ -3,16 +3,15 @@
 This experimental slice connects native accounts through one UCLI vocabulary.
 Credentials remain with the native clients. A connection is a pinned executable,
 native home and opaque account fingerprint; it is not a copied credential store.
-Reviewed Windows x64 profiles cover Codex 0.162.1/0.163.0 and Claude Code
-2.1.299/2.1.304. Other native hosts remain unverified; Codex explicitly refuses
-other hosts and Darwin owned-process launch is disabled. See the final verification
-receipt for live results. The [installed continuation](verification.md)
-passed account linking and packaged checks. As of that October 18 checkpoint,
-no successful native AI response had been confirmed. Its final Codex sandbox read
-ended unknown on an unsupported execution
-notification. On the verification machine, Claude was signed out when checked on
-2026-10-18; check your own native status with `ucli accounts status`. Native execution
-remains experimental.
+Reviewed exact Windows x64 builds are listed in the
+[native profile reference](../internal/runtimes/protocol-profiles.md). A native
+updater can install a newer build before UCLI supports it. That is an app
+compatibility problem; it does not mean your account is signed out, and signing
+in again does not fix it. Other native hosts remain unverified; Codex explicitly
+refuses other hosts and Darwin owned-process launch is disabled. Consult a fresh
+verification receipt for live results; a supported profile or saved model list
+does not prove your account can run every model. Native execution remains
+experimental.
 
 ## Everyday loop
 
@@ -29,8 +28,13 @@ ucli run --account personal --permission sandbox "Inspect this project's failing
 
 Bare `login` opens a provider selector in a terminal. In the prompt, Tab → Connect
 account or `/login` opens the same path while preserving composition and settings.
-Checking existing sign-in shows progress immediately. An authenticated account is
-reused. A supported signed-out account can start its native browser/device flow;
+Choose **Use existing account** to check app support and current native sign-in
+and refresh models without starting browser sign-in. One saved connection uses
+its exact native profile; multiple saved connections offer a choice. The result
+separates last-known sign-in, app support and saved model count. The model setup
+screen offers this same action, including the reviewed same-account update check.
+Choose **Sign in** separately when a supported native client is signed out. It
+can then start its native browser/device flow;
 the link and code stay visible together. Escape cancels the connection operation
 and returns to the draft. Ctrl+C retains the session's ordinary exit behavior.
 Cleanup must finish before another operation. Native authentication may already

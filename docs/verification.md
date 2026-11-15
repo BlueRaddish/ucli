@@ -4,6 +4,33 @@ Run checks that exercise the behavior being changed. A build proves compilation;
 it does not prove a provider account, permission boundary, remote cancellation or
 human workflow. Keep failed and skipped checks visible in a pull request.
 
+## Text selection and connection readiness - November 15
+
+The default rich shell must leave ordinary drag gestures to the terminal. Mouse
+capture is an explicit `--mouse` or F2 choice; F2 must release it again without
+changing a draft, caret, retained diagnostic or account/model/permission pins.
+Run `TestTerminalMouse` and the protocol parser regression, then the fresh
+packaged `TestPackagedConPTYMouseSelectionDefaultAndToggle` with the ConPTY setup
+below. It checks emitted capture modes, actual opt-in clicks, keyboard parity,
+release on shutdown and zero submitted attempts. This does not operate a physical
+terminal's selection or read/change the clipboard.
+
+`TestLogin`, `TestChosenLoginCheck`, `TestModelConnectionCheck`, and
+`TestModelReadiness` cover cache-only provider/status browsing, choosing an exact
+saved profile, multi-profile Back/cancel, app support versus sign-in, concrete
+blocked-model labels, and the shared explicit check action. A Check must never
+fall through to browser sign-in, and an aggregate model label must never enable
+an unavailable route or substitute a separately pinned account. Run those tests
+in `./internal/cli ./internal/app` before the full build route. Run the full
+packaged family before installation.
+
+Native profile fixtures and exact-build source/schema review are separate from
+real account checks. For a device repair, retain a redacted zero-user-turn link
+and model-list result through the packaged UCLI entrypoint; never copy native
+credential stores or account identities into proof. Any real request needs its
+own bounded opt-in and matching native terminal receipt. A refreshed connection,
+model catalog, or passing fixture is not a successful inference result.
+
 ## Session readability and navigation - October 30
 
 The targeted route below checks indented, word-wrapped transcript blocks;
@@ -100,8 +127,13 @@ tail; `PageUp` pauses following. Incoming fragments and resize retain a source
 anchor rather than a tail-relative row count. Pruned source or wrapped rows must
 disclose omission and remove unavailable prompt targets. Verify the independent
 64 KiB source, 400-record and 600-wrapped-row bounds, including newline-heavy
-output and a single oversized record. Mouse reporting supports visible targets;
-F2 or `--no-mouse` restores native terminal selection. Visible transcript history
+output and a single oversized record. Mouse reporting is off by default;
+`--mouse` or F2 opts into visible targets, and F2 releases reporting again.
+`TestTerminalMouse` checks defaults, explicit flags, feedback and preserved input;
+`TestPackagedConPTYMouseSelectionDefaultAndToggle` consumes the actual packaged
+mode transitions and keyboard/click navigation without modifying a saved draft.
+These checks prove emitted protocol ownership, not physical drag or clipboard
+operation. Physical selection still depends on the terminal host. Visible transcript history
 does not imply native provider memory; the
 current native-context limitation must remain visible.
 

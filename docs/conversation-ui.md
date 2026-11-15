@@ -47,11 +47,13 @@ action menu with an ordinary draft must navigate without submitting that draft.
 Escape returns one level. Selection preview is separate from a committed model,
 account, effort or permission pin. Cancel preserves every independent pin.
 
-The rich terminal supports clicks on visible controls and menu choices. Shift-drag
-retains the terminal's copy gesture where supported; F2 disables mouse reporting
-for native selection. F2 can enable it again. A browser mockup's clickable controls
-do not establish terminal mouse or copy behavior. Keep every core action available
-by keyboard. `NO_COLOR` retains
+The rich terminal leaves mouse reporting off by default, so ordinary drag uses
+the terminal's native text selection and copy controls. `--mouse` or F2 opts into
+clicking visible controls and menu choices; F2 switches back to text selection,
+with a visible mode notice. `--no-mouse` explicitly keeps the default. In click
+mode, Shift-drag may bypass capture where the host supports it. Every core action
+also has a keyboard path. Packaged protocol checks do not establish physical
+selection or clipboard behavior for every terminal host. `NO_COLOR` retains
 the same geometry and role labels; reduced motion changes no logical state.
 
 ## Model and permission selection - October 28
@@ -135,6 +137,25 @@ escape terminal control characters, and retain literal durable text for copying
 or inspecting outside the bounded view.
 
 ## Native catalogs and session boundaries
+
+Catalog rows explain why a saved model cannot be selected: an account check,
+sign-in, changed identity, app compatibility, model-list refresh, native disabled
+state, fixed/unknown effort, or catalog-only integration. Keep the reason near
+the model; a generic "not ready" label does not explain a recovery action. The
+optional model JSON `readiness` field is presentation metadata. `available`
+still controls selection, and fresh native checks still control execution.
+Neither a saved model nor an aggregate across accounts proves a separately
+pinned account is usable.
+
+Connect shows saved sign-in status, app support, and the saved model count
+separately. Choosing a provider with one saved connection checks that exact
+profile; multiple saved connections require an explicit choice. `Use existing
+account` checks app support and native sign-in and refreshes models without a
+browser/device flow. This explicit action may adopt a reviewed native update
+only after the same-account checks. The model setup screen uses this same
+reconnection path. Ordinary `accounts status` remains observational. An
+unreviewed native build is a UCLI support issue, and signing in again does not
+grant compatibility. Keep browser/device `Sign in` separate.
 
 Browse cached model metadata without starting a native process or downloading
 anything. Refresh is explicit and bounded. Prefer native structured discovery,
