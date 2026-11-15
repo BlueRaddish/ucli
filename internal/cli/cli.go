@@ -336,13 +336,10 @@ func routeText(route core.Route) string {
 func showModels(models []core.Model, o *output) {
 	_ = o.text("Models (local catalog; availability is not a live provider check)\n")
 	for _, m := range models {
-		status := "unavailable"
-		if m.Available {
-			status = "available"
-		}
+		status := modelReadinessLabel(m)
 		_ = o.text(fmt.Sprintf("  %s | %s | runtime %s | effort %s\n    %s; %s\n", m.ID, m.Label, m.Runtime, modelEfforts(m), status, m.Reason))
 	}
-	_ = o.text("Choose with ucli run --demo --model MODEL PROMPT; simulation or native echo only, no AI\n")
+	_ = o.text("Choose in /models, or use ucli run --model MODEL PROMPT. Use ucli login to check a native account; --demo runs local simulations.\n")
 }
 
 func modelEfforts(model core.Model) string {

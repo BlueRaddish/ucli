@@ -15,14 +15,25 @@ type loginCache interface {
 }
 
 type loginPresentation struct {
-	provider, label, status, next, details string
+	provider, label, status, support, models, next, details string
 }
 
 func presentConnection(item connections.Connection) loginPresentation {
 	view := loginPresentation{provider: item.Provider, label: inlineText(item.Label), status: authenticationLabel(item.AuthState)}
+	view.support = "not checked"
+	view.models = fmt.Sprintf("%d saved model names; this is not a live availability check", len(item.Models))
+	if item.Compatibility == "reviewed" {
+		view.support = "reviewed at last check"
+		if item.Version != "" {
+			view.support += " (" + providerName(item.Provider) + " " + inlineText(item.Version) + ")"
+		}
+	}
 	switch item.AuthState {
 	case "authenticated":
 		view.next = "Choose a model in /models. Sign-in and compatibility are checked again before sending."
+		if len(item.Models) == 0 && item.Provider != "github" {
+			view.next = "Choose Use existing account to check this connection and refresh its model list. No browser sign-in is needed if the native client is already signed in."
+		}
 	case "signed-out":
 		view.next = "Choose Sign in to follow the provider's browser or device steps."
 	case "identity-changed":
@@ -33,7 +44,8 @@ func presentConnection(item connections.Connection) loginPresentation {
 	view.details = "UCLI uses the native client's sign-in. It does not copy credentials. Checking or signing in does not send an AI prompt."
 	if item.Compatibility == "unknown" {
 		view.status += "; app compatibility not verified"
-		view.next = "Check the existing account to verify the installed app. A new sign-in does not fix an unsupported app version."
+		view.support = "not verified by this UCLI build"
+		view.next = "Choose Use existing account to check this connection and refresh models. Signing in again does not fix an unsupported app version. If UCLI still reports an unreviewed build, use the native client until UCLI supports it."
 		if item.AuthState == "identity-changed" {
 			view.next = "The saved account no longer matches. Unlink this connection and reconnect the intended account."
 		}
@@ -41,9 +53,12 @@ func presentConnection(item connections.Connection) loginPresentation {
 	switch item.Provider {
 	case "agy":
 		view.status = "model list only; sign-in not verified"
+		view.support = "catalog only; sending through UCLI is not implemented"
 		view.next = fmt.Sprintf("%d model names saved. Sending tasks through AGY is not supported in UCLI.", len(item.Models))
 		view.details = "Inspect reads Antigravity's model names only. Use Antigravity itself to sign in or run its models."
 	case "github":
+		view.support = "identity only; no AI models"
+		view.models = "none; GitHub is an identity connection"
 		view.next = "GitHub connects a local CLI identity only; it supplies no AI models."
 		if item.AuthState == "signed-out" {
 			view.next = "Choose Sign in for GitHub's browser or device steps. GitHub supplies no AI models."
@@ -64,13 +79,21 @@ func loginProviderRows(items []connections.Connection) []choice {
 	}
 	for i := range rows {
 		count := 0
+		var single connections.Connection
 		for _, item := range items {
 			if item.Provider == rows[i].value {
 				count++
+				single = item
 			}
 		}
 		if count != 0 {
 			rows[i].label += fmt.Sprintf(" | %d saved", count)
+			if count == 1 && single.Provider != "agy" {
+				rows[i].label += " | " + authenticationLabel(single.AuthState)
+				if single.Compatibility == "unknown" {
+					rows[i].label += "; app check needed"
+				}
+			}
 		} else {
 			rows[i].label += " | not linked here"
 		}
@@ -86,7 +109,7 @@ func connectionActionRows(provider string) []choice {
 		}
 	}
 	return []choice{
-		{"check", "Use existing account - Use the account already signed in on this computer; check and link only"},
+		{"check", "Use existing account - check sign-in, app support and models; no browser"},
 		{"login", "Sign in - follow " + providerName(provider) + " browser or device steps if needed"},
 		{"details", "Details - what checking and signing in do"},
 	}
@@ -106,7 +129,7 @@ func cachedLoginPresentation(ctx context.Context, identifier string, cache login
 	}
 	view := presentConnection(connections.Connection{Provider: provider})
 	view.status = "check an existing account or sign in"
-	view.details += " Use existing account checks the native client's current account and links it here. Sign in checks first, then starts browser or device steps only if needed. Your draft and model choices are kept."
+	view.details += " Use existing account uses the account already signed in on this computer: it checks app support and refreshes models without starting browser sign-in. Sign in checks first, then starts browser or device steps only if needed. Your draft and model choices are kept."
 	if provider == "agy" {
 		view = presentConnection(connections.Connection{Provider: provider})
 		view.next = "Inspect the native model list. Sending tasks through AGY is not supported in UCLI."
@@ -138,7 +161,34 @@ func (s *session) chooseLoginProvider(ctx context.Context, caches ...loginCache)
 			return "", err
 		}
 	}
-	return s.choose(ctx, "Connect an account - choose a provider", loginProviderRows(items))
+	for {
+		provider, err := s.choose(ctx, "Connect an account - saved status, choose a provider", loginProviderRows(items))
+		if err != nil || provider == "" {
+			return provider, err
+		}
+		var matches []choice
+		for _, item := range items {
+			if item.Provider == provider {
+				view := presentConnection(item)
+				matches = append(matches, choice{item.ID, view.label + " - " + view.status})
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0].value, nil
+		}
+		if len(matches) > 1 {
+			matches = append(matches, choice{provider, "Use this computer's default account - check and link it"})
+			target, err := s.choose(ctx, "Choose a saved "+providerName(provider)+" connection", matches)
+			if err != nil {
+				return "", err
+			}
+			if target == "" {
+				continue // Back returns to providers without performing a check.
+			}
+			return target, nil
+		}
+		return provider, nil
+	}
 }
 
 func (s *session) chooseConnectionAction(ctx context.Context, identifier string, caches ...loginCache) (string, error) {
@@ -160,7 +210,7 @@ func (s *session) chooseConnectionAction(ctx context.Context, identifier string,
 		if err != nil || action != "details" {
 			return action, err
 		}
-		detail := strings.Join([]string{view.status, view.next, view.details, "Saved status is not a live check. Native sign-in is unchanged until you choose an action."}, "\n\n")
+		detail := strings.Join([]string{view.status, "App support: " + view.support, "Models: " + view.models, view.next, view.details, "Saved status is not a live check. Native sign-in is unchanged until you choose an action."}, "\n\n")
 		if s.terminal != nil {
 			_, err = modelDetails(ctx, s.terminal, providerName(view.provider)+" connection details", detail, false)
 		} else {

@@ -30,7 +30,7 @@ func modelRuntimeChoices(catalog app.ModelCatalog) []choice {
 				}
 			}
 		}
-		detail := fmt.Sprintf("%d ready / %d cached models", ready, total)
+		detail := fmt.Sprintf("%d selectable / %d saved models", ready, total)
 		if total == 0 {
 			detail = "No cached models - open setup and discovery"
 		}
@@ -71,7 +71,7 @@ func modelChoices(catalog app.ModelCatalog, runtime string) []choice {
 		if model.Available {
 			rows = append(rows, choice{"model:" + model.ID, model.Label + " - " + model.ID + " | available in cached catalog"})
 		} else {
-			rows = append(rows, choice{"info:" + model.ID, model.Label + " (not ready) - " + model.ID + " | details and setup"})
+			rows = append(rows, choice{"info:" + model.ID, model.Label + " (" + modelReadinessLabel(model) + ") - " + model.ID + " | details and setup"})
 		}
 	}
 	for _, provider := range catalog.Providers {
@@ -80,6 +80,34 @@ func modelChoices(catalog app.ModelCatalog, runtime string) []choice {
 		}
 	}
 	return append(rows, choice{"back", "Back to CLIs"})
+}
+
+// These labels explain the cache observation. Available still controls whether
+// the picker can select a model; no label grants execution or changes an account.
+func modelReadinessLabel(model core.Model) string {
+	if model.Available {
+		return "selectable in saved catalog"
+	}
+	switch model.Readiness {
+	case "sign-in-required":
+		return "sign in required"
+	case "identity-changed":
+		return "reconnect account"
+	case "compatibility-unknown":
+		return "app check needed"
+	case "catalog-refresh-required":
+		return "refresh model list"
+	case "native-unavailable":
+		return "disabled in native CLI"
+	case "fixed-effort":
+		return "fixed effort unsupported"
+	case "effort-unknown":
+		return "effort not verified"
+	case "catalog-only":
+		return "catalog only - no sending"
+	default:
+		return "check connection"
+	}
 }
 
 func modelEffortChoices(model core.Model, catalog app.ModelCatalog) []choice {
@@ -181,7 +209,7 @@ func (s *session) selectModelCatalog(ctx context.Context, load func(context.Cont
 					continue
 				}
 				if model == nil || !model.Available {
-					return core.Problem("model_unavailable", "That model is not ready in UCLI. Your current model and account are kept.", 3)
+					return core.Problem("model_unavailable", "That model cannot be selected from the saved catalog. Open its details to check the connection. Your current model and account are kept.", 3)
 				}
 				selected = *model
 			}
@@ -227,7 +255,7 @@ func (s *session) modelProvider(ctx context.Context, id string, catalog app.Mode
 	title := provider.Name + " setup"
 	detail := provider.Reason + "\n\n" + provider.NextStep
 	if model != nil {
-		title = model.Label + " - not ready"
+		title = model.Label + " - " + modelReadinessLabel(*model)
 		detail = model.ID + "\n" + model.Reason + "\n\n" + detail
 	}
 	if provider.ID == "" {
@@ -245,7 +273,7 @@ func (s *session) modelProvider(ctx context.Context, id string, catalog app.Mode
 	if provider.ID == "" {
 		return nil
 	}
-	action := "Check existing sign-in and refresh models"
+	action := "Use existing account - check app support and refresh models; no browser"
 	if id == "agy" {
 		action = "Refresh Antigravity model names - catalog only"
 	} else if id == "github" {
@@ -282,29 +310,21 @@ func (s *session) modelProvider(ctx context.Context, id string, catalog app.Mode
 			return err
 		}
 	}
-	command := "login"
 	if value == "refresh" {
-		command = "accounts add"
-		if identifier != id {
-			command = "accounts status"
-		}
+		return s.loginResult(showExistingConnectionCheck(ctx, svc, identifier, s.out, s.terminal))
 	}
-	p := invocation{command: command, id: identifier, home: s.app.Home}
-	// Refresh/status uses the same owned, cancellable operation as sign-in.
-	if command == "accounts status" {
-		var screen taskPickerTerminal
-		if s.terminal != nil {
-			screen = s.terminal
-		}
-		item, err := performLoginOperation(ctx, func(ctx context.Context, _ func(connections.LoginEvent) error) (connections.Connection, error) {
-			return svc.Status(ctx, identifier)
-		}, s.out, screen)
-		if err == nil {
-			err = showConnection(item, s.out)
-		}
-		return s.loginResult(err)
-	}
+	p := invocation{command: "login", id: identifier, home: s.app.Home}
 	return s.loginResult(applyConnectionCommand(ctx, svc, p, s.out, s.terminal))
+}
+
+// Explicit setup can verify and adopt a reviewed app update for the same bound
+// account. Ordinary accounts status remains observational. This action never
+// opens browser/device sign-in, even when the native account is signed out.
+func checkExistingConnection(ctx context.Context, svc connectionService, identifier string) (connections.Connection, error) {
+	if provider := nativeProvider(identifier); provider != "" {
+		return svc.Connect(ctx, connections.ConnectOptions{Provider: provider, HomeMode: "existing"})
+	}
+	return recheckLinkedConnection(ctx, svc, identifier)
 }
 
 // Keep the full selected-model limitation readable before offering provider

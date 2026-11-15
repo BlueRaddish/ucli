@@ -75,7 +75,13 @@ func connectionCommand(ctx context.Context, p invocation, in io.Reader, o *outpu
 			s.input = newLineInput(terminalInput(in))
 			defer close(s.input.stop)
 		}
-		p.id, err = s.chooseLoginProvider(ctx, svc)
+		var cache loginCache = svc
+		if p.separate || p.connectionLabel != "" || p.nativeHome != "" || p.executable != "" {
+			// Explicit profile configuration must still choose a provider rather
+			// than accidentally replacing those options with an existing ID.
+			cache = nil
+		}
+		p.id, err = s.chooseLoginProvider(ctx, cache)
 		if err != nil {
 			return o.problem(connectionProblem(err))
 		}
@@ -89,9 +95,13 @@ func connectionCommand(ctx context.Context, p invocation, in io.Reader, o *outpu
 		if action == "" {
 			return 0
 		}
-		if action == "check" {
-			p.command = "accounts add"
+		if err := applyChosenConnectionAction(ctx, svc, p, action, o, o.terminal); err != nil {
+			if err == io.EOF {
+				return 0
+			}
+			return o.problem(connectionProblem(err))
 		}
+		return 0
 	}
 	if err := applyConnectionCommand(ctx, svc, p, o, o.terminal); err != nil {
 		if err == io.EOF {
@@ -100,6 +110,33 @@ func connectionCommand(ctx context.Context, p invocation, in io.Reader, o *outpu
 		return o.problem(connectionProblem(err))
 	}
 	return 0
+}
+
+// The standalone chooser and /login share the same exact-profile check path.
+// Native sign-in is a separate explicit action, not a fallback after a failed
+// compatibility check. Provider options still flow through ordinary Connect.
+func applyChosenConnectionAction(ctx context.Context, svc connectionService, p invocation, action string, o *output, terminal *terminalUI) error {
+	if action == "check" {
+		if nativeProvider(p.id) == "" {
+			return showExistingConnectionCheck(ctx, svc, p.id, o, terminal)
+		}
+		p.command = "accounts add"
+	}
+	return applyConnectionCommand(ctx, svc, p, o, terminal)
+}
+
+func showExistingConnectionCheck(ctx context.Context, svc connectionService, id string, o *output, terminal *terminalUI) error {
+	var screen taskPickerTerminal
+	if terminal != nil {
+		screen = terminal
+	}
+	item, err := performLoginOperation(ctx, func(ctx context.Context, _ func(connections.LoginEvent) error) (connections.Connection, error) {
+		return checkExistingConnection(ctx, svc, id)
+	}, o, screen)
+	if err != nil {
+		return err
+	}
+	return showConnection(item, o)
 }
 
 func connectionProblem(err error) error {
@@ -260,7 +297,7 @@ func showConnection(item connections.Connection, o *output) error {
 		return o.data("connection", item)
 	}
 	view := presentConnection(item)
-	return o.text(fmt.Sprintf("%s | %s\nStatus: %s\nNext: %s\nConnection reference: %s\n", providerName(item.Provider), inlineText(item.Label), view.status, view.next, item.ID))
+	return o.text(fmt.Sprintf("%s | %s\nStatus: %s\nApp support: %s\nModels: %s\nNext: %s\nConnection reference: %s\n", providerName(item.Provider), inlineText(item.Label), view.status, view.support, view.models, view.next, item.ID))
 }
 
 func providerName(id string) string {
@@ -299,23 +336,7 @@ func (s *session) connectionAction(ctx context.Context, verb, identifier string)
 		if err != nil || action == "" {
 			return err
 		}
-		if action == "check" {
-			if nativeProvider(identifier) != "" {
-				p.command = "accounts add"
-			} else {
-				var screen taskPickerTerminal
-				if s.terminal != nil {
-					screen = s.terminal
-				}
-				item, err := performLoginOperation(ctx, func(ctx context.Context, _ func(connections.LoginEvent) error) (connections.Connection, error) {
-					return recheckLinkedConnection(ctx, svc, identifier)
-				}, s.out, screen)
-				if err == nil {
-					err = showConnection(item, s.out)
-				}
-				return s.loginResult(err)
-			}
-		}
+		return s.loginResult(applyChosenConnectionAction(ctx, svc, p, action, s.out, s.terminal))
 	}
 	return s.loginResult(applyConnectionCommand(ctx, svc, p, s.out, s.terminal))
 }
@@ -334,7 +355,7 @@ type loginOutcome struct {
 }
 
 func performLoginOperation(ctx context.Context, operation func(context.Context, func(connections.LoginEvent) error) (connections.Connection, error), o *output, terminal taskPickerTerminal) (connections.Connection, error) {
-	_ = o.notice("Checking native sign-in | no AI task submitted", toneInfo)
+	_ = o.notice("Checking app support, sign-in and models | no AI task submitted", toneInfo)
 	_ = o.activity("looking", false)
 	defer o.activity("", true)
 	jobCtx, cancel := context.WithCancel(ctx)
@@ -375,7 +396,7 @@ func performLoginOperation(ctx context.Context, operation func(context.Context, 
 			return connections.Connection{}, core.Problem("login_cleanup_unconfirmed", "Native sign-in cleanup was not confirmed. Check accounts status before another login.", 9)
 		}
 	}
-	state := connections.LoginEvent{Message: "Waiting for native sign-in"}
+	state := connections.LoginEvent{Message: "Waiting for the native client to check this connection"}
 	for {
 		for {
 			select {

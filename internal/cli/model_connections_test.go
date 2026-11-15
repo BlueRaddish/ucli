@@ -215,7 +215,7 @@ func TestConnectionChooserDefaultsToCheckingExistingAccount(t *testing.T) {
 	if finishErr := o.finish(); finishErr != nil {
 		t.Fatal(finishErr)
 	}
-	if err != nil || action != "check" || !strings.Contains(output.String(), "Use the account already signed in on this computer") {
+	if err != nil || action != "check" || !strings.Contains(output.String(), "Use existing account - check sign-in, app support and models; no browser") {
 		t.Fatalf("default action implied fresh login: %s %v", action, err)
 	}
 }

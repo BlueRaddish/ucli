@@ -53,9 +53,29 @@ func TestPackagedConPTYModelProviderDetails(t *testing.T) {
 			want := strings.Join(strings.Fields("Model metadata is discovered natively; unreviewed builds remain unavailable for execution."), "")
 			return strings.Contains(compact, want) && strings.Contains(text, "Enter setup") && strings.Contains(text, seed.Draft)
 		})
+		if !proceed {
+			p.resize(t, 60, 20)
+			awaitShellFrame(t, p, p.resizes, "model-provider-details-narrow", func(frame shellCapturedFrame) bool {
+				if len(frame.Rows) != 20 || !shellFrameRule(frame.Rows[13], 60) || !shellFrameRule(frame.Rows[15], 60) {
+					return false
+				}
+				text := strings.Join(frame.Rows, "\n")
+				compact := strings.Join(strings.Fields(text), "")
+				want := strings.Join(strings.Fields("Model metadata is discovered natively; unreviewed builds remain unavailable for execution."), "")
+				return strings.Contains(compact, want) && strings.Contains(text, "Enter setup") && strings.Contains(frame.Rows[14], seed.Draft)
+			})
+			p.resize(t, 80, 24)
+			awaitShellFrame(t, p, p.resizes, "model-provider-details-restored", func(frame shellCapturedFrame) bool {
+				return len(frame.Rows) == 24 && shellFrameRule(frame.Rows[17], 80) && shellFrameRule(frame.Rows[19], 80) && strings.Contains(frame.Rows[18], seed.Draft)
+			})
+		}
 		if proceed {
 			mark = p.send(t, "\r")
-			p.awaitVisible(t, mark, "Check existing sign-in and refresh models")
+			p.awaitVisible(t, mark, "Use existing account")
+			awaitShellFrame(t, p, p.resizes, "model-provider-existing-account", func(frame shellCapturedFrame) bool {
+				text := strings.Join(frame.Rows, "\n")
+				return strings.Contains(text, "Use existing account") && strings.Contains(text, "check app support and refresh models")
+			})
 		}
 		mark = p.send(t, "\x1b")
 		p.awaitVisible(t, mark, "Choose a model")

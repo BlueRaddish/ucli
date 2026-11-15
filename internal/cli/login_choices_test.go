@@ -48,7 +48,7 @@ func TestLoginPresentationKeepsSignInSeparateFromCompatibility(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			view := presentConnection(connections.Connection{Provider: "claude", AuthState: tt.auth, Compatibility: tt.compatibility})
+			view := presentConnection(connections.Connection{Provider: "claude", AuthState: tt.auth, Compatibility: tt.compatibility, Models: []connections.Model{{ID: "synthetic"}}})
 			if !strings.Contains(view.status, tt.status) || !strings.Contains(view.next, tt.next) {
 				t.Fatalf("status/action lost: %+v", view)
 			}
@@ -123,7 +123,7 @@ func TestLoginProviderBrowsingIsCachedAndDoesNotSelectSavedIdentity(t *testing.T
 	cache := &loginCacheFixture{items: []connections.Connection{{ID: "private-a", Provider: "claude", AuthState: "authenticated"}, {ID: "private-b", Provider: "claude", AuthState: "signed-out"}}}
 	var buf bytes.Buffer
 	o := newOutput(&buf, &buf, false, func() {})
-	input := newLineInput(strings.NewReader("2\n"))
+	input := newLineInput(strings.NewReader("2\n3\n"))
 	defer close(input.stop)
 	s := &session{out: o, input: input}
 	provider, err := s.chooseLoginProvider(context.Background(), cache)
@@ -133,8 +133,8 @@ func TestLoginProviderBrowsingIsCachedAndDoesNotSelectSavedIdentity(t *testing.T
 	if err != nil || provider != "claude" || cache.lists != 1 || cache.gets != 0 {
 		t.Fatalf("provider selection changed binding: %s %v", provider, err)
 	}
-	if !strings.Contains(buf.String(), "2 saved") || strings.Contains(buf.String(), "private-") || strings.Contains(buf.String(), "signed in") {
-		t.Fatal("provider aggregate inferred its default account's identity or current sign-in")
+	if !strings.Contains(buf.String(), "2 saved") || !strings.Contains(buf.String(), "Choose a saved Claude Code connection") || strings.Contains(buf.String(), "private-") {
+		t.Fatal("provider browsing hid saved choices or exposed their internal identifiers")
 	}
 }
 
