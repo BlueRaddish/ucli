@@ -4,7 +4,18 @@
   <img src="assets/logo/ucli-loaf-outlined.png" alt="UCLI Loaf cat logo" width="240" />
 </p>
 
-[UCLI](https://github.com/BlueRaddish/ucli) is an experimental universal command-line interface for working with AI agents. Its purpose is day-to-day comfort: one discoverable place to choose models, switch accounts, set effort levels, and return to saved work without memorizing each vendor's command syntax and session flags.
+[UCLI](https://github.com/BlueRaddish/ucli) is becoming a personal IDE for code, conversations and agent work. Continued development from the earlier CLI, RaddishHub, ParaDesk, Murmur, cly and msesh projects now belongs here; those projects and working installations remain preserved.
+
+The first IDE foundation uses the open-source Code-OSS editor through VSCodium, with UCLI-owned conversation and agent-work views. The owner deferred the old CLI model integration: this first build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [combined checklist](docs/ide-roadmap.md).
+
+## IDE quick start
+
+```sh
+python tools/ide.py setup
+python tools/ide.py launch --roadmap
+```
+
+Python and Node.js are required for setup. The first portable build and consuming verification route are for Windows x64. See [IDE instructions](ide/README.md) and the [foundation decision](docs/ide-foundation.md). The original Go CLI remains available below as reference and existing functionality.
 
 This repository is a clean public source checkout for people deciding whether to try the local interface or contribute to its development. No public binary release is promised, and no private development history or host verification evidence accompanies this checkout.
 

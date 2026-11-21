@@ -1,5 +1,12 @@
 # UCLI contributor instructions
 
+Current direction: UCLI owns continued IDE/agent/assistant development from the
+earlier related projects. Preserve their existing source and installations.
+The first IDE uses VSCodium/Code-OSS plus `ide/extension`; the owner deferred the
+old CLI model integration. Do not make the IDE depend on that layer. Read
+`ide/README.md` and `docs/ide-foundation.md`; use `python tools/ide.py check`
+for IDE changes and retain the Go verification route for Go changes.
+
 UCLI is experimental. Prioritize comfortable discovery, saved work, explicit
 permissions and honest capability reporting. Unsupported, unavailable and unknown
 are different states. A fixture is not provider admission.

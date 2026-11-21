@@ -1,0 +1,44 @@
+{
+  "name": "ucli-ide",
+  "displayName": "UCLI IDE",
+  "description": "A personal agent workspace: code, conversations and inspectable UCLI work.",
+  "version": "0.1.0",
+  "publisher": "blueraddish",
+  "license": "MIT",
+  "engines": {"vscode": "^1.100.0"},
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished", "onUri"],
+  "capabilities": {"untrustedWorkspaces": {"supported": "limited", "description": "You can read the roadmap; starting agents requires a trusted folder."}},
+  "contributes": {
+    "commands": [
+      {"command": "ucli.chat", "title": "UCLI: Open Chat", "icon": "$(comment-discussion)"},
+      {"command": "ucli.newChat", "title": "UCLI: New Chat", "icon": "$(add)"},
+      {"command": "ucli.openTask", "title": "UCLI: Open Task"},
+      {"command": "ucli.inspectTask", "title": "UCLI: Inspect Agent Work", "icon": "$(inspect)"},
+      {"command": "ucli.openAgent", "title": "UCLI: Open Agent Terminal", "icon": "$(terminal)"},
+      {"command": "ucli.showChanges", "title": "UCLI: Show Source Changes", "icon": "$(git-compare)"},
+      {"command": "ucli.openArtifact", "title": "UCLI: Open Output or Log File", "icon": "$(go-to-file)"},
+      {"command": "ucli.refresh", "title": "UCLI: Refresh Saved Work", "icon": "$(refresh)"},
+      {"command": "ucli.roadmap", "title": "UCLI: Open Project Checklist", "icon": "$(checklist)"},
+      {"command": "ucli.addContext", "title": "UCLI: Add Editor Selection to Chat"}
+    ],
+    "keybindings": [{"command":"ucli.chat","key":"ctrl+alt+u","mac":"cmd+alt+u"}],
+    "viewsContainers": {"activitybar": [{"id":"ucli","title":"UCLI","icon":"media/ucli.svg"}]},
+    "views": {"ucli": [
+      {"id":"ucli.tasks","name":"Conversations"},
+      {"id":"ucli.activity","name":"Agent Terminals"}
+    ]},
+    "viewsWelcome": [{"view":"ucli.tasks","contents":"Code, conversations and agent work in one place.\n[Open Chat](command:ucli.chat)\n[Project Checklist](command:ucli.roadmap)","when":"ucli.noTasks"}],
+    "menus": {
+      "view/title": [
+        {"command":"ucli.newChat","when":"view == ucli.tasks","group":"navigation"},
+        {"command":"ucli.refresh","when":"view == ucli.tasks","group":"navigation"},
+        {"command":"ucli.openAgent","when":"view == ucli.activity","group":"navigation"}
+      ],
+      "editor/context": [{"command":"ucli.addContext","when":"editorHasSelection","group":"ucli"}]
+    },
+    "configuration": {"title":"UCLI IDE","properties":{
+      "ucli.openChatOnStartup":{"type":"boolean","default":true,"description":"Open the UCLI chat workspace when the IDE starts."}
+    }}
+  }
+}

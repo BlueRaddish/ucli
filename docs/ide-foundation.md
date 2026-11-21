@@ -4,7 +4,9 @@ December 16, 2026. The owner selected UCLI as the home for all continued work ac
 
 ## Foundation decision
 
-Use **Code-OSS through a pinned VSCodium Windows portable distribution**, with a UCLI-owned extension and the existing Go execution core. The editor remains upstream source; retain its license, notices and branding. This first development distribution adds UCLI views and an isolated launch/profile rather than maintaining an unnecessary editor fork.
+Use **Code-OSS through a pinned VSCodium Windows portable distribution**, with a UCLI-owned extension. The editor remains upstream source; retain its license, notices and branding. This first development distribution adds UCLI views and an isolated launch/profile rather than maintaining an unnecessary editor fork.
+
+The owner clarified during this implementation that the old UCLI model layer has not been working and should be left aside for now. The first milestone therefore has no dependency on that layer. Model/account integration will be a fresh, separately verified slice.
 
 | Foundation | Fit and tradeoff |
 |---|---|
@@ -17,17 +19,17 @@ Sources checked December 16: [VSCodium](https://vscodium.com/), [upstream source
 
 ## First usable loop
 
-Open a project → open/edit/save a file → open UCLI Chat beside it → explicitly select a model/account/effort → submit a request → inspect its actual saved attempt/events → return to code with the draft and task selection intact.
+Open a project → open/edit/save a file → open UCLI Chat beside it → prepare/save a prompt or attach selected source → open a native agent terminal → inspect its terminal/files/source changes → return to code with drafts and conversation selection intact.
 
-Keep editor/explorer/terminal native. UCLI adds a left activity destination with recent tasks and durable activity, a full editor chat panel, and a read-only attempt inspector. Compare a chat-only center, a permanently compressed editor/chat split and an optional side-by-side chat: choose the optional split so code and sustained conversation can each take the full editor area when needed. Use native theme/typography tokens, compact sidebar rows and a spacious transcript. Preserve dark/light contrast, keyboard operation and reduced motion.
+Keep editor/explorer/terminal native. UCLI adds a left activity destination with saved conversations and agent terminals, a full editor chat panel and a workspace inspector. Compare a chat-only center, a permanently compressed editor/chat split and an optional side-by-side chat: choose the optional split so code and sustained conversation can each take the full editor area when needed. Use native theme/typography tokens, compact sidebar rows and a spacious transcript. Preserve dark/light contrast, keyboard operation and reduced motion.
 
-Chat has an editable draft, visible model/account/effort choices, explicit Send and exact-run Stop. Changing a view never sends work. Empty submit does nothing. Source text is rendered literally and cannot create executable UI. Errors preserve the draft; uncertain submission keeps the original command ID for recovery. Each request retains UCLI's existing permission and native-admission rules. Initial supported native turns still use fresh model context; saved display history must not claim persistent provider memory. Demo execution is explicit and labelled simulated.
+Chat has an editable draft and an explicit Save prompt action. The screen states that no model is connected. Changing a view never sends work; empty submission does nothing. Source text is rendered literally and cannot create executable UI. Drafts survive navigation and editor restart. Earlier conversations can be reopened without discarding their drafts. No assistant response or task progress is simulated.
 
-## Additive bridge contract
+## Native agent inspection and deferred model API
 
-The extension launches an owned `ucli-ide` Go process over private stdin/stdout. No internet listener or new credential store is introduced. New version-1 JSONL messages have `{id, method, params}` and matching `{id, result}` / `{id, error}` replies; events are separate notifications. Methods cover cached catalog, workspace-filtered task list/detail, run start, exact owned-run cancel and durable event pages. Accepted work uses `app.Start`, `Execution.Follow/Wait/Cancel` and the existing SQLite store. No shared application/state format is changed for this first consumer.
+The initial extension uses native editor terminals and explicit agent selection. It shows open/closed terminal state and links to the native source-control view and output/log files. Terminal state does not establish model admission, task progress or success. Closing a chat view never stops a terminal. No old UCLI provider/database process, credential store or internet listener is started by the extension.
 
-The process lifetime remains the existing in-process ownership boundary. Closing its host requests stop of its own workers; a closed chat view detaches presentation while the extension/backend stays alive. Restart does not adopt or silently replay an old run. Unknown outcomes stay unknown. The extension validates workspace trust and binds work to a selected folder. Opening a file grants no model access; sending selected editor context is explicit.
+A later shared API can add connections, accounts/models/effort, typed runs/events, exact identity/ownership, attention and tools. Its owner/transport and fresh provider adapters remain to be decided. A preliminary bridge experiment was deferred outside delivered source after the owner's clarification; passing an isolated bridge test is not evidence of working live models.
 
 ## Provenance and packaging
 
