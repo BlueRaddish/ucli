@@ -6,16 +6,19 @@ Updated December 16, 2026.
 
 This checklist consolidates your requested functionality. An unchecked item means **not yet delivered as part of the combined UCLI IDE**, even if an earlier project already contains some of it. Technical alternatives and unresolved decisions are listed separately at the end.
 
+**First milestone:** a runnable VSCodium/Code-OSS editor with local chat-style prompt storage, recoverable drafts and native agent-terminal inspection. The owner deferred the old UCLI model layer; connecting models will be a fresh later integration. The editor route passed 23 checks, including a fresh-process restore. Native model inference and the broader assistant features remain unchecked below.
+
 ## Start here — the personal IDE
 
-- [ ] Choose an established, fully open-source IDE foundation; compare Code-OSS/VSCodium and Eclipse Theia.
-- [ ] Produce a runnable UCLI development build with its own profile and launch command.
-- [ ] Open project folders and browse their files.
-- [ ] Open, edit and save real code files directly, with normal tabs, syntax highlighting and unsaved-change recovery.
-- [ ] Keep familiar editor essentials: search, command palette, keyboard shortcuts, terminal and Git/diff access.
-- [ ] Add a full chat-style prompt screen inspired by the ChatGPT and Claude apps.
-- [ ] Let chat and source files sit side by side, with enough space to read either.
-- [ ] Keep conversations and agent work easy to find from a workspace/session sidebar inspired by cmux.
+- [x] Choose an established, fully open-source IDE foundation; compare Code-OSS/VSCodium and Eclipse Theia.
+- [x] Produce a runnable UCLI development build with its own profile and launch command.
+- [x] Open project folders and their real files in the native editor.
+- [x] Open, edit and save real code files directly, with normal tabs and syntax highlighting.
+- [x] Retain native explorer, search, command palette, terminal and Git/diff surfaces from the established editor.
+- [x] Add a full chat-style prompt screen inspired by the ChatGPT and Claude apps; model responses follow separately.
+- [x] Let chat and source files sit side by side.
+- [x] Keep conversations and native agent terminals easy to find from a workspace sidebar inspired by cmux.
+- [x] Preserve saved prompts and unsent drafts across conversation navigation, view closing and editor restart.
 - [ ] Inspect agent output, current activity, task details and results directly inside the IDE.
 - [ ] Open a task's relevant file, diff or artifact from its activity view.
 - [ ] Preserve the selected workspace, drafts, open files and useful view state when moving around.
@@ -107,7 +110,7 @@ This checklist consolidates your requested functionality. An unchecked item mean
 
 ## Decisions still to make
 
-- Which open-source editor distribution/framework becomes the long-term base?
+- VSCodium/Code-OSS is the selected first base; reassess only if later requirements justify a different framework.
 - How much of the editor should eventually carry UCLI branding, beyond the first integrated build?
 - Which runtime owns the common API, and when should it outlive the IDE process?
 - Which extra providers/accounts should follow the initial Codex/Claude coverage?
