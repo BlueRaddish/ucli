@@ -9,8 +9,11 @@ layout → work and switch tabs → return without losing draft/input/session st
 Native Code-OSS editor tabs provide resizing, dragging, splits and separate
 editor windows. A three-pane layout uses a shell on the left, agent/chat in the
 middle and the browser on the right. Repeating that action reuses its live shell
-and browser instead of starting new work. Closing an editor surface is distinct
-from stopping a terminal; the native terminal controls retain that decision.
+and browser instead of starting new work. Native terminal controls govern shell
+closure; closing Agent or Web does not stop a shell. A later layout recreates an
+ended shell. The pinned editor can retain an API handle after its shell exits;
+UCLI discards that handle only after confirming its owned process is absent.
+Unknown/permission errors preserve the existing process rather than replace it.
 
 Compared a permanently fixed three-column screen, a custom embedded terminal/web
 canvas and native editor surfaces with a launcher. Selected native surfaces:

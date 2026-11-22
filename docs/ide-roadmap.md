@@ -8,6 +8,8 @@ This checklist consolidates your requested functionality. An unchecked item mean
 
 **First milestone:** a runnable VSCodium/Code-OSS editor with local chat-style prompt storage, recoverable drafts and native agent-terminal inspection. The owner deferred the old UCLI model layer; connecting models will be a fresh later integration. The editor route passed 23 checks, including a fresh-process restore. Native model inference and the broader assistant features remain unchecked below.
 
+**Second milestone:** CLI, Agent and Web editor panes with a Workspace launcher and a reusable three-pane layout. The Web pane uses the native integrated browser. Verification and its exact scope are recorded in [the IDE checks](ide-verification.md).
+
 ## Start here — the personal IDE
 
 - [x] Choose an established, fully open-source IDE foundation; compare Code-OSS/VSCodium and Eclipse Theia.
@@ -19,6 +21,10 @@ This checklist consolidates your requested functionality. An unchecked item mean
 - [x] Let chat and source files sit side by side.
 - [x] Keep conversations and native agent terminals easy to find from a workspace sidebar inspired by cmux.
 - [x] Preserve saved prompts and unsent drafts across conversation navigation, view closing and editor restart.
+- [x] Open a real project CLI in an editor pane, with direct native-agent terminal choices.
+- [x] Open a separate Agent interface with saved conversations, source context and drafts.
+- [x] Open HTTP(S) websites and local previews in a native Web pane with address/history controls.
+- [x] Arrange CLI, Agent and Web side by side; reuse live panes and recreate closed ones.
 - [ ] Inspect agent output, current activity, task details and results directly inside the IDE.
 - [ ] Open a task's relevant file, diff or artifact from its activity view.
 - [ ] Preserve the selected workspace, drafts, open files and useful view state when moving around.

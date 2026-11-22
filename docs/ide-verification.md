@@ -1,4 +1,38 @@
-# First IDE verification
+# IDE verification
+
+## CLI, Agent and Web panes
+
+Windows x64, December 16, 2026. Extension `0.2.0`, implementation commit
+`c957397`, passed **40 checks** through `python tools/ide.py check`. The frozen
+receipt is `.build/ide/qa-20261216T200935/receipt.json`; no implementation or
+checker source changed during that run. `python tools/ide.py install` then
+installed the built VSIX through the editor's own CLI and read back
+`blueraddish.ucli-ide@0.2.0`. The VSIX identity is in `.build/ide/installed.json`.
+
+The route retains the first milestone's file/chat/draft/inspection coverage and
+adds actual shell command execution from an editor tab, Workspace navigation,
+keyboard URL entry, invalid-scheme refusal, a real local HTTP page, native link
+and Back navigation, three native editor groups, live shell/browser reuse,
+preserved browser input, pane recreation and shell-exit recovery. Recovery
+checks actual process liveness and one native terminal tab, rather than treating
+cached API handles as running shells. The final run had 18 QA windows on private
+desktops; foreground and clipboard were preserved. Dark/light wide Workspace,
+three-pane and narrow captures were visually reviewed.
+
+Retained failures include CDP auto-attachment pausing new browser targets,
+synthetic DOM clicks failing to focus native browser controls, and stale terminal
+API handles after their shell processes exited. The checker now connects directly
+and uses real CDP pointer input for native browser controls. UCLI prunes its owned
+CLI reference only when the process is confirmed absent; unknown status preserves
+the process. A cached dead API handle can remain in the pinned editor's raw
+terminal list, while UCLI shows its terminal closed and opens a fresh shell.
+
+The existing user's editor window was preserved during installation; reload it
+to activate the new extension. Native provider inference and authenticated public
+websites were not exercised. Other host platforms remain unverified. No cmux code
+was copied, no project license changed and no branch was pushed or landed.
+
+## Initial editor foundation
 
 Windows x64 development slice, December 16, 2026.
 
