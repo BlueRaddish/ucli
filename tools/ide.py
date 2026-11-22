@@ -17,6 +17,7 @@ ASSET = f'VSCodium-win32-x64-{VERSION}.zip'
 SHA256 = 'a1090868af8ac0ac04c22d79fdd02246fa115a78daf38a741d8db06df1753c1d'
 URL = f'https://github.com/VSCodium/vscodium/releases/download/{VERSION}/{ASSET}'
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+EXTENSION_VERSION = json.loads((ROOT/'ide/extension/package.json').read_text())['version']
 
 
 def run(command, **options):
@@ -78,16 +79,36 @@ def build():
     node = shutil.which('node')
     if not node:
         raise RuntimeError('Node.js is required to check the editor extension.')
-    for source in [ROOT/'ide/extension/extension.js', ROOT/'ide/extension/media/chat.js']:
+    for source in (ROOT/'ide/extension').rglob('*.js'):
         run([node, '--check', source])
     json.loads((ROOT/'ide/extension/package.json').read_text())
-    extension = BUILD / 'extensions' / 'blueraddish.ucli-ide-0.1.0'
+    extension = BUILD / 'extension-build'
     shutil.copytree(ROOT / 'ide/extension', extension, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('tests'))
     (extension / 'docs').mkdir(exist_ok=True)
     shutil.copyfile(ROOT / 'docs/ide-roadmap.md', extension / 'docs/ide-roadmap.md')
     shutil.copyfile(ROOT / 'LICENSE', extension / 'LICENSE')
+    package=BUILD/f'ucli-ide-{EXTENSION_VERSION}.vsix'
+    with zipfile.ZipFile(package,'w',compression=zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="css" ContentType="text/css"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="md" ContentType="text/markdown"/></Types>')
+        bundle.writestr('extension.vsixmanifest',f'''<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><Identity Language="en-US" Id="ucli-ide" Version="{EXTENSION_VERSION}" Publisher="blueraddish"/><DisplayName>UCLI IDE</DisplayName><Description xml:space="preserve">Code, CLI, agent and web workspace</Description><Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.100.0"/></Properties></Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/><Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>''')
+        for source in extension.rglob('*'):
+            if source.is_file():bundle.write(source,'extension/'+source.relative_to(extension).as_posix())
     print(f'UCLI editor extension checked and built: {extension}', flush=True)
+
+
+def install():
+    package=BUILD/f'ucli-ide-{EXTENSION_VERSION}.vsix'
+    if not package.is_file():raise RuntimeError('Build the extension before installing it.')
+    command=[BUILD/'vscodium/bin/codium.cmd','--user-data-dir',BUILD/'user-data',
+             '--extensions-dir',BUILD/'extensions']
+    run(command+['--install-extension',package,'--force'])
+    installed=run(command+['--list-extensions','--show-versions'],capture_output=True,text=True).stdout
+    if f'blueraddish.ucli-ide@{EXTENSION_VERSION}' not in installed:
+        raise RuntimeError('The editor did not report the expected installed extension version.')
+    (BUILD/'installed.json').write_text(json.dumps({'version':EXTENSION_VERSION,
+        'vsix_sha256':hashlib.sha256(package.read_bytes()).hexdigest(),'verified':True},indent=2)+'\n')
+    print(f'UCLI IDE {EXTENSION_VERSION} installed; existing windows can keep their current extension until reload.')
 
 
 def launch(folder, roadmap):
@@ -117,15 +138,18 @@ def launch(folder, roadmap):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['setup', 'build', 'launch', 'check'])
+    parser.add_argument('action', choices=['setup', 'build', 'install', 'launch', 'check'])
     parser.add_argument('--folder', default=str(ROOT))
     parser.add_argument('--roadmap', action='store_true')
     args = parser.parse_args()
     if args.action == 'setup':
         prepare()
         build()
+        install()
     elif args.action == 'build':
         build()
+    elif args.action == 'install':
+        install()
     elif args.action == 'launch':
         launch(args.folder, args.roadmap)
     else:

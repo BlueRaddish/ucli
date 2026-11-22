@@ -2,7 +2,7 @@
   "name": "ucli-ide",
   "displayName": "UCLI IDE",
   "description": "A personal agent workspace: code, conversations and inspectable UCLI work.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "blueraddish",
   "license": "MIT",
   "engines": {"vscode": "^1.100.0"},
@@ -11,7 +11,11 @@
   "capabilities": {"untrustedWorkspaces": {"supported": "limited", "description": "You can read the roadmap; starting agents requires a trusted folder."}},
   "contributes": {
     "commands": [
-      {"command": "ucli.chat", "title": "UCLI: Open Chat", "icon": "$(comment-discussion)"},
+      {"command": "ucli.workspace", "title": "UCLI: Open Workspace", "icon": "$(layout)"},
+      {"command": "ucli.openCLI", "title": "UCLI: Open CLI Pane", "icon": "$(terminal)"},
+      {"command": "ucli.openWeb", "title": "UCLI: Open Web Pane", "icon": "$(globe)"},
+      {"command": "ucli.openPaneLayout", "title": "UCLI: Open Three-Pane Layout", "icon": "$(layout)"},
+      {"command": "ucli.chat", "title": "UCLI: Open Agent Pane", "icon": "$(comment-discussion)"},
       {"command": "ucli.newChat", "title": "UCLI: New Chat", "icon": "$(add)"},
       {"command": "ucli.openTask", "title": "UCLI: Open Task"},
       {"command": "ucli.inspectTask", "title": "UCLI: Inspect Agent Work", "icon": "$(inspect)"},
@@ -22,15 +26,17 @@
       {"command": "ucli.roadmap", "title": "UCLI: Open Project Checklist", "icon": "$(checklist)"},
       {"command": "ucli.addContext", "title": "UCLI: Add Editor Selection to Chat"}
     ],
-    "keybindings": [{"command":"ucli.chat","key":"ctrl+alt+u","mac":"cmd+alt+u"}],
+    "keybindings": [{"command":"ucli.chat","key":"ctrl+alt+u","mac":"cmd+alt+u"},{"command":"ucli.workspace","key":"ctrl+alt+shift+u","mac":"cmd+alt+shift+u"}],
     "viewsContainers": {"activitybar": [{"id":"ucli","title":"UCLI","icon":"media/ucli.svg"}]},
     "views": {"ucli": [
+      {"id":"ucli.panes","name":"Panes"},
       {"id":"ucli.tasks","name":"Conversations"},
       {"id":"ucli.activity","name":"Agent Terminals"}
     ]},
     "viewsWelcome": [{"view":"ucli.tasks","contents":"Code, conversations and agent work in one place.\n[Open Chat](command:ucli.chat)\n[Project Checklist](command:ucli.roadmap)","when":"ucli.noTasks"}],
     "menus": {
       "view/title": [
+        {"command":"ucli.workspace","when":"view == ucli.panes","group":"navigation"},
         {"command":"ucli.newChat","when":"view == ucli.tasks","group":"navigation"},
         {"command":"ucli.refresh","when":"view == ucli.tasks","group":"navigation"},
         {"command":"ucli.openAgent","when":"view == ucli.activity","group":"navigation"}
@@ -38,7 +44,8 @@
       "editor/context": [{"command":"ucli.addContext","when":"editorHasSelection","group":"ucli"}]
     },
     "configuration": {"title":"UCLI IDE","properties":{
-      "ucli.openChatOnStartup":{"type":"boolean","default":true,"description":"Open the UCLI chat workspace when the IDE starts."}
+      "ucli.openChatOnStartup":{"type":"boolean","default":true,"description":"Open the agent pane when the Workspace launcher is disabled."},
+      "ucli.openWorkspaceOnStartup":{"type":"boolean","default":true,"description":"Open the CLI, Agent and Web workspace launcher on startup."}
     }}
   }
 }

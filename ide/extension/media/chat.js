@@ -29,7 +29,7 @@ function buildChat(){
   buttons.append(action('Add selection','context'),sendButton);
   const bar=el('div','composer-bar');bar.append(choices,buttons);composer.append(textarea,bar);
   const bottom=el('div','bottomline');const status=el('span');status.id='status';status.setAttribute('aria-live','polite');
-  bottom.append(status,el('span','','Shift+Enter for a new line'),action('Agent terminal','agent'),action('Source changes','changes'));
+  bottom.append(status,el('span','','Shift+Enter for a new line'),action('Workspace','workspace'),action('Agent terminal','agent'),action('Source changes','changes'));
   const context=el('div','context-note','Drafts and prompts stay in this workspace. Model connections will be added separately.');
   footer.append(notice,composer,bottom,context);app.append(header,thread,footer);
 }

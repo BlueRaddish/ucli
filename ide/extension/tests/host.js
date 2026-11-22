@@ -55,6 +55,55 @@ async function run(){
         api.recordTerminal(terminal,'QA project shell',true);terminal.show();terminal.sendText('echo UCLI_QA_TERMINAL',true);
       }else if(action.command==='closeShell'){
         for(const terminal of vscode.window.terminals)if(terminal.name==='QA project shell')terminal.dispose();await wait(500);
+      }else if(action.command==='workspace'){
+        await vscode.commands.executeCommand('ucli.workspace');
+      }else if(action.command==='maximize'){
+        await vscode.commands.executeCommand('workbench.action.toggleMaximizeEditorGroup');await wait(250);
+      }else if(action.command==='cliProof'){
+        let terminal;
+        for(let i=0;i<50&&!terminal;i++){terminal=vscode.window.terminals.filter(t=>t.name==='CLI · UCLI').at(-1);if(!terminal)await wait(100);}
+        assert(terminal,'CLI pane terminal exists');
+        const filename=action.recovery?'cli-recovery-proof.txt':'cli-proof.txt';
+        terminal.sendText('echo UCLI_CLI_PANE > '+filename,true);
+        const proofFile=path.join(root.fsPath,filename);
+        for(let i=0;i<100&&!fs.existsSync(proofFile);i++)await wait(100);
+        assert(fs.existsSync(proofFile),'real shell command completed');
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:{cliInEditor:vscode.window.tabGroups.all.some(g=>g.tabs.some(t=>t.input instanceof vscode.TabInputTerminal))}}));continue;
+      }else if(action.command==='layoutState'||action.command==='repeatLayout'){
+        if(action.command==='repeatLayout')await vscode.commands.executeCommand('ucli.openPaneLayout');
+        for(let i=0;i<50&&api.panes.snapshot().layoutBusy;i++)await wait(100);
+        await wait(200);
+        const groups=vscode.window.tabGroups.all.slice().sort((a,b)=>a.viewColumn-b.viewColumn);
+        const first=groups[0]?.activeTab,middle=groups[1]?.activeTab,lastTab=groups[2]?.activeTab;
+        const terminal=vscode.window.terminals.filter(t=>t.name==='CLI · UCLI').at(-1);
+        const result={activeGroup:vscode.window.tabGroups.activeTabGroup.viewColumn,threeGroups:groups.length===3,cliFirst:first?.input instanceof vscode.TabInputTerminal,
+          agentMiddle:middle?.input instanceof vscode.TabInputWebview&&middle.input.viewType.includes('ucli.chat'),
+          browserLast:lastTab?.label==='UCLI browser proof',
+          terminalCount:vscode.window.terminals.length,cliPID:terminal?await terminal.processId:null,
+          groups:groups.map(g=>({column:g.viewColumn,tabs:g.tabs.map(t=>({label:t.label,type:t.input?.constructor?.name,viewType:t.input?.viewType,active:t.isActive}))}))};
+        fs.writeFileSync(path.join(proof,'layout-state.json'),JSON.stringify(result,null,2));
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:result}));continue;
+      }else if(action.command==='settledCLI'){
+        const terminals=vscode.window.terminals.filter(t=>t.name==='CLI · UCLI');
+        const details=await Promise.all(terminals.map(async t=>{const pid=await t.processId;let alive;try{process.kill(pid,0);alive=true;}catch(error){alive=error.code==='ESRCH'?false:'unknown';}return {pid,alive,exit:t.exitStatus};}));
+        const result={cachedCount:terminals.length,liveCount:details.filter(t=>t.alive===true).length,unknownCount:details.filter(t=>t.alive==='unknown').length,terminals:details,tabs:vscode.window.tabGroups.all.flatMap(g=>g.tabs).filter(t=>t.input instanceof vscode.TabInputTerminal).length};
+        fs.writeFileSync(path.join(proof,'terminal-recovery.json'),JSON.stringify(result));
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:result}));continue;
+      }else if(action.command==='closeLayoutPanes'){
+        const cliTab=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.input instanceof vscode.TabInputTerminal&&t.label==='CLI · UCLI');
+        assert(cliTab,'the exact CLI editor tab exists');await vscode.window.tabGroups.close(cliTab);
+        const browser=vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.label==='UCLI browser proof');
+        assert(browser,'the exact test browser tab exists');await vscode.window.tabGroups.close(browser);
+        await wait(250);
+        fs.writeFileSync(path.join(proof,'terminal-close-state.json'),JSON.stringify(await Promise.all(vscode.window.terminals.map(async t=>{const pid=await t.processId;let alive;try{process.kill(pid,0);alive=true;}catch(error){alive=error.code==='ESRCH'?false:'unknown';}return {name:t.name,pid,alive,exit:t.exitStatus};})),null,2));
+      }else if(action.command==='stopCLI'){
+        const terminal=vscode.window.terminals.filter(t=>t.name==='CLI · UCLI').at(-1);
+        assert(terminal,'the exact CLI exists before stopping its shell');terminal.sendText('exit',true);
+        const pid=await terminal.processId;let exited=false;
+        for(let i=0;i<100&&!exited;i++){try{process.kill(pid,0);}catch(error){if(error.code==='ESRCH')exited=true;else throw error;}if(!exited)await wait(100);}
+        assert(exited,'the exact owned shell process has exited');
+      }else if(action.command==='recreateLayout'){
+        await api.panes.openLayout(action.url);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
         fs.writeFileSync(path.join(proof,'host.json'),JSON.stringify({checks,snapshot},null,2));

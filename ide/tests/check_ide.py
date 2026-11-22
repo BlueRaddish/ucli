@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 import datetime
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
@@ -10,12 +11,12 @@ import shutil
 import socket
 import subprocess
 import time
+import threading
 import traceback
 import urllib.request
 import uuid
 
-from playwright.sync_api import sync_playwright
-from cdp_view import find_view
+from cdp_view import find_view,find_document,find_workbench,EditorCDP
 from windows_process import DesktopProcess
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,12 +32,15 @@ PROFILE = PROOF / 'profile'
 (PROFILE/'User/settings.json').write_text(json.dumps({
     'workbench.startupEditor':'none', 'update.mode':'none', 'telemetry.telemetryLevel':'off',
     'workbench.colorTheme':'Default Dark Modern', 'ucli.openChatOnStartup':False,
+    'ucli.openWorkspaceOnStartup':False,'terminal.integrated.defaultProfile.windows':'Command Prompt',
+    'terminal.integrated.confirmOnKill':'never',
     'editor.minimap.enabled':False, 'window.restoreWindows':'none',
     'workbench.secondarySideBar.defaultVisibility':'hidden',
     'extensions.autoUpdate':False, 'git.openRepositoryInParentFolders':'never'
 }))
 EXTENSIONS=PROOF/'extensions'
-shutil.copytree(BUILD/'extensions/blueraddish.ucli-ide-0.1.0',EXTENSIONS/'blueraddish.ucli-ide-0.1.0')
+EXTENSION_VERSION=json.loads((ROOT/'ide/extension/package.json').read_text())['version']
+shutil.copytree(BUILD/'extension-build',EXTENSIONS/f'blueraddish.ucli-ide-{EXTENSION_VERSION}')
 DRIVER=EXTENSIONS/'blueraddish.ucli-ide-qa-0.0.1'
 DRIVER.mkdir()
 (DRIVER/'package.json').write_text(json.dumps({'name':'ucli-ide-qa','publisher':'blueraddish','version':'0.0.1',
@@ -72,8 +76,22 @@ source_paths += [ROOT/'tools/ide.py',ROOT/'docs/ide-roadmap.md']
 source_hashes={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in source_paths}
 for source in (ROOT/'ide/extension').rglob('*'):
     if source.is_file() and 'tests' not in source.relative_to(ROOT/'ide/extension').parts:
-        built=BUILD/'extensions/blueraddish.ucli-ide-0.1.0'/source.relative_to(ROOT/'ide/extension')
+        built=BUILD/'extension-build'/source.relative_to(ROOT/'ide/extension')
         assert source.read_bytes()==built.read_bytes(),f'Rebuild the changed extension before QA: {source}'
+
+class PageHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith('/next'):
+            page='<html><title>UCLI next page</title><body><h1>Next page reached</h1></body></html>'
+        else:
+            page='<html><title>UCLI browser proof</title><body><h1>UCLI web pane</h1><input id="browser-draft" aria-label="Browser draft"><a href="/next">Next page</a></body></html>'
+        data=page.encode()
+        self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+    def log_message(self,*args):pass
+
+server=http.server.ThreadingHTTPServer(('127.0.0.1',0),PageHandler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+web_url=f'http://127.0.0.1:{server.server_port}/'
 
 
 def capture_windows():
@@ -105,7 +123,7 @@ def wait_json(file,timeout=60):
         if process is not None and process.poll() is not None and not file.exists():
             raise RuntimeError(f'Editor exited {process.returncode} before {file.name}; inspect editor.log')
         try:
-            return json.loads(file.read_text())
+            return json.loads(file.read_text(encoding='utf-8'))
         except (OSError,ValueError):
             time.sleep(.1)
     raise TimeoutError(str(file))
@@ -119,7 +137,7 @@ def action(command,**params):
     end=time.monotonic()+20
     while time.monotonic()<end:
         try:
-            result=json.loads((PROOF/'control-result.json').read_text())
+            result=json.loads((PROOF/'control-result.json').read_text(encoding='utf-8'))
             if result['id']==identity:
                 if not result['ok']:
                     raise RuntimeError(result.get('error'))
@@ -157,7 +175,7 @@ def stop_editor():
     global process,desktop,browser
     if browser:
         try:
-            browser.new_browser_cdp_session().send('Browser.close')
+            browser.close()
         except Exception:
             pass
         browser=None
@@ -175,7 +193,7 @@ def stop_editor():
 
 
 def find_frame(kind='chat'):
-    page=browser.contexts[0].pages[0]
+    page=browser.page
     return page,find_view(port,kind)
 
 
@@ -186,10 +204,10 @@ def main():
     ready=wait_json(PROOF/'ready.json')
     checks.extend(ready['checks'])
     print('Native editor and extension host are ready.',flush=True)
-    with sync_playwright() as playwright:
-        browser=playwright.chromium.connect_over_cdp(f'http://127.0.0.1:{port}')
+    with EditorCDP(port) as connected:
+        browser=connected
         (PROOF/'targets.json').write_text(json.dumps(json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list')),indent=2))
-        (PROOF/'contexts.json').write_text(json.dumps([{'pages':[{'url':p.url,'frames':[f.url for f in p.frames]} for p in c.pages]} for c in browser.contexts],indent=2))
+        (PROOF/'contexts.json').write_text(json.dumps({'url':browser.url,'transport':'Direct CDP; no auto-attach or paused future browser targets'},indent=2))
         page,frame=find_frame()
         frame.locator('#prompt').wait_for()
         check(frame.get_by_role('heading',name='What are we building?').count()==1,'Chat workspace is rendered in the real editor')
@@ -258,6 +276,93 @@ def main():
         action('closeShell')
         inspect.get_by_role('button',name='Terminal closed',exact=True).wait_for()
         check(inspect.get_by_role('button',name='Terminal closed',exact=True).is_disabled(),'Closed terminal cannot be reopened through a stale session action')
+        action('workspace')
+        page,hub=find_frame('workspace')
+        hub.get_by_role('heading',name='Choose how to work',exact=True).wait_for()
+        check(hub.get_by_role('button',name='Open CLI',exact=True).count()==1 and hub.get_by_role('button',name='Open agent',exact=True).count()==1 and hub.get_by_role('button',name='Open web',exact=True).count()==1,'Workspace exposes CLI, Agent and Web surfaces')
+        action('maximize')
+        page.screenshot(path=str(PROOF/'workspace-dark.png'))
+        action('theme',theme='Default Light Modern')
+        time.sleep(.3)
+        page.screenshot(path=str(PROOF/'workspace-wide-light.png'))
+        action('theme',theme='Default Dark Modern')
+        action('maximize')
+        hub.get_by_role('button',name='Open CLI',exact=True).click()
+        pane_state=action('cliProof')
+        check(pane_state['cliInEditor'],'CLI is a real terminal editor tab')
+        check((PROJECT/'cli-proof.txt').read_text().strip()=='UCLI_CLI_PANE','CLI pane executed a real shell command in the project')
+        action('workspace')
+        page,hub=find_frame('workspace')
+        hub.get_by_role('button',name='Open agent',exact=True).click()
+        page,agent=find_frame()
+        check(agent.locator('#prompt').input_value()=='Unsent follow-up survives restart','Agent pane keeps the selected conversation and draft')
+        action('workspace')
+        page,hub=find_frame('workspace')
+        hub.locator('#web-address').fill('javascript:alert(1)')
+        hub.get_by_role('button',name='Open web',exact=True).click()
+        end=time.monotonic()+5
+        while 'https://' not in hub.locator('#workspace-notice').inner_text() and time.monotonic()<end:time.sleep(.1)
+        check('https://' in hub.locator('#workspace-notice').inner_text(),'Unsupported web schemes are refused before navigation')
+        hub.locator('#web-address').fill(web_url)
+        hub.locator('#web-address').press('Enter')
+        time.sleep(.5)
+        (PROOF/'browser-targets.json').write_text(json.dumps(json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list')),indent=2))
+        page.screenshot(path=str(PROOF/'browser-open.png'),timeout=5000)
+        web=find_document(port,web_url)
+        web.get_by_role('heading',name='UCLI web pane',exact=True).wait_for()
+        check(web.get_by_role('heading',name='UCLI web pane',exact=True).count()==1,'Native browser rendered a real loopback web page')
+        web.locator('#browser-draft').fill('Browser input survives layout')
+        action('workspace')
+        page,hub=find_frame('workspace')
+        hub.get_by_role('button',name='Open three-pane layout',exact=True).click()
+        pane_state=action('layoutState')
+        check(pane_state['threeGroups'] and pane_state['cliFirst'] and pane_state['agentMiddle'] and pane_state['browserLast'],'Three-pane layout places CLI, Agent and Web in separate editor groups')
+        check(find_document(port,web_url).locator('#browser-draft').input_value()=='Browser input survives layout','Layout reuses the live browser and its page input')
+        count,pid=pane_state['terminalCount'],pane_state['cliPID']
+        pane_state=action('repeatLayout')
+        check(pane_state['terminalCount']==count and pane_state['cliPID']==pid,'Repeating the layout preserves the existing CLI process')
+        page.screenshot(path=str(PROOF/'three-panes.png'))
+        web=find_document(port,web_url)
+        web.get_by_role('link',name='Next page',exact=True).click()
+        next_page=find_document(port,web_url+'next');next_page.get_by_role('heading',name='Next page reached',exact=True).wait_for()
+        check(next_page.get_by_role('heading',name='Next page reached',exact=True).count()==1,'Browser navigation follows a real page link')
+        (PROOF/'browser-history-before.json').write_text(json.dumps(next_page.call('Page.getNavigationHistory',{}),indent=2))
+        workbench=find_workbench(port)
+        controls=workbench.evaluate('Array.from(document.querySelectorAll("[aria-label]" )).filter(e=>/Back/.test(e.getAttribute("aria-label"))).map(e=>({tag:e.tagName,label:e.getAttribute("aria-label"),cls:e.className,role:e.getAttribute("role"),parents:[e.parentElement?.className,e.parentElement?.parentElement?.className,e.parentElement?.parentElement?.parentElement?.className]}))')
+        (PROOF/'back-controls.json').write_text(json.dumps(controls,indent=2))
+        back=workbench.locator('.browser-navbar [aria-label^="Go Back"]')
+        check(back.count()==1,'Browser exposes its native scoped Back control')
+        (PROOF/'browser-active-state.json').write_text(json.dumps(action('layoutState'),indent=2))
+        (PROOF/'browser-navbar.txt').write_text(workbench.locator('.browser-navbar').inner_text())
+        deadline=time.monotonic()+5
+        while back.evaluate('(e)=>e.classList.contains("disabled")') and time.monotonic()<deadline:time.sleep(.1)
+        back.click()
+        time.sleep(.3)
+        (PROOF/'browser-history-after.json').write_text(json.dumps(next_page.call('Page.getNavigationHistory',{}),indent=2))
+        previous=find_document(port,web_url);previous.get_by_role('heading',name='UCLI web pane',exact=True).wait_for()
+        check(previous.get_by_role('heading',name='UCLI web pane',exact=True).count()==1,'Native browser Back returns to the prior page')
+        action('closeLayoutPanes')
+        action('recreateLayout',url=web_url)
+        recreated=find_document(port,web_url);recreated.get_by_role('heading',name='UCLI web pane',exact=True).wait_for()
+        pane_state=action('layoutState')
+        check(pane_state['cliFirst'] and pane_state['agentMiddle'] and pane_state['browserLast'] and pane_state['cliPID']!=pid,'Layout recreates the closed CLI and browser in their intended groups')
+        recovery=action('settledCLI')
+        check(recovery['liveCount']==1 and recovery['unknownCount']==0 and recovery['tabs']==1,'Recovery leaves one live CLI process and one CLI editor tab')
+        action('stopCLI')
+        action('recreateLayout',url=web_url)
+        pane_state=action('layoutState')
+        check(pane_state['cliFirst'] and pane_state['cliPID']!=pid,'Layout creates a new CLI after the former shell actually exits')
+        action('cliProof',recovery=True)
+        check((PROJECT/'cli-recovery-proof.txt').read_text().strip()=='UCLI_CLI_PANE','Recreated CLI executes a fresh shell command')
+        action('workspace')
+        page,hub=find_frame('workspace')
+        action('theme',theme='Default Light Modern')
+        time.sleep(.4)
+        page.screenshot(path=str(PROOF/'workspace-light.png'))
+        page.set_viewport_size({'width':950,'height':850})
+        page.emulate_media(reduced_motion='reduce')
+        check(hub.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),'Workspace launcher fits a narrow editor group without overflow')
+        page.screenshot(path=str(PROOF/'workspace-narrow.png'))
         action('done')
         process.wait(timeout=30)
         check(process.returncode==0,'Native extension-host integration route passed')
@@ -279,12 +384,13 @@ except Exception:
     (PROOF/'failure.txt').write_text(traceback.format_exc())
     if browser:
         try:
-            browser.contexts[0].pages[0].screenshot(path=str(PROOF/'failure.png'))
+            browser.page.screenshot(path=str(PROOF/'failure.png'))
         except Exception:
             pass
     raise
 finally:
     stop_editor()
+    server.shutdown();server.server_close()
     unchanged=all(hashlib.sha256((ROOT/p).read_bytes()).hexdigest()==digest for p,digest in source_hashes.items())
     (PROOF/'receipt.json').write_text(json.dumps({'checks':checks,'count':len(checks),
         'passed':not (PROOF/'failure.txt').exists() and unchanged,'source_unchanged':unchanged,

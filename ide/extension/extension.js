@@ -3,6 +3,7 @@ const vscode=require('vscode');
 const path=require('node:path');
 const fs=require('node:fs');
 const crypto=require('node:crypto');
+const {createPanes}=require('./panes');
 
 class Items {
   constructor(kind){this.kind=kind;this.items=[];this.change=new vscode.EventEmitter();this.onDidChangeTreeData=this.change.event;}
@@ -21,7 +22,7 @@ async function activate(context){
   const conversations=context.workspaceState.get('ucli.conversations.v1',[]);
   let currentID=context.workspaceState.get('ucli.currentConversation','');
   if(!conversations.some(c=>c.id===currentID))currentID='';
-  let scratch=context.workspaceState.get('ucli.scratch',''),panel,inspector,notice='',selectedAgent='';
+  let scratch=context.workspaceState.get('ucli.scratch',''),panel,inspector,paneManager,notice='',selectedAgent='';
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
   context.subscriptions.push(tree.change,agents.change,vscode.window.registerTreeDataProvider('ucli.tasks',tree),vscode.window.registerTreeDataProvider('ucli.activity',agents));
   function current(){return conversations.find(c=>c.id===currentID);}
@@ -33,8 +34,8 @@ async function activate(context){
   }
   function snapshot(){return {workspace:vscode.workspace.workspaceFolders?.[0]?.name||'No project',conversation:current()||null,
     messages:current()?.messages||[],draft:current()?current().draft:scratch,agents:[...sessions.values()],notice,status:'Saved locally',modelConnected:false};}
-  function refresh(){tree.update(conversations.slice().sort((a,b)=>b.updated.localeCompare(a.updated)));agents.update([...sessions.values()].reverse());vscode.commands.executeCommand('setContext','ucli.noTasks',!conversations.length);panel?.webview.postMessage({type:'state',state:snapshot()});inspector?.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:vscode.workspace.workspaceFolders?.[0]?.uri.fsPath||'No project'});}
-  function report(error){notice=error?.message||'The operation could not complete.';refresh();}
+  function refresh(){tree.update(conversations.slice().sort((a,b)=>b.updated.localeCompare(a.updated)));agents.update([...sessions.values()].reverse());vscode.commands.executeCommand('setContext','ucli.noTasks',!conversations.length);panel?.webview.postMessage({type:'state',state:snapshot()});inspector?.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:vscode.workspace.workspaceFolders?.[0]?.uri.fsPath||'No project'});paneManager?.refresh();}
+  function report(error){notice=error?.message||'The operation could not complete.';paneManager?.error(error);refresh();}
   function setDraft(text){if(current())current().draft=text;else scratch=text;}
   async function savePrompt(input){
     if(typeof input!=='string'||!input.trim())return;
@@ -49,12 +50,14 @@ async function activate(context){
   async function newChat(){currentID='';notice='';await persist();await openChat();refresh();}
   function html(webview,kind='chat'){
     const nonce=crypto.randomBytes(18).toString('base64'),base=path.join(context.extensionPath,'media');
-    const css=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workbench.css'))),script=webview.asWebviewUri(vscode.Uri.file(path.join(base,'chat.js')));
-    return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"></head><body data-view="${kind}"><main id="app"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    const css=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workbench.css'))),script=webview.asWebviewUri(vscode.Uri.file(path.join(base,kind==='workspace'?'workspace.js':'chat.js')));
+    const paneCss=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workspace.css')));
+    return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${paneCss}"></head><body data-view="${kind}"><main id="app"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
-  async function openChat(){
-    if(panel){panel.reveal(panel.viewColumn||vscode.ViewColumn.Beside);refresh();return;}
-    panel=vscode.window.createWebviewPanel('ucli.chat','UCLI Chat',vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
+  async function openChat(position){
+    const column=Number.isInteger(position)?position:undefined;
+    if(panel){panel.reveal(column??panel.viewColumn??vscode.ViewColumn.Beside);refresh();return;}
+    panel=vscode.window.createWebviewPanel('ucli.chat','UCLI Agent',column??vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     panel.webview.html=html(panel.webview);
     panel.onDidDispose(()=>{panel=undefined;},null,context.subscriptions);
     panel.webview.onDidReceiveMessage(async message=>{
@@ -70,6 +73,7 @@ async function activate(context){
           case 'changes':await vscode.commands.executeCommand('workbench.view.scm');break;
           case 'artifact':await openArtifact();break;
           case 'context':await addContext();break;
+          case 'workspace':await paneManager.openWorkspace();break;
         }
       }catch(error){report(error);}
     },null,context.subscriptions);refresh();
@@ -98,12 +102,12 @@ async function activate(context){
       {label:'Shell',description:'Open a project terminal',command:''}
     ],{title:'Open an agent terminal',placeHolder:'Choose a native agent or project shell'});
     if(!choice)return;
-    const terminal=vscode.window.createTerminal({name:`${choice.label} · UCLI`,cwd:folder()});
+    const terminal=vscode.window.createTerminal({name:`${choice.label} · UCLI`,cwd:folder(),location:{viewColumn:vscode.ViewColumn.Active}});
     selectedAgent=recordTerminal(terminal,choice.label,true);terminal.show();if(choice.command)terminal.sendText(choice.command,true);
   }
   async function showSession(id){const terminal=terminals.get(id);if(!terminal)throw new Error('This terminal has closed. Its source changes and saved files remain available.');selectedAgent=id;terminal.show();}
   async function inspect(){
-    if(inspector){inspector.reveal(vscode.ViewColumn.Beside);inspector.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:folder()});return;}
+    if(inspector){inspector.reveal(inspector.viewColumn);inspector.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:folder()});return;}
     inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',vscode.ViewColumn.Beside,{enableScripts:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     inspector.webview.html=html(inspector.webview,'inspector');
     inspector.webview.onDidReceiveMessage(async message=>{
@@ -118,15 +122,18 @@ async function activate(context){
     inspector.onDidDispose(()=>{inspector=undefined;},null,context.subscriptions);
   }
   async function openArtifact(){const files=await vscode.window.showOpenDialog({canSelectMany:false,defaultUri:vscode.workspace.workspaceFolders?.[0]?.uri,openLabel:'Open output or log'});if(files?.[0])await vscode.window.showTextDocument(files[0],{preview:false});}
+  function closedTerminal(terminal){for(const[id,t]of terminals)if(t===terminal){terminals.delete(id);const session=sessions.get(id);session.status='Terminal closed';session.exitCode=terminal.exitStatus?.code;refresh();}}
+  paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal});
   const commands={'ucli.chat':openChat,'ucli.newChat':newChat,'ucli.openTask':loadConversation,'ucli.inspectTask':inspect,
+    'ucli.workspace':paneManager.openWorkspace,'ucli.openCLI':()=>paneManager.openCLI(),'ucli.openWeb':url=>paneManager.openWeb(typeof url==='string'?url:''),'ucli.openPaneLayout':url=>paneManager.openLayout(typeof url==='string'?url:''),
     'ucli.openAgent':openAgent,'ucli.openAgentSession':showSession,'ucli.showChanges':()=>vscode.commands.executeCommand('workbench.view.scm'),
     'ucli.openArtifact':openArtifact,'ucli.refresh':refresh,'ucli.roadmap':roadmap,'ucli.addContext':addContext};
   for(const[name,handler]of Object.entries(commands))context.subscriptions.push(vscode.commands.registerCommand(name,(...args)=>Promise.resolve(handler(...args)).catch(report)));
-  context.subscriptions.push(vscode.window.onDidCloseTerminal(terminal=>{for(const[id,t]of terminals)if(t===terminal){terminals.delete(id);const session=sessions.get(id);session.status='Terminal closed';session.exitCode=terminal.exitStatus?.code;refresh();inspector?.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:folder()});}}));
+  context.subscriptions.push(vscode.window.onDidCloseTerminal(closedTerminal));
   for(const terminal of vscode.window.terminals)recordTerminal(terminal,terminal.name,false);
   refresh();if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await roadmap();
-  if(vscode.workspace.getConfiguration('ucli').get('openChatOnStartup',true)&&vscode.workspace.workspaceFolders)await openChat();
+  if(vscode.workspace.workspaceFolders){if(vscode.workspace.getConfiguration('ucli').get('openWorkspaceOnStartup',true))await paneManager.openWorkspace();else if(vscode.workspace.getConfiguration('ucli').get('openChatOnStartup',true))await openChat();}
   if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await vscode.commands.executeCommand('workbench.view.extension.ucli');
-  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal};
+  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
 }
 module.exports={activate};
