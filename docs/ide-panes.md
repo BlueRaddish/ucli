@@ -1,0 +1,49 @@
+# CLI, agent and web panes
+
+The second IDE milestone adds three first-class editor surfaces: **CLI**, **Agent**
+and **Web**, with a discoverable UCLI Workspace launcher. The agent view retains
+local conversations/drafts; the old model layer remains deferred.
+
+The primary loop is: open Workspace → choose a surface or open the three-pane
+layout → work and switch tabs → return without losing draft/input/session state.
+Native Code-OSS editor tabs provide resizing, dragging, splits and separate
+editor windows. A three-pane layout uses a shell on the left, agent/chat in the
+middle and the browser on the right. Repeating that action reuses its live shell
+and browser instead of starting new work. Closing an editor surface is distinct
+from stopping a terminal; the native terminal controls retain that decision.
+
+Compared a permanently fixed three-column screen, a custom embedded terminal/web
+canvas and native editor surfaces with a launcher. Selected native surfaces:
+full editing/terminal/browser behavior stays with the established editor, while
+users choose their own allocation and can return to code or a single full pane.
+Use the existing native theme tokens and responsive, keyboard-operable controls.
+
+The CLI uses `window.createTerminal` with an editor location and the selected
+workspace cwd. It honors workspace trust. Opening a plain CLI never launches an
+AI agent. The separately labelled native-agent action keeps the existing Codex,
+Claude and Antigravity choices. Agent opens the existing UCLI conversation view
+without submitting input or claiming a model connection.
+
+Web uses the pinned Code-OSS `workbench.action.browser.open` implementation,
+whose local source accepts `{url, openToSide, reuseUrlFilter}`. Use actual native
+browser pages, address/history controls and browser session handling. UCLI URL
+entry accepts HTTP(S), localhost and a blank new tab; it refuses executable and
+unsupported URL schemes. No credential/profile import is performed. If an editor
+build lacks the integrated browser, report that capability as unavailable.
+
+First proof targets: actual shell command in an editor tab; distinct agent view
+with preserved draft; a locally served browser page and navigation; malformed URL
+refusal; three native groups with their intended surface; repeated layout with
+the same live terminal/browser; source/draft continuity; light/dark/narrow and
+keyboard controls. Extend `python tools/ide.py check`, using the existing private
+desktop and synthetic project. Opening public sites or native agent shells does
+not establish authenticated inference or universal website compatibility.
+
+Source references: [terminal API](https://code.visualstudio.com/api/references/vscode-api#TerminalOptions),
+[integrated browser](https://code.visualstudio.com/docs/debugtest/integrated-browser),
+[cmux workspace/control reference](https://cmux.com/docs/api).
+cmux's main app is currently macOS-only and its Browser Windows channel is
+unavailable. No cmux implementation is copied for these native editor surfaces;
+the repository's existing MIT license is unchanged. Any later copy must identify
+the specific upstream file/license, retain notices and satisfy its distribution
+terms; cmux's server subtrees are separately BUSL-licensed.
