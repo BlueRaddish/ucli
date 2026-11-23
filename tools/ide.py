@@ -87,10 +87,14 @@ def build():
                     ignore=shutil.ignore_patterns('tests'))
     (extension / 'docs').mkdir(exist_ok=True)
     shutil.copyfile(ROOT / 'docs/ide-roadmap.md', extension / 'docs/ide-roadmap.md')
-    shutil.copyfile(ROOT / 'LICENSE', extension / 'LICENSE')
+    for name in ('cmux-feature-candidates.md','ide-verification.md'):
+        shutil.copyfile(ROOT / 'docs' / name, extension / 'docs' / name)
+    for name in ('LICENSE','LICENSING.md','THIRD_PARTY_NOTICES.md'):
+        shutil.copyfile(ROOT / name, extension / name)
+    shutil.copytree(ROOT / 'LICENSES', extension / 'LICENSES', dirs_exist_ok=True)
     package=BUILD/f'ucli-ide-{EXTENSION_VERSION}.vsix'
     with zipfile.ZipFile(package,'w',compression=zipfile.ZIP_DEFLATED) as bundle:
-        bundle.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="css" ContentType="text/css"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="md" ContentType="text/markdown"/></Types>')
+        bundle.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="css" ContentType="text/css"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="md" ContentType="text/markdown"/><Default Extension="txt" ContentType="text/plain"/></Types>')
         bundle.writestr('extension.vsixmanifest',f'''<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><Identity Language="en-US" Id="ucli-ide" Version="{EXTENSION_VERSION}" Publisher="blueraddish"/><DisplayName>UCLI IDE</DisplayName><Description xml:space="preserve">Code, CLI, agent and web workspace</Description><Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.100.0"/></Properties></Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/><Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>''')
         for source in extension.rglob('*'):
             if source.is_file():bundle.write(source,'extension/'+source.relative_to(extension).as_posix())

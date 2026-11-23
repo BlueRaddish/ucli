@@ -59,4 +59,7 @@ Prior bounded native checks on Windows x64 completed small read-only requests wi
 
 Contributions are welcome, especially on small issues, offline protocol fixtures, task recovery, cross-platform portability, and terminal usability. See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/verification.md](docs/verification.md), and [docs/next-development.md](docs/next-development.md) before opening a pull request.
 
-Released under the MIT License ([LICENSE](LICENSE)), copyright 2026 BlueRaddish.
+Released under **GPL-3.0-or-later** ([LICENSE](LICENSE)), copyright 2026 BlueRaddish.
+The [licensing page](LICENSING.md) explains the preserved prior MIT grant,
+third-party notices and compatible cmux reuse. Review the
+[cmux feature candidates](docs/cmux-feature-candidates.md) before choosing the next implementation slice.

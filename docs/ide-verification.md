@@ -1,5 +1,24 @@
 # IDE verification
 
+## GPL licensing and cmux selection preparation
+
+December 16, 2026. Extension `0.2.1` changes licensing metadata and packaging;
+it adds a source-backed feature selection document without implementing its
+proposals. The real Windows route again passed **40 checks**, with frozen source,
+at `.build/ide/qa-20261216T213606/receipt.json`. No editor UI implementation changed.
+
+The GPL text was downloaded verbatim from GNU and the original MIT text retained.
+A separate package inspection compared the actual VSIX entries to source:
+`LICENSE`, `LICENSING.md`, `THIRD_PARTY_NOTICES.md`, `LICENSES/MIT.txt` and the
+candidate checklist. The previous `0.2.0` VSIX fails this new packaging contract,
+providing a negative control; the `0.2.1` package passes. The earlier package
+remains a valid historical MIT build, not a failed GPL release. Local license
+source hashes and package/delivery receipts are retained outside public source.
+
+The source-backed checklist contains 24 unselected candidate IDs. Selecting
+features, inspecting their actual upstream file licenses and implementing the
+selected subset follow owner review. No cmux code or schema is imported here.
+
 ## CLI, Agent and Web panes
 
 Windows x64, December 16, 2026. Extension `0.2.0`, implementation commit

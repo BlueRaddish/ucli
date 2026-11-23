@@ -47,6 +47,8 @@ Source references: [terminal API](https://code.visualstudio.com/api/references/v
 [cmux workspace/control reference](https://cmux.com/docs/api).
 cmux's main app is currently macOS-only and its Browser Windows channel is
 unavailable. No cmux implementation is copied for these native editor surfaces;
-the repository's existing MIT license is unchanged. Any later copy must identify
-the specific upstream file/license, retain notices and satisfy its distribution
-terms; cmux's server subtrees are separately BUSL-licensed.
+the pane milestone was delivered under the then-current MIT license. The later
+[licensing change](../LICENSING.md) sets GPL-3.0-or-later for the combined UCLI
+project while preserving prior MIT notices. Any later copy must identify the
+specific upstream file/license, retain notices and satisfy its distribution terms;
+cmux's server subtrees are separately BUSL-licensed.

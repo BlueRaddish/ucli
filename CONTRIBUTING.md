@@ -4,6 +4,12 @@ UCLI is an experimental source project. We welcome narrow, focused branches and 
 
 ## Prerequisites and Verification
 
+New contributions are GPL-3.0-or-later unless separately noted. Retain existing
+copyright and license notices; record any imported code's upstream revision,
+paths, license and changes in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+See [LICENSING.md](LICENSING.md), including the preserved earlier MIT grant and
+the separate licensing of some cmux subtrees.
+
 Building and checking UCLI requires Go `1.27.2` and Python `3.13` using the standard library runner:
 
 ```sh

@@ -4,6 +4,11 @@ The desktop foundation for the combined UCLI project. Uses the MIT-licensed
 Code-OSS editor through official VSCodium, with a small first-party extension.
 Older projects and the existing Go CLI remain intact as references.
 
+The combined UCLI project and its extension are GPL-3.0-or-later; the editor keeps
+its own upstream terms. See [the licensing page](../LICENSING.md). The VSIX retains
+the GPL text, prior MIT notice and third-party notices. The
+[cmux feature candidates](../docs/cmux-feature-candidates.md) await owner selection.
+
 The owner explicitly deferred the old UCLI model integration. This build offers
 real file editing, CLI/Agent/Web editor panes, a chat-style prompt/draft workspace,
 native agent terminals and an inspector linking to terminals, Git changes and output/log files. Saved

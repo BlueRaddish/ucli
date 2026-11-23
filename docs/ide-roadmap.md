@@ -10,6 +10,10 @@ This checklist consolidates your requested functionality. An unchecked item mean
 
 **Second milestone:** CLI, Agent and Web editor panes with a Workspace launcher and a reusable three-pane layout. The Web pane uses the native integrated browser. Verification and its exact scope are recorded in [the IDE checks](ide-verification.md).
 
+**Next selection:** review and trim the [cmux feature candidates](cmux-feature-candidates.md).
+These are proposals; implementation waits for your shortlist. The combined project
+now uses [GPL-3.0-or-later](../LICENSING.md), retaining prior MIT and third-party notices.
+
 ## Start here — the personal IDE
 
 - [x] Choose an established, fully open-source IDE foundation; compare Code-OSS/VSCodium and Eclipse Theia.
