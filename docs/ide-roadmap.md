@@ -1,138 +1,182 @@
-# UCLI — project checklist
+# UCLI — what to build next
 
-Updated December 16, 2026.
+December 19, 2026 · Proposed build order · Windows first
 
-**Direction:** UCLI is now the single home for continued development of the IDE, universal agent interface and personal assistant. RaddishHub, ParaDesk, Murmur, cly and msesh remain preserved reference projects. We will bring their useful capabilities into UCLI in stages.
+**First milestone** — Leave two projects open. While you edit one, an agent in the other asks a question. See which agent needs you, jump to its exact terminal, inspect the change, then return to your draft. No new model connection is required.
 
-This checklist consolidates your requested functionality. An unchecked item means **not yet delivered as part of the combined UCLI IDE**, even if an earlier project already contains some of it. Technical alternatives and unresolved decisions are listed separately at the end.
+This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and msesh. **Read top to bottom for priority.** Ranks are recommendations. Check a box only after the behavior works in UCLI. To trim the plan, strike out a row or mark it “later.” The stable C-numbers link the original [cmux choices and sources](cmux-feature-candidates.md) to this list. They remain optional even when they overlap with an existing goal.
 
-**First milestone:** a runnable VSCodium/Code-OSS editor with local chat-style prompt storage, recoverable drafts and native agent-terminal inspection. The owner deferred the old UCLI model layer; connecting models will be a fresh later integration. The editor route passed 23 checks, including a fresh-process restore. Native model inference and the broader assistant features remain unchecked below.
+| Build order | What you get | Why here |
+| --- | --- | --- |
+| [01–08](#1-find-the-agent-that-needs-you) | Project switcher, live agent activity and inbox | Make the existing panes useful together. |
+| [09–16](#2-return-to-work) | Saved layouts, restart recovery and history | Keep the right project and session across interruptions. |
+| [17–24](#3-put-the-assistant-on-watch) | Reminders, quiet mode, approvals and a work overview | Reuse the same events for the personal assistant. |
+| [25–35](#4-send-a-real-prompt) | Manual model selector, connected chat and run controls | Prove one complete route before adding automatic decisions. |
+| [36–42](#5-choose-models-and-accounts-automatically) | Usage, account switching and automatic routing | Base choices on verified accounts and real usage. |
+| [43–50](#6-coordinate-parallel-work) | Worktrees, agent teams and reusable workflows | Build on safe control of one task. |
+| [51–56](#7-work-with-web-pages-and-desktop-tools) | Browser context, web actions and scoped tools | Limit actions to a chosen target and permission. |
+| [57–66](#8-dictate-and-talk-to-the-assistant) | Local dictation, triple tap, Promptify and spoken replies | Give voice the same drafts and exact alert targets as the IDE. |
+| [67–74](#9-manage-memory-and-recurring-work) | Notes, checklists, schedules and digests | Reuse task history, model selection and delivery. |
+| [75–84](#10-keep-working-away-from-the-pc) | SSH, remote execution, phone controls and Android | Keep work running independently of the desktop. |
 
-**Second milestone:** CLI, Agent and Web editor panes with a Workspace launcher and a reusable three-pane layout. The Web pane uses the native integrated browser. Verification and its exact scope are recorded in [the IDE checks](ide-verification.md).
+**Shortcuts through the plan.** Local dictation can start as soon as drafts have a stable destination. Notes and checklists can start once project switching works. Neither needs automatic routing. The old UCLI model integration stays deferred. Ranks 25–42 describe a fresh integration.
 
-**Next selection:** review and trim the [cmux feature candidates](cmux-feature-candidates.md).
-These are proposals; implementation waits for your shortlist. The combined project
-now uses [GPL-3.0-or-later](../LICENSING.md), retaining prior MIT and third-party notices.
+## Already available
 
-## Start here — the personal IDE
+- [x] Launch a dedicated VSCodium/Code-OSS build with an isolated profile and a repeatable Windows setup.
+- [x] Open real folders and files, edit and save code, and use native tabs, syntax highlighting, search, Explorer, Git diffs and the command palette.
+- [x] Open a ChatGPT/Claude-style Agent pane beside code. Attach selected source, save local prompts and recover unsent drafts after a restart.
+- [x] Find saved conversations and agent terminals in the sidebar. Open a shell or explicitly launch a native agent, inspect the terminal and open Git changes or output files.
+- [x] Browse HTTP(S) sites and localhost with native navigation. Open CLI, Agent and Web together, reuse live panes and recreate closed panes.
 
-- [x] Choose an established, fully open-source IDE foundation; compare Code-OSS/VSCodium and Eclipse Theia.
-- [x] Produce a runnable UCLI development build with its own profile and launch command.
-- [x] Open project folders and their real files in the native editor.
-- [x] Open, edit and save real code files directly, with normal tabs and syntax highlighting.
-- [x] Retain native explorer, search, command palette, terminal and Git/diff surfaces from the established editor.
-- [x] Add a full chat-style prompt screen inspired by the ChatGPT and Claude apps; model responses follow separately.
-- [x] Let chat and source files sit side by side.
-- [x] Keep conversations and native agent terminals easy to find from a workspace sidebar inspired by cmux.
-- [x] Preserve saved prompts and unsent drafts across conversation navigation, view closing and editor restart.
-- [x] Open a real project CLI in an editor pane, with direct native-agent terminal choices.
-- [x] Open a separate Agent interface with saved conversations, source context and drafts.
-- [x] Open HTTP(S) websites and local previews in a native Web pane with address/history controls.
-- [x] Arrange CLI, Agent and Web side by side; reuse live panes and recreate closed ones.
-- [ ] Inspect agent output, current activity, task details and results directly inside the IDE.
-- [ ] Open a task's relevant file, diff or artifact from its activity view.
-- [ ] Preserve the selected workspace, drafts, open files and useful view state when moving around.
+**Current limits.** Save prompt stores text locally. The IDE cannot yet send that draft to a model or tell whether a terminal's task succeeded. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Models, subscriptions and accounts
+## 1. Find the agent that needs you
 
-- [ ] Provide one interface over the supported AI subscriptions, native agent CLIs and direct API connections.
-- [ ] Select provider, account, model, effort and permissions independently, with the effective choices visible.
-- [ ] Reuse existing supported sign-ins through explicit connection checks; keep sign-in separate from checking.
-- [ ] Support multiple isolated accounts per provider and explicit account switching.
-- [ ] Show dynamic model catalogs and explain unavailable or unsupported routes.
-- [ ] Show known usage, shared quota pools and reset times; label unavailable or stale information honestly.
-- [ ] Add eligible-account cycling and quota-aware waiting/fallback without changing the account of an accepted attempt.
-- [ ] Offer automatic model/effort selection informed by task needs, tools, quality preference, usage and resets.
-- [ ] Keep manual overrides and explain why a route was selected or refused.
-- [ ] Expand verified execution coverage beyond Codex/Claude to the other connected runtimes, including Antigravity and Muse where supported.
-- [ ] Retain a native escape route for features a managed adapter cannot expose.
+- [ ] **01 · Give each workspace and pane a stable ID** (C06). Let the IDE and a local CLI list, create, inspect and focus a specific target. Reject stale IDs even if another pane now occupies the same spot.
+- [ ] **02 · Switch whole projects from a vertical sidebar** (C01). Group files, shells, chats and previews under a named project. Switching back restores the selected pane and draft.
+- [ ] **03 · Identify similar checkouts** (C02). Show folder, branch, linked PR, local ports and latest alert when known. Two branches of the same repo must be easy to distinguish.
+- [ ] **04 · Follow native agent events** (C05). Start with one supported CLI. Capture session, turn, time and source for running, input needed and turn ended. Show unknown when evidence is missing.
+- [ ] **05 · Inspect live work** (C07). Open a task to see its goal, current step, streamed output, timestamped logs and progress supplied by the tool. Keep the composer responsive during long output.
+- [ ] **06 · Flag the right pane** (C03). Mark waiting agents, failures and ready results on both pane and project. Count unread events once and leave keyboard focus where it is.
+- [ ] **07 · Jump from one durable inbox** (C04). Keep blockers, questions and results across restart. Next unread opens the exact source. A closed target offers history or recovery without launching a duplicate.
+- [ ] **08 · Review the result in context.** From the run, open the relevant file and line, diff, test output or artifact. Return to the same run and scroll position. Label missing evidence explicitly.
 
-## Agent work and workflows
+**Try it** — Run two agents with similar names in different checkouts. Trigger one question twice. Expect one alert, the correct destination, the relevant diff and an intact draft in the other project.
 
-- [ ] Start and follow owned agent work from the IDE through the existing UCLI execution core.
-- [ ] Stream output while keeping the editor, composer and navigation usable.
-- [ ] Show meaningful states: preparing, accepted, running, waiting for input, finished, failed and uncertain.
-- [ ] Retain searchable task history, attempts, outputs and native session references.
-- [ ] Continue native conversation context where a verified adapter supports it; distinguish history display from actual model memory.
-- [ ] Steer, interrupt and cancel exact owned work with truthful outcomes.
-- [ ] Observe existing external sessions and show their supported actions separately from owned jobs.
-- [ ] Navigate to the exact relevant session without accidentally starting a duplicate.
-- [ ] Add fluid multi-agent workflows, dependencies, handoffs and task-specific verification.
-- [ ] Keep the simple workflow vocabulary: Input → Agent → Tools → Result → Delivery.
-- [ ] Reuse named inputs/outputs and configurable connections, with a useful visual workflow view.
-- [ ] Expose a common programmatic API for workspaces, connections, sessions, runs, tools, events and attention.
+## 2. Return to work
 
-## Assistant and attention — from RaddishHub
+- [ ] **09 · Recover a workspace after restart** (C09). Restore open files, selected views, splits, folders, drafts and safe browser locations. Mark disconnected terminals and offer reconnect or relaunch separately.
+- [ ] **10 · Save a pane preset or a whole layout** (C08). Save “build and preview” or “two reviewers and a diff.” Keep each pane's directory and options attached to it when reordered. Reopening a layout must avoid duplicate jobs.
+- [ ] **11 · Launch project commands** (C11). Offer named test, build, dev server and agent actions. Show the working directory and command before trusting project-supplied actions.
+- [ ] **12 · Navigate without a mouse** (C12). Switch projects, cycle agents and browser tabs, jump to unread work and go back. Keep native shortcuts, terminal text selection and visible focus.
+- [ ] **13 · Observe external sessions safely.** Discover opted-in cly or native sessions with their owner, folder and last activity. Offer only verified actions and mark read-only sessions clearly.
+- [ ] **14 · Search across conversation history** (C23). Preview what will be indexed. Filter local prompts and supported native histories by project, agent, date or text. Open the matching transcript with its origin.
+- [ ] **15 · Resume an exact native conversation** (C10). Verify provider, account, folder and native session ID. Show what context carries over. If resume is unsupported, offer a reviewed handoff or a fresh session.
+- [ ] **16 · Control the selected pane from scripts** (C06). Add a permission-checked input action, output snapshots and an event subscription to the local API. Require a specific live target and prevent replayed writes.
 
-- [ ] Keep a durable queue of agents needing attention, blockers, results and reminders.
-- [ ] Give brief contextual summaries and support “take me there,” “snooze,” “dismiss” and status commands.
-- [ ] Bind replies and actions to the exact alert/session that was selected or heard.
-- [ ] Keep local commands, monitoring and ordinary reminders free of routine model calls.
-- [ ] Support quiet mode, interruption, snooze persistence and sensible catch-up after being away.
-- [ ] Offer a useful overview of active work, including the earlier visual-map/assistant-guide idea.
-- [ ] Add scoped computer actions through supported APIs, background browser/CLI routes and verified native integrations.
-- [ ] Preserve foreground typing, focus and clipboard during background work.
+**Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-## Voice and prompt preparation — from Murmur
+## 3. Put the assistant on watch
 
-- [ ] Bring local speech-to-text into UCLI while preserving a transcript-only dictation path with no unsolicited rewriting.
-- [ ] Preserve hold-to-record, double-tap persistent recording and a discoverable triple-tap assistant entry.
-- [ ] Keep recording, transcription, assistant commands and ordinary typing/pasting as distinct destinations.
-- [ ] Preserve the accepted capture delay, shortcut cancellation and smooth indicator colour changes.
-- [ ] Support input-device selection, a shared microphone lease and reliable cancel/retry behavior.
-- [ ] Add spoken alerts/replies with explicit start/stop, interruption and quiet controls.
-- [ ] Keep optional realtime voice and its credentials/settings separate from ordinary local dictation.
-- [ ] Bring over Promptify: editable transcripts, explicit prompt improvement, pluggable engines and useful clarification/assumption controls.
-- [ ] Support selected vault/project context and vocabulary without rewriting technical language during ordinary dictation.
-- [ ] Validate with real speech, real headset use and prolonged shortcut use before claiming the voice loop is ready.
+- [ ] **17 · Ask “what needs me?”** Give a short local summary of waiting questions, blockers and finished work. Include the project, reason and next action. Status checks and monitoring cost no model calls.
+- [ ] **18 · Manage reminders alongside agents.** Create, edit and complete ordinary reminders. Snooze, dismiss or jump to an alert. Preserve deadlines and snoozes across restart.
+- [ ] **19 · Bind replies to the selected alert.** Freeze the originating session and turn when the user starts answering. If a newer alert arrives or the old request expires, never redirect that answer.
+- [ ] **20 · Set quiet hours and delivery rules** (C19). Choose inbox, desktop notification, sound or log per event. Suppress repeats, allow interruption and show one catch-up summary when you return.
+- [ ] **21 · Review native permission requests** (C16). Show the agent, account, task, requested tool, arguments and scope. Approve or deny once through a verified native channel. Fall back to the original prompt where needed.
+- [ ] **22 · See active work on a map.** Group projects, agents, blocked steps and results. Let the assistant guide you to an item with “take me there.” Provide the same actions in a compact list.
+- [ ] **23 · Find what is slowing the PC** (C18). Attribute CPU, memory and processes to projects, agents and browser panes where possible. Show unattributed usage separately and jump to the owner.
+- [ ] **24 · Keep watch when the editor closes.** Offer an optional local background service with visible ownership, start, stop and reconnect controls. Explain exactly which sessions and reminders will continue.
 
-## Memory, regular tasks and schedules — from ParaDesk
+**Try it** — Snooze one alert, answer a second while a third arrives, then reopen during quiet hours. Verify each action reached only its original target and routine monitoring used zero inference calls.
 
-- [ ] Give AI work, second-brain material and regular tasks a coherent home inside UCLI.
-- [ ] Browse project notes, session memories, digests and linked PARA material.
-- [ ] Inspect and manage checklist/action items with useful provenance and recovery.
-- [ ] Inspect scheduled jobs, their prompts, chosen models, recent runs and logs.
-- [ ] Run now, pause/resume and edit schedules with clear persistence and no duplicate scheduling.
-- [ ] Produce and inspect digests, briefings and other recurring outputs through selected providers.
-- [ ] Make connection setup and failed/partial operations recoverable rather than dependent on manual repair.
-- [ ] Keep one canonical memory publication path with verified writes, deduplication and visible coverage gaps.
+## 4. Send a real prompt
 
-## Across devices and while the computer is off
+- [ ] **25 · Check a connection without signing in.** Show app availability, supported version, account verification and last check separately. Offer explicit sign-in, reconnect and diagnostics. Leave credentials with the provider.
+- [ ] **26 · Show a live model catalog.** Discover exact model IDs, effort levels, supported tools and permissions. Distinguish cached, unavailable, disabled and unverified entries with a concrete recovery action.
+- [ ] **27 · Add the manual model selector.** Pick provider, account, model, effort and permissions independently beside the prompt. Show effective choices before sending. Changing one field preserves compatible pins and explains conflicts.
+- [ ] **28 · Send one real request from Agent.** Begin with one verified, read-only native route. Preview attached context, keep Save draft separate from Send and prevent duplicate submission. Record which account accepted the request.
+- [ ] **29 · Stream a conversation.** Render replies, code, tool activity and errors as they arrive. Allow copying, scrolling back and drafting the next message without jumping to the bottom.
+- [ ] **30 · Track each attempt durably.** Show preparing, accepted, running, waiting, finished, failed or uncertain. Keep searchable attempts, effective settings, partial output and native session references across restarts.
+- [ ] **31 · Follow up, steer or start fresh.** Label the action according to the task state. Show when steering takes effect and what history a follow-up will use. Preserve drafts when switching tasks.
+- [ ] **32 · Interrupt and recover safely.** Cancel only the chosen owned attempt. Distinguish requested stop, confirmed stop and unknown outcome. Reconcile before retrying and retain prior results.
+- [ ] **33 · Use the same actions in IDE, CLI and API.** Expose versioned connections, workspaces, sessions, attempts, tools, events and attention. Add discoverable commands, completion and help. Show why a control is unavailable.
+- [ ] **34 · Repeat the full loop with a second provider.** Target Codex and Claude Code first, subject to current verification. Keep a direct native launch for provider-only features and identify which controls UCLI loses.
+- [ ] **35 · Support direct APIs alongside subscriptions.** Identify credential type, tool owner and billing path before sending. Require explicit opt-in to paid API use, including any fallback from a subscription.
 
-- [ ] Support a desktop IDE plus a phone-friendly management surface; retain the Android/APK goal.
-- [ ] Let cloud-capable scheduled work and sessions continue when personal devices are off.
-- [ ] Supply actual remote execution/workspaces and durable results, rather than only a remotely hosted dashboard.
-- [ ] Use an optional local bridge for desktop-only tools, with a visible wait when that device is offline.
-- [ ] Move selected versioned context, patches and artifacts across devices with conflict handling.
-- [ ] Deliver relevant results to the available screen, phone, inbox or opted-in voice endpoint.
-- [ ] Keep GitHub identity/settings sync separate from provider authorization and subscription entitlement.
-- [ ] Preserve Windows, macOS and Linux extensibility and test native behavior on the platforms we claim to support.
+**Try it** — Select a model, attach a code selection, send once, read a streamed reply and follow up. Interrupt another run, restart and verify the original attempt remains visible without paying for a second submission.
 
-## Reliability, efficiency and distribution
+## 5. Choose models and accounts automatically
 
-- [ ] Preserve accepted-task identity, replay protection, permissions and explicit uncertain outcomes across the new interfaces.
-- [ ] Keep old projects, source history, working installations and useful reference material recoverable.
-- [ ] Add focused migration/import previews instead of silently moving credentials or adopting live sessions.
-- [ ] Measure startup, editor/interaction latency and native-relative execution overhead.
-- [ ] Keep memory, CPU, storage, network and model usage bounded; retain quality when optimizing.
-- [ ] Verify the real editor, chat and agent journeys, including keyboard use, interrupted work and recovery.
-- [ ] Package a repeatable local build/launcher, retain upstream licenses and document the supported extension source.
+- [ ] **36 · Isolate accounts per provider.** Give each connection a recognizable label. Switch explicitly, verify the effective account and prevent one account's sessions or settings from leaking into another.
+- [ ] **37 · Show remaining capacity.** Display known usage, shared quota pools, reset times, source and freshness. Treat missing or stale data as unknown. Reserve capacity for accepted concurrent work.
+- [ ] **38 · Save defaults and overrides.** Reuse named presets for provider, effort, permissions, tools and budget. Show whether the current value came from the prompt, preset, trusted project or personal settings.
+- [ ] **39 · Preview an automatic model and effort choice.** Weigh task needs, tools, quality, cost, available usage and upcoming resets. Explain the choice and rejected alternatives before sending. Keep manual overrides.
+- [ ] **40 · Handle limits without losing work.** Offer wait until reset, eligible account cycling or an approved fallback before acceptance. Keep accepted attempts bound to their original route and never widen permissions.
+- [ ] **41 · Offer optional AI help for complex routing.** Limit the planner's cost and tools, validate its suggestion against local policy and show the resulting plan. Keep simple choices deterministic.
+- [ ] **42 · Add providers one capability at a time.** Test Antigravity, Meta Muse Code and other requested runtimes separately for connections, execution, usage, resume and cancellation. Expose only the capabilities each passes.
 
-## Decisions still to make
+**Try it** — Exhaust one shared pool, pin a different model and compare manual versus automatic choices. The explanation must account for the pin, reset time and cost without silently moving accepted work.
 
-- VSCodium/Code-OSS is the selected first base; reassess only if later requirements justify a different framework.
-- How much of the editor should eventually carry UCLI branding, beyond the first integrated build?
-- Which runtime owns the common API, and when should it outlive the IDE process?
-- Which extra providers/accounts should follow the initial Codex/Claude coverage?
-- Which cloud execution model should replace or reuse ParaDesk's earlier serverless/GitHub Actions approach?
-- Which assistant, scheduling, memory and voice capabilities should follow the first complete IDE loop?
+## 6. Coordinate parallel work
 
-## Reference trail
+- [ ] **43 · Give parallel edits separate Git worktrees** (C13). Name the branch and base for each task. Review changes before merging and protect dirty worktrees during cleanup.
+- [ ] **44 · Show native agent teams as panes** (C24). Start with a supported team integration. Identify each member, assigned task, current state and requests for attention. Keep the native coordinator in control.
+- [ ] **45 · Define a reusable workflow.** Use Input → Agent → Tools → Result → Delivery. Name reusable inputs, expected outputs, permitted tools, account constraints and destinations.
+- [ ] **46 · Edit the workflow visually.** Connect named outputs to downstream inputs, inspect the same plan as a list and catch missing inputs, incompatible tools or cycles before execution.
+- [ ] **47 · Run dependent tasks.** Launch independent steps in parallel up to a chosen limit. Keep blocked steps waiting for their prerequisites and persist progress if the editor closes.
+- [ ] **48 · Hand work to a different agent.** Pass selected files, patches, decisions and remaining questions to a reviewer or implementer. Preview exactly what crosses provider or account boundaries.
+- [ ] **49 · Verify results per task.** Attach a test, artifact check or review requirement. Show evidence, failures and skipped checks. A finished agent turn alone cannot satisfy the requirement.
+- [ ] **50 · Recover a partially completed workflow.** Pause, edit future steps and retry the failed branch within its budget. Reuse valid outputs and avoid repeating a completed delivery.
 
-- [Existing UCLI product requirements](assessment.md)
-- [Existing execution architecture](owned-execution.md)
-- [Existing conversation contract](conversation-ui.md)
-- [Existing native connection contract](native-signin.md)
-- [Existing verification route](verification.md)
+**Try it** — Run two edits in parallel, feed both diffs to a reviewer and force one check to fail. Fix that branch and resume without repeating the good edit or sending the result twice.
 
-Earlier implementations in RaddishHub, ParaDesk, Murmur, cly and msesh supply code and design references. Their historical success claims do not establish that a capability has been migrated or verified in this IDE.
+## 7. Work with web pages and desktop tools
+
+- [ ] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
+- [ ] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
+- [ ] **53 · Let an agent inspect a chosen browser pane** (C14). Grant scoped read access to a page snapshot, screenshot and console errors. Show the captured target and exclude unrelated tabs.
+- [ ] **54 · Allow scoped browser actions** (C14). Support navigation, click and fill on the authorized page. Recheck the target after navigation and stop on an expired grant or unexpected destination.
+- [ ] **55 · Connect desktop tools.** Register supported app APIs, CLI commands and native integrations with explicit scopes. Prefer background execution that preserves foreground typing, focus and clipboard.
+- [ ] **56 · Review and stop tool use.** Show the requested action, target, permission decision and observed result. Revoke a grant, interrupt further actions and surface uncertain side effects before retrying.
+
+**Try it** — Pick a broken button on a local preview, attach it to a draft, then grant inspection of that pane only. A second signed-in profile must stay inaccessible and typing in the editor must continue uninterrupted.
+
+## 8. Dictate and talk to the assistant
+
+- [ ] **57 · Dictate locally.** Transcribe to an editable draft or plain text with no unsolicited rewrite. Keep audio local by default and provide a whole-recording fallback for interrupted streaming.
+- [ ] **58 · Restore Murmur's gestures.** Hold to record, double-tap for continuous recording and triple-tap to open the voice window. When assistant input is explicitly enabled, triple-tap toggles assistant capture instead.
+- [ ] **59 · Protect ordinary shortcuts.** Keep the 300 ms capture delay, cancel when the chord becomes another shortcut and blend indicator colors over 240 ms. Show when the microphone is actually listening.
+- [ ] **60 · Choose the destination before capture.** Distinguish transcript, paste, Agent draft and assistant command. Bind spoken replies to the original alert and keep assistant commands out of the foreground app.
+- [ ] **61 · Share the microphone safely.** Select the input device, allow one active recorder and preserve the current take across reconnect. Cancel or retry without a late connection restarting capture.
+- [ ] **62 · Recover and improve transcripts.** Search recent takes, edit technical terms and use selected project vocabulary. Review which notes or vault context will be included for the next action.
+- [ ] **63 · Bring back Promptify.** Improve only a chosen transcript with a selected engine. Let the user request clarifying questions, inspect assumptions and compare or revert the rewrite before inserting it.
+- [ ] **64 · Speak alerts and replies on request.** Start, interrupt, stop or mute speech. Honor quiet mode and avoid talking over recording or replaying old alerts.
+- [ ] **65 · Offer optional realtime conversation.** Keep credentials, cost indicators, microphone state and start/stop controls separate from offline dictation. Disconnect cleanly back to local input.
+- [ ] **66 · Use a phone as an optional microphone.** Pair explicitly, show Bluetooth readiness and handle locked-screen capture and disconnects. Test actual phone audio, earbuds, long speech and repeated hotkeys.
+
+**Try it** — Dictate a function name, trigger a normal shortcut, then triple-tap to answer an alert while another arrives. Check the transcription, the original recipient and the untouched foreground document with real hardware.
+
+## 9. Manage memory and recurring work
+
+- [ ] **67 · Give everyday work a home.** Show AI tasks, personal checklists, upcoming schedules and recent notes together, filterable by project. Keep the code editor one action away.
+- [ ] **68 · Browse the second brain.** Search project notes, session memories, digests and linked PARA material. Open the original source and preview selected excerpts before attaching them to a prompt.
+- [ ] **69 · Turn decisions into checklist items.** Capture an action from a note or run, retain its source and due date, and support completion, undo and recovery of an interrupted edit.
+- [ ] **70 · Publish memory once.** Preview proposed updates, deduplicate by source and use the canonical write path. Read back the result, flag missing coverage and recover partial failures without duplicate entries.
+- [ ] **71 · Inspect a scheduled job.** Show its full prompt, inputs, model, execution host, time zone, next occurrence, last result and run logs. Explain missing connections and offer targeted repair.
+- [ ] **72 · Edit and run schedules.** Change timing, prompt or provider. Pause, resume or run now, and verify the saved configuration. Prevent two schedulers from claiming the same occurrence.
+- [ ] **73 · Generate a digest or briefing.** Select sources, model and delivery destination. Preview the result, trace claims back to inputs and show missing sources or incomplete sections.
+- [ ] **74 · Recover recurring work.** Distinguish a failed generation from a failed delivery. Retry only the missing step, recover missed occurrences explicitly and keep the previous good result accessible.
+
+**Try it** — Turn a note into a task and run a morning digest. Interrupt delivery after generation, then retry. Expect one publication, one task and a visible source trail.
+
+## 10. Keep working away from the PC
+
+- [ ] **75 · Open an SSH workspace** (C20). Keep remote files, terminal and agent activity under one identity. Show the host and connection state. Reconnect without starting a replacement job.
+- [ ] **76 · Preview a remote development server** (C21). Map a selected remote port to a workspace browser pane. Display where traffic goes and remove the private tunnel when it is no longer needed.
+- [ ] **77 · Link and revoke devices.** Offer optional GitHub identity for device management and settings sync. Keep provider sign-in, subscription eligibility and cloud execution consent separate.
+- [ ] **78 · Move selected work across devices.** Transfer versioned context, patches and artifacts with a preview. Detect conflicting edits and preserve both versions until resolved.
+- [ ] **79 · Run an agent while the PC is off** (C22). Give a remote worker its own authorized workspace, execution credentials, logs and durable results. Reconnect to that run and report worker loss honestly.
+- [ ] **80 · Run schedules independently of the desktop.** Let an eligible remote worker claim a scheduled occurrence while personal devices are offline. Show cost limits, missed runs and delivery receipts.
+- [ ] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.
+- [ ] **82 · Manage work from a phone.** Read summaries, inspect results, reply to the correct alert and manage schedules in a narrow screen. Show last sync and prevent duplicate actions after reconnect.
+- [ ] **83 · Deliver to the available device.** Route selected results to the desktop, phone, inbox or opted-in voice endpoint. Respect quiet hours and share read state to prevent duplicate interruptions.
+- [ ] **84 · Package the Android app.** Provide a signed APK, visible pairing, update and revocation flows. Test installation, offline recovery, notifications and sync on a physical device.
+
+**Try it** — Switch off the PC during a remote job and leave a desktop-only action queued. Check the result from the phone, then reconnect the PC. Expect one remote result and no replay of expired actions.
+
+## Requirements for every phase
+
+- **Protect existing work.** Preserve earlier repositories, installations, data and live sessions. Preview imports, allow a backup and rollback, and keep credentials out of migrations. Use local storage by default.
+- **Measure responsiveness.** Compare startup, typing, scrolling, time to first output and execution overhead with the native route. Bound background CPU, memory, storage, network and model usage. Check quality after optimization.
+- **Test the actual path.** Exercise keyboard navigation, narrow views, dark and light themes, interrupted work, restart and recovery with real editor builds. Record unsupported paths and skipped checks. Keep Windows, macOS and Linux support claims tied to native tests.
+- **Ship repeatably.** Keep the isolated build, launcher, trusted extension sources, licenses and notices reproducible. Review upstream files before reuse. The cmux server licensing exceptions still apply to remote work.
+
+## Decisions to make when we reach them
+
+- **Before 01 and 16** — Choose the Windows transport and owner of the shared API. Decide which operations need a separate service before 24.
+- **Before 25** — Choose the first fresh provider route by checking current account, capability and recovery support. Existing CLI contracts are useful references. Reusing its old model implementation is optional.
+- **Before 79** — Compare a persistent remote worker with scheduled serverless jobs for execution time, cost, secrets and recovery. A hosted dashboard alone cannot keep agents running.
+- **Before wider distribution** — Decide how much UCLI branding to add to the current upstream editor and which platforms are ready to support.
+
+The [cmux source notes](cmux-feature-candidates.md) retain the original candidate IDs. The repository also contains the earlier UCLI design references in `docs/assessment.md`, `docs/experience.md`, `docs/owned-execution.md`, `docs/conversation-ui.md`, `docs/native-signin.md`, `docs/routing.md`, `docs/workflows.md` and `docs/verification.md`.

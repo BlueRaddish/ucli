@@ -6,7 +6,7 @@
 
 [UCLI](https://github.com/BlueRaddish/ucli) is becoming a personal IDE for code, conversations and agent work. Continued development from the earlier CLI, RaddishHub, ParaDesk, Murmur, cly and msesh projects now belongs here; those projects and working installations remain preserved.
 
-The IDE uses the open-source Code-OSS editor through VSCodium, with CLI, Agent and Web panes and a reusable three-pane layout. The owner deferred the old CLI model integration: this build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [combined checklist](docs/ide-roadmap.md).
+The IDE uses the open-source Code-OSS editor through VSCodium, with CLI, Agent and Web panes and a reusable three-pane layout. The owner deferred the old CLI model integration: this build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [ranked project roadmap](docs/ide-roadmap.md).
 
 ## IDE quick start
 

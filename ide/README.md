@@ -7,7 +7,7 @@ Older projects and the existing Go CLI remain intact as references.
 The combined UCLI project and its extension are GPL-3.0-or-later; the editor keeps
 its own upstream terms. See [the licensing page](../LICENSING.md). The VSIX retains
 the GPL text, prior MIT notice and third-party notices. The
-[cmux feature candidates](../docs/cmux-feature-candidates.md) await owner selection.
+[ranked roadmap](../docs/ide-roadmap.md) includes all 24 [cmux candidates](../docs/cmux-feature-candidates.md). The proposed order leaves the selection open.
 
 The owner explicitly deferred the old UCLI model integration. This build offers
 real file editing, CLI/Agent/Web editor panes, a chat-style prompt/draft workspace,
