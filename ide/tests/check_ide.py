@@ -26,6 +26,19 @@ PROOF = BUILD / f'qa-{STAMP}'
 PROOF.mkdir(parents=True)
 PROJECT = PROOF / 'project'
 PROJECT.mkdir()
+OTHER=PROOF/'other'/'project'
+OTHER.mkdir(parents=True)
+WORKSPACE=PROOF/'pair.code-workspace'
+WORKSPACE.write_text(json.dumps({'folders':[{'path':str(PROJECT)},{'path':str(OTHER)}]}))
+def local_git(*args):
+    subprocess.run(['git','-c','core.hooksPath=NUL','-c','commit.gpgSign=false','-c','user.name=UCLI QA','-c','user.email=qa@localhost',*args],cwd=OTHER,check=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+local_git('init','-b','review')
+local_git('config','--local','branch.review.github-pr-owner-number','sample#checkout#31')
+(OTHER/'review.txt').write_text('Before')
+local_git('add','review.txt')
+local_git('commit','-m','QA baseline')
+(OTHER/'review.txt').write_text('After')
+
 (PROJECT/'sample.py').write_text('def greeting():\n    return "before"\n')
 PROFILE = PROOF / 'profile'
 (PROFILE/'User').mkdir(parents=True)
@@ -165,7 +178,7 @@ def start_editor(restore=False):
     command=[str(BUILD/'vscodium/VSCodium.exe'), '--user-data-dir',str(PROFILE),
              '--extensions-dir',str(EXTENSIONS), '--new-window','--skip-welcome','--skip-release-notes',
              '--disable-workspace-trust','--disable-gpu',
-             '--remote-debugging-address=127.0.0.1',f'--remote-debugging-port={port}',str(PROJECT)]
+             '--remote-debugging-address=127.0.0.1',f'--remote-debugging-port={port}',str(WORKSPACE)]
     log=(PROOF/('editor-restore.log' if restore else 'editor.log')).open('w',encoding='utf8')
     process=DesktopProcess(command,name,ROOT,environment,log)
     return port
@@ -320,6 +333,7 @@ def main():
         check(find_document(port,web_url).locator('#browser-draft').input_value()=='Browser input survives layout','Layout reuses the live browser and its page input')
         count,pid=pane_state['terminalCount'],pane_state['cliPID']
         pane_state=action('repeatLayout')
+        check(pane_state['threeGroups'] and pane_state['cliFirst'] and pane_state['agentMiddle'] and pane_state['browserLast'],'Repeat layout preserves all three native group positions')
         check(pane_state['terminalCount']==count and pane_state['cliPID']==pid,'Repeating the layout preserves the existing CLI process')
         page.screenshot(path=str(PROOF/'three-panes.png'))
         web=find_document(port,web_url)
@@ -363,6 +377,63 @@ def main():
         page.emulate_media(reduced_motion='reduce')
         check(hub.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),'Workspace launcher fits a narrow editor group without overflow')
         page.screenshot(path=str(PROOF/'workspace-narrow.png'))
+        page.set_viewport_size({'width':1600,'height':1020})
+        action('theme',theme='Default Dark Modern')
+        bridge=action('startBridge')
+        def cli(*args,fail=False):
+            result=subprocess.run(['node',bridge['cli'],'--session',bridge['descriptor'],*args],capture_output=True,text=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+            if fail:
+                assert result.returncode!=0 and result.stderr, (args,result.stdout)
+                return
+            assert result.returncode==0,(args,result.stderr)
+            return json.loads(result.stdout)
+        inventory=cli('list')
+        primary,secondary=inventory['projects']
+        check(primary['id']!=secondary['id'] and primary['name']==secondary['name'] and secondary['branch']=='review' and secondary['pr']=='sample/checkout#31','Same-named projects have distinct IDs and local Git branch and PR context')
+        check(int(web_url.split(':')[-1].strip('/')) in primary['ports'],'Recent localhost preview belongs to the original project')
+        check('Unsent follow-up' not in json.dumps(inventory),'Control inventory contains no prompt or draft content')
+        cli('focus','missing-qa-pane',fail=True)
+        cli('focus',secondary['id'])
+        chat=cli('create','agent',secondary['id'])
+        original_chat=next(p for p in inventory['panes'] if p['kind']=='agent')
+        check(original_chat['id']!=chat['id'] and cli('inspect',original_chat['id'])['projectId']==primary['id'],'Logical Agent IDs retain their original project across switches')
+        check(cli('inspect',chat['id'])['projectId']==secondary['id'],'Authenticated CLI opens and inspects a targeted Agent pane')
+        page,second=find_frame()
+        second.locator('#prompt').wait_for()
+        check(second.locator('#prompt').input_value()=='','Second project starts with its own empty composer')
+        second.locator('#prompt').fill('Other project draft')
+        check(action('state')['draft']=='Other project draft','Separate second-project draft is saved')
+        shell=cli('create','cli',secondary['id'])
+        action('rememberShell')
+        snapshot=action('trackHooks',pane=shell['id'])
+        check(snapshot['projectId']==primary['id'] and snapshot['draft']=='Unsent follow-up survives restart','Generated Claude hook helpers deliver synthetic events without stealing focus or losing the original draft')
+        check(cli('inspect',secondary['id'])['unread']==1 and cli('inspect',primary['id'])['unread']==0,'Two deliveries of one permission event produce one unread alert in the owning project')
+        page.screenshot(path=str(PROOF/'inbox.png'))
+        snapshot=action('jumpToAlert',target=secondary['id'])
+        check(snapshot['draft']=='Other project draft','Next unread returns to the exact sibling terminal and restores that project draft')
+        page,detail=find_frame('inspector')
+        detail.get_by_role('button',name='Open file',exact=True).wait_for()
+        check('Permission requested' in detail.locator('body').inner_text() and 'review.txt' in detail.locator('body').inner_text(),'Agent work displays timestamped hook history and associated changes')
+        page.screenshot(path=str(PROOF/'hook-history.png'))
+        action('theme',theme='Default Light Modern')
+        page.set_viewport_size({'width':1040,'height':900})
+        time.sleep(.55)
+        check(detail.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1 && document.querySelector(".inspect").scrollWidth<=document.querySelector(".inspect").clientWidth+1'),'Activity fits the narrow light inspector')
+        page.screenshot(path=str(PROOF/'hook-light.png'))
+        detail.get_by_role('button',name='Open file',exact=True).click()
+        action('evidence')
+        page,detail=find_frame('inspector')
+        detail.get_by_role('button',name='View diff',exact=True).click()
+        action('diffProof')
+        check(True,'Open file and View diff resolve the associated file in the correct checkout')
+        action('closedAlert',pane=shell['id'])
+        cli('focus',shell['id'],fail=True)
+        check(not any(x['id']==shell['id'] for x in cli('list')['panes']),'Closed targets show history and reject stale focus without creating a replacement')
+        action('liveCommand')
+        check(True,'Tracked PowerShell execution streams real output, verifies its exit code and keeps command text out of history')
+        action('stopBridge',pane=shell['id'])
+        cli('list',fail=True)
+        check(not Path(bridge['descriptor']).exists(),'Disabling local control invalidates the CLI and removes its session file')
         action('done')
         process.wait(timeout=30)
         check(process.returncode==0,'Native extension-host integration route passed')

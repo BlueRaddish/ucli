@@ -3,6 +3,10 @@ const vscode=require('vscode');
 const path=require('node:path');
 const fs=require('node:fs');
 const crypto=require('node:crypto');
+const {createProjects}=require('./projects');
+const {createActivity}=require('./activity');
+const {createControl}=require('./control');
+const {createInbox,evidence,commandTracker}=require('./work');
 const {createPanes}=require('./panes');
 
 class Items {
@@ -10,8 +14,8 @@ class Items {
   getChildren(){return this.items;}
   getTreeItem(value){
     const agent=this.kind==='agents',item=new vscode.TreeItem(agent?value.name:value.title||'New conversation');
-    item.id=value.id;item.description=agent?value.status:`${value.messages.length} saved`;
-    item.iconPath=new vscode.ThemeIcon(agent?'terminal':'comment-discussion');
+    item.id=value.id;item.description=agent?[value.unread?value.unread+' unread':'',value.latest,value.status].filter(Boolean).join(' · '):`${value.messages.length} saved`;
+    item.iconPath=new vscode.ThemeIcon(agent?(value.unread?'bell-dot':'terminal'):'comment-discussion');
     item.tooltip=agent?`${value.name}\n${value.status}\n${value.workspace}`:value.title;
     item.command={command:agent?'ucli.openAgentSession':'ucli.openTask',title:agent?'Show terminal':'Open conversation',arguments:[value.id]};return item;
   }
@@ -19,35 +23,117 @@ class Items {
 }
 
 async function activate(context){
-  const conversations=context.workspaceState.get('ucli.conversations.v1',[]);
-  let currentID=context.workspaceState.get('ucli.currentConversation','');
-  if(!conversations.some(c=>c.id===currentID))currentID='';
-  let scratch=context.workspaceState.get('ucli.scratch',''),panel,inspector,paneManager,notice='',selectedAgent='';
+  let panel,inspector,paneManager,inbox,tracker,notice='',selectedAgent='',selectedEvent='';
+  const chatIDs=new Map();
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
-  context.subscriptions.push(tree.change,agents.change,vscode.window.registerTreeDataProvider('ucli.tasks',tree),vscode.window.registerTreeDataProvider('ucli.activity',agents));
-  function current(){return conversations.find(c=>c.id===currentID);}
-  function folder(){const root=vscode.workspace.workspaceFolders?.[0];if(!root||root.uri.scheme!=='file')throw new Error('Open a local project folder first.');return root.uri.fsPath;}
-  async function persist(){
-    await context.workspaceState.update('ucli.conversations.v1',conversations);
-    await context.workspaceState.update('ucli.currentConversation',currentID);
-    await context.workspaceState.update('ucli.scratch',scratch);
+  const browsers=new Map(), remembered=new Map(), books=new Map();
+  const activity=createActivity(context,refreshActivity);
+  const projects=createProjects(context,{onSelect:switchProject,unread:activity.unread,
+    latest:id=>activity.list().find(e=>e.projectId===id&&e.unread)?.title});
+  const project=()=>projects.current();
+  const store=context.workspaceState;
+  const initial=projects.list()[0]?.id;
+  // The original single set of drafts belonged to the first local folder.
+  if(initial&&!store.get('ucli.originalProject'))await store.update('ucli.originalProject',initial);
+  function book(id=project()?.id){
+    if(!books.has(id)){
+      let saved=store.get('ucli.book.'+(id||'empty'));
+      if(!saved&&store.get('ucli.originalProject')===id){
+        saved={conversations:store.get('ucli.conversations.v1',[]),currentID:store.get('ucli.currentConversation',''),scratch:store.get('ucli.scratch','')};
+      }
+      books.set(id,saved||{conversations:[],currentID:'',scratch:''});
+    }
+    return books.get(id);
   }
-  function snapshot(){return {workspace:vscode.workspace.workspaceFolders?.[0]?.name||'No project',conversation:current()||null,
-    messages:current()?.messages||[],draft:current()?current().draft:scratch,agents:[...sessions.values()],notice,status:'Saved locally',modelConnected:false};}
-  function refresh(){tree.update(conversations.slice().sort((a,b)=>b.updated.localeCompare(a.updated)));agents.update([...sessions.values()].reverse());vscode.commands.executeCommand('setContext','ucli.noTasks',!conversations.length);panel?.webview.postMessage({type:'state',state:snapshot()});inspector?.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:vscode.workspace.workspaceFolders?.[0]?.uri.fsPath||'No project'});paneManager?.refresh();}
-  function report(error){notice=error?.message||'The operation could not complete.';paneManager?.error(error);refresh();}
-  function setDraft(text){if(current())current().draft=text;else scratch=text;}
+  function persist(id=project()?.id){
+    return store.update('ucli.book.'+(id||'empty'),structuredClone(book(id)));
+  }
+  const current=(b=book())=>b.conversations.find(c=>c.id===b.currentID);
+  const folder=()=>{const p=project();if(!p)throw new Error('Open a local project folder first.');return p.path;};
+  const perProject=()=>[...sessions.values()].filter(s=>s.projectId===project()?.id).reverse();
+  function snapshot(){return {workspace:project()?.name||'No project',projectId:project()?.id,conversation:current()||null,
+    messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:false};}
+  function sendInspector(){
+    if(!inspector)return;
+    const events=activity.list().filter(e=>e.projectId===project()?.id);
+    const outputs={};
+    for(const event of events){
+      const stream=tracker?.get(event.turnId);
+      if(stream)outputs[event.turnId]=stream;
+    }
+    inspector.webview.postMessage({type:'inspect',agents:perProject(),selectedAgent,selectedEvent,
+      workspace:project()?.path||'No project',projectId:project()?.id,events,outputs,notice});
+  }
+  function refreshActivity(){
+    const events=activity.list();
+    agents.update(perProject().map(s=>{
+      const items=events.filter(e=>e.paneId===s.id);
+      return {...s,unread:items.filter(e=>e.unread).length,latest:items[0]?.title};
+    }));
+    projects.refresh();inbox?.refresh();sendInspector();paneManager?.refresh();
+  }
+  function refresh(){
+    const {conversations}=book();
+    tree.update(conversations.slice().sort((a,b)=>b.updated.localeCompare(a.updated)));
+    vscode.commands.executeCommand('setContext','ucli.noTasks',!conversations.length);
+    panel?.webview.postMessage({type:'state',state:snapshot()});refreshActivity();
+  }
+  function report(error){
+    notice=error?.message||'The operation could not complete.';paneManager?.error(error);refresh();
+    if(!panel?.visible&&!inspector?.visible)vscode.window.showWarningMessage(notice);
+  }
+  function setDraft(text,b=book()){if(current(b))current(b).draft=text;else b.scratch=text;}
   async function savePrompt(input){
+    const b=book(),{conversations}=b;
     if(typeof input!=='string'||!input.trim())return;
-    if(Buffer.byteLength(input)>128*1024)throw new Error('Keep a saved prompt under 128 KiB; attach a smaller source selection.');
-    if(conversations.reduce((n,c)=>n+c.messages.reduce((sum,m)=>sum+m.text.length,0)+c.draft.length,0)+input.length>4*1024*1024)throw new Error('This workspace reached its local conversation limit. Keep additional notes in project files.');
-    let conversation=current();const fromScratch=!conversation;
-    if(!conversation){conversation={id:crypto.randomUUID(),title:input.split('\n')[0].slice(0,80),draft:'',messages:[],updated:new Date().toISOString()};conversations.push(conversation);currentID=conversation.id;}
-    conversation.messages.push({id:crypto.randomUUID(),role:'user',text:input,savedAt:new Date().toISOString()});conversation.draft='';conversation.updated=new Date().toISOString();if(fromScratch)scratch='';
+    if(Buffer.byteLength(input)>128*1024)throw new Error('Keep a saved prompt under 128 KiB. Attach a smaller source selection.');
+    if(conversations.reduce((n,c)=>n+c.messages.reduce((sum,m)=>sum+m.text.length,0)+c.draft.length,0)+input.length>4*1024*1024)throw new Error('This project reached its conversation limit. Keep additional notes in project files.');
+    let conversation=current();
+    if(!conversation){
+      conversation={id:crypto.randomUUID(),title:input.split('\n')[0].slice(0,80),draft:'',messages:[],updated:new Date().toISOString()};
+      conversations.push(conversation);b.currentID=conversation.id;b.scratch='';
+    }
+    conversation.messages.push({id:crypto.randomUUID(),role:'user',text:input,savedAt:new Date().toISOString()});
+    conversation.draft='';conversation.updated=new Date().toISOString();
     await persist();notice='Prompt saved locally. Model connections will be added separately.';refresh();
   }
-  async function loadConversation(id){if(!conversations.some(c=>c.id===id))throw new Error('This saved conversation is unavailable.');currentID=id;notice='';await persist();await openChat();refresh();}
-  async function newChat(){currentID='';notice='';await persist();await openChat();refresh();}
+  async function loadConversation(id){
+    if(!book().conversations.some(c=>c.id===id))throw new Error('This saved conversation is unavailable.');
+    book().currentID=id;notice='';await persist();await openChat();refresh();
+  }
+  async function newChat(){book().currentID='';notice='';await persist();await openChat();refresh();}
+  function remember(){
+    const p=project(),tab=vscode.window.tabGroups.activeTabGroup.activeTab;
+    if(!p||!tab)return;
+    const entry=[...browsers].find(([,b])=>b.tab===tab);
+    if(entry&&entry[1].projectId===p.id)remembered.set(p.id,{id:entry[0]});
+    else if(tab.input instanceof vscode.TabInputTerminal){
+      const pair=[...terminals].find(([,t])=>t===vscode.window.activeTerminal);
+      if(pair&&sessions.get(pair[0]).projectId===p.id)remembered.set(p.id,{id:pair[0]});
+    }else if(tab.input instanceof vscode.TabInputText&&vscode.workspace.getWorkspaceFolder(tab.input.uri)?.uri.fsPath===p.path){
+      remembered.set(p.id,{tab});
+    }else if(panel?.active)remembered.set(p.id,{chat:true});
+  }
+  async function switchProject(id){
+    if(paneManager?.snapshot().layoutBusy)throw new Error('Wait for the layout to finish opening before switching projects.');
+    selectedAgent='';selectedEvent='';notice='';
+    if(panel&&!chatIDs.has(id))chatIDs.set(id,crypto.randomUUID());
+    refresh();
+    const last=remembered.get(id);
+    await paneManager.revealExisting();
+    if(last?.tab&&await paneManager.focusTab(last.tab))return;
+    if(last?.id&&await liveTerminal(last.id)){terminals.get(last.id).show();return;}
+    if(last?.id&&browsers.has(last.id)&&await paneManager.focusTab(browsers.get(last.id).tab))return;
+    if(panel||last?.chat)await openChat();
+    else await paneManager.openWorkspace();
+  }
+  context.subscriptions.push(tree.change,agents.change,vscode.window.registerTreeDataProvider('ucli.tasks',tree),
+    vscode.window.registerTreeDataProvider('ucli.activity',agents),projects.onChange(()=>paneManager?.refresh()),
+    vscode.window.tabGroups.onDidChangeTabGroups(remember),vscode.window.onDidChangeActiveTerminal(remember),
+    vscode.window.tabGroups.onDidChangeTabs(event=>{
+      for(const [id,b] of browsers)if(event.closed.includes(b.tab))browsers.delete(id);
+      remember();
+    }));
   function html(webview,kind='chat'){
     const nonce=crypto.randomBytes(18).toString('base64'),base=path.join(context.extensionPath,'media');
     const css=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workbench.css'))),script=webview.asWebviewUri(vscode.Uri.file(path.join(base,kind==='workspace'?'workspace.js':'chat.js')));
@@ -57,11 +143,19 @@ async function activate(context){
   async function openChat(position){
     const column=Number.isInteger(position)?position:undefined;
     if(panel){panel.reveal(column??panel.viewColumn??vscode.ViewColumn.Beside);refresh();return;}
+    chatIDs.set(project()?.id,crypto.randomUUID());
     panel=vscode.window.createWebviewPanel('ucli.chat','UCLI Agent',column??vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     panel.webview.html=html(panel.webview);
-    panel.onDidDispose(()=>{panel=undefined;},null,context.subscriptions);
+    panel.onDidChangeViewState(remember,null,context.subscriptions);
+    panel.onDidDispose(()=>{panel=undefined;chatIDs.clear();},null,context.subscriptions);
     panel.webview.onDidReceiveMessage(async message=>{
       try{
+        if(message.type!=='ready'&&message.projectId!==project()?.id){
+          if(message.type==='draft'&&books.has(message.projectId)&&typeof message.text==='string'&&Buffer.byteLength(message.text)<=128*1024){
+            setDraft(message.text,book(message.projectId));await persist(message.projectId);
+          }
+          return refresh();
+        }
         switch(message.type){
           case 'ready':refresh();break;
           case 'draft':if(typeof message.text==='string'&&Buffer.byteLength(message.text)<=128*1024){setDraft(message.text);await persist();}break;
@@ -87,44 +181,185 @@ async function activate(context){
     const candidates=vscode.window.visibleTextEditors.filter(e=>!e.selection.isEmpty);
     const editor=vscode.window.activeTextEditor|| (candidates.length===1?candidates[0]:undefined);if(!editor||editor.selection.isEmpty)throw new Error('Select source text in one visible editor first.');
     const text=editor.document.getText(editor.selection);if(Buffer.byteLength(text)>64000)throw new Error('Select less than 64 KiB of source context.');
-    const name=vscode.workspace.asRelativePath(editor.document.uri),draft=current()?current().draft:scratch;
+    const name=vscode.workspace.asRelativePath(editor.document.uri,vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath!==project()?.path),draft=current()?current().draft:book().scratch;
     setDraft(draft+`\n\nFile: ${name}\n\`\`\`${editor.document.languageId}\n${text}\n\`\`\`\n`);await persist();await openChat();refresh();
   }
-  function recordTerminal(terminal,name,owned){
-    const id=crypto.randomUUID();sessions.set(id,{id,name,workspace:vscode.workspace.workspaceFolders?.[0]?.name||'Project',status:'Terminal open',openedAt:new Date().toISOString(),owned});terminals.set(id,terminal);refresh();return id;
+  function recordTerminal(terminal,name,owned,id=crypto.randomUUID(),p=project()){
+    sessions.set(id,{id,projectId:p?.id,name,workspace:p?.name||'Project',status:'Terminal open',openedAt:new Date().toISOString(),owned});
+    terminals.set(id,terminal);refreshActivity();return id;
   }
   async function openAgent(){
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before opening an agent terminal.');
     const choice=await vscode.window.showQuickPick([
+      {label:'Claude Code with activity',description:'Enable local event hooks for this launch only',tracked:true},
       {label:'Codex',description:'Open the native Codex CLI',command:'codex'},
       {label:'Claude Code',description:'Open the native Claude CLI',command:'claude'},
       {label:'Antigravity',description:'Open the native Antigravity CLI',command:'agy'},
-      {label:'Shell',description:'Open a project terminal',command:''}
+      {label:'Shell',description:'Open a project terminal'}
     ],{title:'Open an agent terminal',placeHolder:'Choose a native agent or project shell'});
     if(!choice)return;
-    const terminal=vscode.window.createTerminal({name:`${choice.label} · UCLI`,cwd:folder(),location:{viewColumn:vscode.ViewColumn.Active}});
-    selectedAgent=recordTerminal(terminal,choice.label,true);terminal.show();if(choice.command)terminal.sendText(choice.command,true);
+    const p=project(),cwd=folder(),id=crypto.randomUUID();
+    try{
+      const launch=choice.tracked?await activity.prepareClaude({projectId:p.id,paneId:id,cwd}):{};
+      if(project()?.id!==p.id)throw new Error('The active project changed. Open the agent again.');
+      const terminal=vscode.window.createTerminal({...launch,name:choice.label+' · '+p.name,cwd,location:{viewColumn:vscode.ViewColumn.Active}});
+      selectedAgent=recordTerminal(terminal,choice.label,true,id,p);terminal.show();
+      if(choice.command)terminal.sendText(choice.command,true);
+    }catch(error){activity.closePane(id);throw error;}
   }
-  async function showSession(id){const terminal=terminals.get(id);if(!terminal)throw new Error('This terminal has closed. Its source changes and saved files remain available.');selectedAgent=id;terminal.show();}
+  async function trackCommand(){
+    const p=project(),cwd=folder();
+    if(!vscode.workspace.isTrusted)throw new Error('Trust the project before running a shell command.');
+    const command=await vscode.window.showInputBox({title:'Run and track in '+cwd,prompt:'Runs in a new shell. Output is visible in Agent work for this window. Avoid commands containing secrets.',ignoreFocusOut:true});
+    if(!command?.trim())return;
+    if(project()?.id!==p.id)throw new Error('Project changed. Run the command again in the intended project.');
+    const terminal=await paneManager.openCLI();
+    const id=[...terminals].find(([,t])=>t===terminal)?.[0];
+    for(let i=0;i<70&&!terminal.shellIntegration&&terminals.has(id);i++)await new Promise(r=>setTimeout(r,100));
+    if(!terminals.has(id)||project()?.id!==p.id)throw new Error('Terminal or project changed. Command was not sent.');
+    await tracker.start(terminal,p.id,id,command);
+  }
+  function closedTerminal(terminal){
+    for(const [id,t] of terminals)if(t===terminal){
+      terminals.delete(id);activity.closePane(id);
+      const session=sessions.get(id);session.status='Terminal closed';session.exitCode=terminal.exitStatus?.code;
+      refreshActivity();
+    }
+  }
+  async function liveTerminal(id){
+    const t=terminals.get(id);
+    if(!t||!vscode.window.terminals.includes(t)||t.exitStatus!==undefined)return false;
+    const pid=await Promise.race([t.processId,new Promise(r=>setTimeout(r,350))]);
+    if(Number.isInteger(pid))try{process.kill(pid,0);}catch(error){
+      if(error.code==='ESRCH'){closedTerminal(t);return false;}
+    }
+    return terminals.get(id)===t;
+  }
+  async function showSession(id){
+    const s=sessions.get(id);
+    if(s?.projectId&&project()?.id!==s.projectId)await projects.select(s.projectId);
+    const terminal=terminals.get(id);
+    if(!terminal||!await liveTerminal(id))throw new Error('This terminal has closed. Its saved activity is still available.');
+    selectedAgent=id;terminal.show();remembered.set(s.projectId,{id});
+  }
+  function eventById(id){
+    const event=activity.list().find(e=>e.id===id);
+    if(!event)throw new Error('This activity has expired.');
+    return event;
+  }
+  async function openAlert(id){
+    const event=eventById(id);
+    if(!projects.list().some(p=>p.id===event.projectId))throw new Error('Add the original project folder to reopen this alert.');
+    if(project()?.id!==event.projectId)await projects.select(event.projectId);
+    selectedEvent=id;selectedAgent=event.paneId;notice='';
+    let opened=false;
+    if(terminals.has(event.paneId)){
+      try{await showSession(event.paneId);opened=true;}catch{ /* Retain history on disposal. */ }
+    }
+    if(!opened){notice='Original terminal closed. Showing its saved activity.';await inspect();}
+    await activity.markRead(id);sendInspector();
+  }
   async function inspect(){
-    if(inspector){inspector.reveal(inspector.viewColumn);inspector.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:folder()});return;}
-    inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',vscode.ViewColumn.Beside,{enableScripts:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
+    if(inspector){inspector.reveal(inspector.viewColumn);sendInspector();return;}
+    inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',vscode.ViewColumn.Beside,
+      {enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     inspector.webview.html=html(inspector.webview,'inspector');
     inspector.webview.onDidReceiveMessage(async message=>{
       try{
-        if(message.type==='ready')await inspector?.webview.postMessage({type:'inspect',agents:[...sessions.values()],selectedAgent,workspace:folder()});
-        else if(message.type==='showAgent')await showSession(message.id);
-        else if(message.type==='agent')await openAgent();
-        else if(message.type==='changes')await vscode.commands.executeCommand('workbench.view.scm');
-        else if(message.type==='artifact')await openArtifact();
+        if(message.type==='ready')return sendInspector();
+        if(message.projectId!==project()?.id)throw new Error('Project changed. Choose the action again.');
+        switch(message.type){
+          case 'showAgent':await showSession(message.id);break;
+          case 'agent':await openAgent();break;
+          case 'changes':await vscode.commands.executeCommand('workbench.view.scm');break;
+          case 'artifact':await openArtifact();break;
+          case 'track':await trackCommand();break;
+          case 'read':await activity.markRead(message.id);break;
+          case 'jump':await openAlert(message.id);break;
+          case 'file':case 'diff':await evidence(project(),eventById(message.id),message.type==='diff');break;
+        }
       }catch(error){report(error);}
     },null,context.subscriptions);
     inspector.onDidDispose(()=>{inspector=undefined;},null,context.subscriptions);
   }
-  async function openArtifact(){const files=await vscode.window.showOpenDialog({canSelectMany:false,defaultUri:vscode.workspace.workspaceFolders?.[0]?.uri,openLabel:'Open output or log'});if(files?.[0])await vscode.window.showTextDocument(files[0],{preview:false});}
-  function closedTerminal(terminal){for(const[id,t]of terminals)if(t===terminal){terminals.delete(id);const session=sessions.get(id);session.status='Terminal closed';session.exitCode=terminal.exitStatus?.code;refresh();}}
-  paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal});
-  const commands={'ucli.chat':openChat,'ucli.newChat':newChat,'ucli.openTask':loadConversation,'ucli.inspectTask':inspect,
+  async function openArtifact(){
+    const files=await vscode.window.showOpenDialog({canSelectMany:false,defaultUri:vscode.Uri.file(folder()),openLabel:'Open output or log'});
+    if(files?.[0])await vscode.window.showTextDocument(files[0],{preview:false});
+  }
+  function registerBrowser(tab,p,url){
+    const prior=[...browsers].find(([,b])=>b.tab===tab);
+    if(prior&&prior[1].projectId!==p?.id)throw new Error('This browser belongs to a different project.');
+    const id=prior?.[0]||crypto.randomUUID();
+    browsers.set(id,{tab,projectId:p?.id});
+    remembered.set(p?.id,{id});
+    const parsed=new URL(url);
+    if(p&&['localhost','127.0.0.1','[::1]'].includes(parsed.hostname)&&parsed.port)projects.notePort(p.id,Number(parsed.port));
+  }
+  function inventory(){
+    const panes=[];
+    for(const [id,s] of sessions)if(terminals.has(id)&&s.owned)panes.push({id,kind:'cli',projectId:s.projectId,name:s.name,status:s.status});
+    for(const [id,b] of browsers)panes.push({id,kind:'web',projectId:b.projectId});
+    if(panel)for(const [projectId,id] of chatIDs)panes.push({id,kind:'agent',projectId});
+    const roots=projects.list();
+    return {current:project()?.id,projects:roots.map(p=>({...p,unread:activity.unread(p.id)})),
+      panes:panes.filter(p=>roots.some(r=>r.id===p.projectId))};
+  }
+  async function controlAction({action,id,kind,projectId}){
+    if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
+    const list=inventory();
+    if(action==='list')return list;
+    if(action==='create'){
+      if(projectId)await projects.select(projectId);
+      folder();
+      let created;
+      if(kind==='cli'){
+        const terminal=await paneManager.openCLI();
+        created=[...terminals].find(([,t])=>t===terminal)?.[0];
+      }else if(kind==='web'){
+        const tab=await paneManager.openWeb();
+        created=[...browsers].find(([,b])=>b.tab===tab)?.[0];
+      }else if(kind==='agent'){await openChat();created=chatIDs.get(project()?.id);}
+      const result=inventory().panes.find(p=>p.id===created);
+      if(!result)throw new Error('Pane creation could not be confirmed. Check the workspace.');
+      return result;
+    }
+    const target=[...list.projects,...list.panes].find(p=>p.id===id);
+    if(!target)throw new Error('Unknown or closed target.');
+    if(action==='inspect')return target;
+    if(action!=='focus')throw new Error('Unsupported control action.');
+    if(!target.kind)await projects.select(id);
+    else if(target.kind==='cli')await showSession(id);
+    else if(target.kind==='agent'){
+      if(project()?.id!==target.projectId)await projects.select(target.projectId);
+      if(!panel||id!==chatIDs.get(target.projectId))throw new Error('This Agent pane closed.');
+      await openChat();
+    }else{
+      if(project()?.id!==target.projectId)await projects.select(target.projectId);
+      const b=browsers.get(id);
+      if(!b||!await paneManager.focusTab(b.tab))throw new Error('This browser tab is unavailable.');
+    }
+    return target;
+  }
+  const control=createControl(context,controlAction);
+  const output=vscode.window.createOutputChannel('UCLI local control');
+  context.subscriptions.push(output);
+  async function startControl(){
+    const answer=await vscode.window.showWarningMessage('Allow local programs with this window’s session file to list project paths and open or focus panes?',{modal:true},'Enable for this window');
+    if(answer!=='Enable for this window')return;
+    const info=await control.start();
+    output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');
+    output.appendLine('node "'+info.cli+'" --session "'+info.descriptor+'" list');output.show();
+  }
+  async function stopControl(){await control.stop();output.clear();output.appendLine('Local control disabled.');vscode.window.showInformationMessage('UCLI local control disabled.');}
+  inbox=createInbox(context,{activity,projects,open:openAlert});
+  tracker=commandTracker(context,{activity,refresh:sendInspector});
+  paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,
+    selectProject:projects.select,addProject:projects.add,nextUnread:inbox.next,inboxCount:()=>activity.unread()});
+  const commands={
+    'ucli.selectProject':id=>projects.select(typeof id==='string'?id:undefined),'ucli.addProject':projects.add,
+    'ucli.openAlert':openAlert,'ucli.inbox':()=>vscode.commands.executeCommand('ucli.inboxView.focus'),
+    'ucli.nextUnread':inbox.next,'ucli.startControl':startControl,'ucli.stopControl':stopControl,'ucli.trackCommand':trackCommand,
+    'ucli.chat':openChat,'ucli.newChat':newChat,'ucli.openTask':loadConversation,'ucli.inspectTask':inspect,
     'ucli.workspace':paneManager.openWorkspace,'ucli.openCLI':()=>paneManager.openCLI(),'ucli.openWeb':url=>paneManager.openWeb(typeof url==='string'?url:''),'ucli.openPaneLayout':url=>paneManager.openLayout(typeof url==='string'?url:''),
     'ucli.openAgent':openAgent,'ucli.openAgentSession':showSession,'ucli.showChanges':()=>vscode.commands.executeCommand('workbench.view.scm'),
     'ucli.openArtifact':openArtifact,'ucli.refresh':refresh,'ucli.roadmap':roadmap,'ucli.addContext':addContext};
@@ -134,6 +369,6 @@ async function activate(context){
   refresh();if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await roadmap();
   if(vscode.workspace.workspaceFolders){if(vscode.workspace.getConfiguration('ucli').get('openWorkspaceOnStartup',true))await paneManager.openWorkspace();else if(vscode.workspace.getConfiguration('ucli').get('openChatOnStartup',true))await openChat();}
   if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await vscode.commands.executeCommand('workbench.view.extension.ucli');
-  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
+  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker};
 }
 module.exports={activate};

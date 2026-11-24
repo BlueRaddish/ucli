@@ -52,3 +52,20 @@ the pane milestone was delivered under the then-current MIT license. The later
 project while preserving prior MIT notices. Any later copy must identify the
 specific upstream file/license, retain notices and satisfy its distribution terms;
 cmux's server subtrees are separately BUSL-licensed.
+
+## Project and attention loop
+
+The first ranked slice uses local workspace folders as projects. Add a folder,
+switch from Projects and choose CLI, Agent or Web. The selected project owns
+the draft, remembered pane, working directory and preview. The native editor
+keeps other tabs open for comparison. On return, prefer the last live tab.
+A missing tab must never activate a replacement by position.
+
+Use a compact native tree for switching and an inbox for interruptions. A full
+dashboard would compete with code for width, while notifications alone lose
+the trail after a restart. Keep unread state in the sidebar and put timestamped
+details, evidence and terminal actions together in Agent work. A new event must
+leave the active editor and its selection alone. Next unread goes to the
+original terminal or the recorded activity if it has closed. Retain the reader's
+place when opening an artifact or receiving another event. The same controls
+must remain usable from the keyboard, in narrow splits and in both themes.

@@ -1,11 +1,14 @@
 'use strict';
 const vscode=acquireVsCodeApi(),app=document.getElementById('app');
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
-function send(type){vscode.postMessage({type,url:document.getElementById('web-address').value});}
+let projectId;const addresses=new Map();
+function send(type){vscode.postMessage({type,projectId,url:document.getElementById('web-address').value});}
 function button(label,type,className='quiet'){const node=el('button',className,label);node.type='button';node.addEventListener('click',()=>send(type));return node;}
 const main=el('section','workspace-home');
 const head=el('header','workspace-header'),identity=el('div');identity.append(el('div','eyebrow','UCLI WORKSPACE'),el('h1','','Choose how to work'));
 const project=el('span','workspace');project.id='project';head.append(identity,project);main.append(head);
+const quick=el('div','hints'),unread=button('Next unread','nextUnread','pane-open');
+quick.append(button('Switch project…','switch'),button('Add folder…','addProject'),unread);main.append(quick);
 main.append(el('p','workspace-intro','Open a CLI, an agent workspace, or a browser. Keep each in its own tab, arrange them beside your code, or open all three together.'));
 const layout=button('Open three-pane layout','layout','primary');layout.id='open-layout';
 const layoutRow=el('div','layout-row');layoutRow.append(layout,el('span','','CLI on the left · Agent in the middle · Web on the right'));main.append(layoutRow);
@@ -18,5 +21,10 @@ address.addEventListener('input',()=>vscode.setState({url:address.value}));addre
 const notice=el('div','notice');notice.id='workspace-notice';notice.setAttribute('role','status');main.append(notice);
 const bottom=el('div','pane-summary');bottom.id='pane-summary';main.append(bottom,el('p','workspace-help','Use the editor’s tabs and split controls to resize, rearrange or move a pane into its own window. Reopening the three-pane layout reuses its live CLI and web tab.'));
 app.append(main);
-window.addEventListener('message',event=>{if(event.data.type!=='workspace')return;const state=event.data.state;project.textContent=state.workspace;notice.textContent=state.notice;layout.disabled=state.layoutBusy;layout.textContent=state.layoutBusy?'Opening panes…':'Open three-pane layout';bottom.textContent=`${state.cliOpen?'CLI open':'CLI ready'} · Agent drafts stay saved · ${state.webOpen?'Web open':'Web ready'}`;});
+window.addEventListener('message',event=>{if(event.data.type!=='workspace')return;const state=event.data.state;if(projectId!==state.projectId){
+    if(projectId){addresses.set(projectId,address.value);address.value=addresses.get(state.projectId)||'';}
+    projectId=state.projectId;
+  }
+  project.textContent=[state.workspace,state.branch].filter(Boolean).join(' · ');project.title=state.path||'';
+  unread.textContent=state.unread?'Next unread ('+state.unread+')':'Inbox clear';unread.disabled=!state.unread;notice.textContent=state.notice;layout.disabled=state.layoutBusy;layout.textContent=state.layoutBusy?'Opening panes…':'Open three-pane layout';bottom.textContent=`${state.cliOpen?'CLI open':'CLI ready'} · Agent drafts stay saved · ${state.webOpen?'Web open':'Web ready'}`;});
 vscode.postMessage({type:'ready'});

@@ -3,8 +3,9 @@ const vscode=acquireVsCodeApi();
 const app=document.getElementById('app');
 const inspector=document.body.dataset.view==='inspector';
 let state,rendered='',taskKey='',saving=false;
+function post(message){vscode.postMessage({...message,projectId:state?.projectId});}
 function el(tag,className,text){const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=text;return n;}
-function action(label,type,className='quiet'){const b=el('button',className,label);b.type='button';b.addEventListener('click',()=>vscode.postMessage({type}));return b;}
+function action(label,type,className='quiet'){const b=el('button',className,label);b.type='button';b.addEventListener('click',()=>post({type}));return b;}
 function prose(text){
   const container=el('div','prose');
   const chunks=(text||'').split(/```([^\n]*)\n([\s\S]*?)```/g);
@@ -14,7 +15,7 @@ function prose(text){
   }
   return container;
 }
-function send(){if(!state||saving)return;const input=document.getElementById('prompt').value;if(input.trim()){saving=true;document.getElementById('send').disabled=true;vscode.postMessage({type:'send',input});}}
+function send(){if(!state||saving)return;const input=document.getElementById('prompt').value;if(input.trim()){saving=true;document.getElementById('send').disabled=true;post({type:'send',input});}}
 function buildChat(){
   const header=el('header');const title=el('div','heading');title.append(el('span','wordmark','UCLI'),el('span','workspace',''));
   const tools=el('nav');tools.setAttribute('aria-label','Conversation actions');tools.append(action('New chat','new'),action('Agent work','inspect'),action('Checklist','roadmap'));
@@ -22,7 +23,7 @@ function buildChat(){
   const thread=el('section','thread');thread.id='thread';thread.setAttribute('aria-label','Conversation');
   const footer=el('footer');const notice=el('div','notice');notice.id='notice';notice.setAttribute('role','status');
   const composer=el('div','composer');const textarea=el('textarea');textarea.id='prompt';textarea.rows=4;textarea.placeholder='Ask about your project, plan a change, or review agent work…';textarea.setAttribute('aria-label','Message UCLI');
-  textarea.addEventListener('input',()=>{vscode.setState({draft:textarea.value});vscode.postMessage({type:'draft',text:textarea.value});});
+  textarea.addEventListener('input',()=>{vscode.setState({draft:textarea.value});post({type:'draft',text:textarea.value});});
   textarea.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
   const choices=el('div','choices');choices.append(el('span','model-status','No model connected'));
   const buttons=el('div','send-tools'),sendButton=el('button','primary','Save prompt');sendButton.id='send';sendButton.addEventListener('click',send);
@@ -36,7 +37,7 @@ function buildChat(){
 function render(next){
   state=next;document.querySelector('.workspace').textContent=next.workspace;
   saving=false;document.getElementById('send').disabled=false;
-  const prompt=document.getElementById('prompt'),newKey=next.conversation?.id||'new';
+  const prompt=document.getElementById('prompt'),newKey=next.projectId+' / '+(next.conversation?.id||'new');
   if(document.activeElement!==prompt||taskKey!==newKey||(!next.draft&&prompt.value)){prompt.value=next.draft;}
   taskKey=newKey;
   document.getElementById('status').textContent=next.status;
@@ -46,7 +47,7 @@ function render(next){
   thread.replaceChildren();
   if(!next.messages.length){
     const empty=el('div','empty');empty.append(el('div','eyebrow','YOUR PROJECT, IN CONTEXT'),el('h1','','What are we building?'),el('p','','Keep code beside a conversation. Prepare a prompt, add a source selection, or open a native agent terminal.'));
-    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();vscode.postMessage({type:'draft',text});});hints.append(b);}empty.append(hints);thread.append(empty);
+    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();post({type:'draft',text});});hints.append(b);}empty.append(hints);thread.append(empty);
   }
   for(const message of next.messages){
     const user=el('article','message user'),meta=el('div','reply-meta');meta.append(el('span','role','You'),el('span','state','Saved prompt'));
@@ -54,18 +55,80 @@ function render(next){
   }
   thread.scrollTop=atBottom?thread.scrollHeight:previous;
 }
+function eventAction(label,type,id){
+  const b=el('button','quiet',label);
+  b.dataset.key=type+'-'+id;
+  b.addEventListener('click',()=>post({type,id}));return b;
+}
 function renderInspector(data){
-  app.replaceChildren();const body=el('section','inspect');body.append(el('div','eyebrow','PROJECT WORKSPACE'),el('h1','','Agent work'),el('p','',data.workspace));
-  const tools=el('div','hints');tools.append(action('Open agent terminal','agent','primary'),action('Source changes','changes'),action('Open output or log','artifact'));body.append(tools);
-  body.append(el('h2','','Terminals'));
-  if(!data.agents.length)body.append(el('p','','No terminals are open in this workspace yet. Open a native agent to work directly, and inspect its files and changes here.'));
-  for(const agent of data.agents){
-    const block=el('article','attempt');block.append(el('h2','',agent.name),el('div','state',agent.status),el('p','',`Opened ${new Date(agent.openedAt).toLocaleString()}`));
-    const show=el('button','',agent.status==='Terminal closed'?'Terminal closed':'Show terminal');show.disabled=agent.status==='Terminal closed';show.addEventListener('click',()=>vscode.postMessage({type:'showAgent',id:agent.id}));block.append(show);body.append(block);
+  const previous=app.querySelector('.inspect');
+  const same=state?.projectId===data.projectId;
+  const jump=!same||state?.selectedEvent!==data.selectedEvent;
+  const scroll=same?previous?.scrollTop||0:0, focus=document.activeElement?.dataset.key;
+  const anchor=same&&scroll>0?[...app.querySelectorAll('[data-event]')].find(e=>e.getBoundingClientRect().bottom>0):null;
+  const y=anchor?.getBoundingClientRect().top;
+  state=data;
+  const body=el('section','inspect');
+  body.append(el('div','eyebrow','PROJECT WORKSPACE'),el('h1','','Agent work'),el('p','project-path',data.workspace));
+  body.querySelector('.project-path').title=data.workspace;
+  const tools=el('div','hints');
+  tools.append(action('Open agent terminal','agent','primary'),action('Track command','track'),action('Source changes','changes'),action('Open output or log','artifact'));
+  for(const b of tools.children)b.dataset.key=b.textContent;
+  body.append(tools);
+  const notice=el('p','notice',data.notice);notice.setAttribute('role','status');body.append(notice);
+  body.append(el('h2','section-title','Activity'));
+  if(!data.events.length)body.append(el('p','empty-note','Choose Claude Code with activity when opening a terminal, or track a shell command. Ordinary terminals report only whether they are open.'));
+  let selected;
+  const streams=new Set();
+  for(const event of data.events){
+    const row=el('article','timeline '+event.state+(event.unread?' unread':''));
+    row.dataset.event=event.id;
+    if(data.selectedEvent===event.id){row.classList.add('selected');selected=row;}
+    const head=el('div','event-heading');
+    const when=el('time','',new Date(event.at).toLocaleString());
+    head.append(el('span','event-state',event.unread?'Unread · '+event.state:event.state),when);
+    row.append(head,el('h3','',event.title));
+    const agent=data.agents.find(a=>a.id===event.paneId);
+    const live=agent?.status==='Terminal open';
+    const meta=[event.source,agent?.name,live?'':'Terminal closed'].filter(Boolean);
+    row.append(el('div','event-meta',meta.join(' · ')));
+    if(event.detail&&event.detail!==event.file)row.append(el('p','event-detail',event.detail));
+    const stream=data.outputs[event.turnId];
+    if(stream&&!streams.has(event.turnId)){
+      streams.add(event.turnId);row.append(el('pre','live-output',stream.command+'\n'+stream.output));
+    }
+    const links=el('div','event-actions');
+    if(live)links.append(eventAction('Go to terminal','jump',event.id));
+    if(event.file){
+      row.append(el('div','event-file',event.file+(event.line?' · line '+event.line:'')));
+      links.append(eventAction('Open file','file',event.id),eventAction('View diff','diff',event.id));
+    }
+    if(event.unread)links.append(eventAction('Mark read','read',event.id));
+    row.append(links);
+    const details=el('details'),summary=el('summary','','Session details');
+    details.dataset.key='details-'+event.id;
+    details.open=!!previous?.querySelector('details[data-key="'+CSS.escape(details.dataset.key)+'"][open]');
+    summary.dataset.key='summary-'+event.id;
+    details.append(summary,el('div','event-meta','Session '+(event.sessionId||'unknown')+' · Turn '+(event.turnId||'unknown')+' · Pane '+event.paneId));
+    row.append(details);body.append(row);
   }
-  body.append(el('p','','Terminal state records whether the terminal is open. Task progress and success remain with the native agent until a structured integration is added.'));
-  app.append(body);
+  body.append(el('h2','section-title','Terminals'));
+  if(!data.agents.length)body.append(el('p','','No terminals are open in this project.'));
+  for(const agent of data.agents){
+    const block=el('article','attempt');
+    block.append(el('h2','',agent.name),el('div','state',agent.status),el('p','','Opened '+new Date(agent.openedAt).toLocaleString()));
+    const show=eventAction(agent.status==='Terminal closed'?'Terminal closed':'Show terminal','showAgent',agent.id);
+    show.disabled=agent.status==='Terminal closed';block.append(show);body.append(block);
+  }
+  app.replaceChildren(body);
+  body.scrollTop=scroll;
+  if(jump&&selected)selected.scrollIntoView({block:'nearest'});
+  else if(anchor){
+    const restored=[...body.querySelectorAll('[data-event]')].find(e=>e.dataset.event===anchor.dataset.event);
+    if(restored)body.scrollTop+=restored.getBoundingClientRect().top-y;
+  }
+  if(focus)[...body.querySelectorAll('[data-key]')].find(e=>e.dataset.key===focus)?.focus({preventScroll:true});
 }
 if(!inspector)buildChat();
 window.addEventListener('message',event=>{if(event.data.type==='state'&&!inspector)render(event.data.state);else if(event.data.type==='inspect'&&inspector)renderInspector(event.data);});
-vscode.postMessage({type:'ready'});
+post({type:'ready'});

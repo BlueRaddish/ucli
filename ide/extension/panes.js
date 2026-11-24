@@ -13,8 +13,14 @@ function webAddress(value){
   return url.href;
 }
 
-function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal}){
-  let workspacePanel,cli,lastBrowser,layoutOperation,notice='';
+function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,selectProject,addProject,nextUnread,inboxCount}){
+  let workspacePanel,layoutOperation,notice='';
+  const groups=new Map();
+  function active(){
+    const id=project()?.id;
+    if(!groups.has(id))groups.set(id,{});
+    return groups.get(id);
+  }
   const change=new vscode.EventEmitter();
   const commands=[
     {id:'cli',label:'CLI',description:'Project shell',icon:'terminal',command:'ucli.openCLI'},
@@ -28,8 +34,8 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   }};
   context.subscriptions.push(change,vscode.window.registerTreeDataProvider('ucli.panes',provider));
 
-  function browserOpen(){return lastBrowser&&vscode.window.tabGroups.all.some(group=>group.tabs.includes(lastBrowser));}
-  function snapshot(){return {workspace:vscode.workspace.workspaceFolders?.[0]?.name||'No project',notice,
+  function browserOpen(){const {lastBrowser}=active();return lastBrowser&&vscode.window.tabGroups.all.some(group=>group.tabs.includes(lastBrowser));}
+  function snapshot(){const {cli}=active(),p=project();return {workspace:p?.name||'No project',projectId:p?.id,branch:p?.branch,path:p?.path,unread:inboxCount(),notice,
     cliOpen:!!cli&&vscode.window.terminals.includes(cli),webOpen:!!browserOpen(),
     layoutBusy:!!layoutOperation,groups:vscode.window.tabGroups.all.length};}
   function refresh(){workspacePanel?.webview.postMessage({type:'workspace',state:snapshot()});change.fire();}
@@ -37,13 +43,28 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   async function openCLI(options={}){
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before opening a CLI pane.');
     const terminal=vscode.window.createTerminal({name:'CLI · UCLI',cwd:folder(),location:{viewColumn:options.viewColumn??vscode.ViewColumn.Active}});
-    cli=terminal;recordTerminal(terminal,'CLI',true);terminal.show();notice='';refresh();return terminal;
+    active().cli=terminal;recordTerminal(terminal,'CLI',true);terminal.show();notice='';refresh();return terminal;
+  }
+  async function until(test,timeout=1800){
+    const deadline=Date.now()+timeout;
+    while(!test()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
+    return !!test();
   }
   async function openWeb(value='',options={}){
-    const url=webAddress(value),available=await vscode.commands.getCommands(true);
+    const group=active(),owner=project(),url=webAddress(value),available=await vscode.commands.getCommands(true);
     if(!available.includes('workbench.action.browser.open'))throw new Error('This editor build does not include the integrated browser.');
+    const prior=new Set(vscode.window.tabGroups.all.flatMap(g=>g.tabs));
     await vscode.commands.executeCommand('workbench.action.browser.open',{url,openToSide:!!options.side});
-    lastBrowser=vscode.window.tabGroups.activeTabGroup.activeTab;
+    // The pinned editor exposes native browser tabs with an undefined TabInput.
+    // Never record the previous editor while the new native tab is arriving.
+    if(!await until(()=>{
+      const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab&&!prior.has(tab)&&!tab.input;
+    }))throw new Error('Could not identify a new browser tab. Check the open tabs.');
+    const lastBrowser=vscode.window.tabGroups.activeTabGroup.activeTab;
+    if(!lastBrowser)throw new Error('The browser tab did not open.');
+    group.lastBrowser=lastBrowser;
+    registerBrowser(lastBrowser,owner,url);
     notice='';refresh();return lastBrowser;
   }
   async function focusTab(tab){
@@ -52,13 +73,18 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     const names=['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth'];
     if(!names[group.viewColumn-1])return false;
     await vscode.commands.executeCommand('workbench.action.focus'+names[group.viewColumn-1]+'EditorGroup');
+    if(!await until(()=>vscode.window.tabGroups.activeTabGroup===group))return false;
     for(let i=0;i<=group.tabs.length;i++){
-      if(group.activeTab===tab)return true;
+      if(vscode.window.tabGroups.activeTabGroup!==group||!group.tabs.includes(tab))return false;
+      const previous=group.activeTab;
+      if(previous===tab)return true;
       await vscode.commands.executeCommand('workbench.action.nextEditorInGroup');
+      if(!await until(()=>group.activeTab!==previous))return false;
     }
-    return group.activeTab===tab;
+    return false;
   }
   async function waitForCLIEditor(timeout){
+    const {cli}=active();
     const deadline=Date.now()+timeout;
     while(Date.now()<deadline){
       if(vscode.window.activeTerminal===cli&&vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTerminal)return true;
@@ -67,7 +93,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     return false;
   }
   async function pruneExitedCLI(){
-    const candidate=cli;
+    const group=active(),candidate=group.cli;
     if(!candidate)return;
     const pid=await Promise.race([candidate.processId,new Promise(resolve=>setTimeout(resolve,500))]);
     if(!Number.isInteger(pid))return;
@@ -75,22 +101,44 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
       if(problem.code!=='ESRCH')return;
       // The pinned editor can retain a terminal API handle after its shell exits.
       // Only a confirmed absent process clears it; errors/unknowns preserve it.
-      closedTerminal(candidate);if(cli===candidate)cli=undefined;refresh();
+      closedTerminal(candidate);if(group.cli===candidate)group.cli=undefined;refresh();
     }
+  }
+  async function revealExisting(){
+    notice='';
+    await pruneExitedCLI();
+    const {cli,lastBrowser}=active();
+    if(cli&&vscode.window.terminals.includes(cli)){
+      try{cli.show();}catch{/* A disconnected shell stays disconnected. */}
+    }
+    if(browserOpen())await focusTab(lastBrowser);
+    refresh();
   }
   async function makeLayout(url){
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before opening a layout with a CLI.');
     const address=webAddress(url);
+    const groups=vscode.window.tabGroups.all;
+    if(groups.length===3&&groups.find(g=>g.viewColumn===3)?.activeTab===active().lastBrowser&&browserOpen()&&
+       groups.find(g=>g.viewColumn===2)?.activeTab?.input?.viewType?.includes('ucli.chat')){
+      await pruneExitedCLI();
+      if(active().cli&&vscode.window.terminals.includes(active().cli)){
+        active().cli.show();
+        if(await waitForCLIEditor(500)&&vscode.window.tabGroups.activeTabGroup.viewColumn===1){
+          if(await focusTab(active().lastBrowser))return;
+        }
+      }
+    }
     await vscode.commands.executeCommand('vscode.setEditorLayout',{orientation:0,groups:[{size:.3},{size:.4},{size:.3}]});
     await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
     await pruneExitedCLI();
+    const {cli,lastBrowser}=active();
     let reusedCLI=false;
     if(cli&&vscode.window.terminals.includes(cli)){
       try{cli.show();reusedCLI=true;}catch(problem){
         // Disposal can precede the asynchronous onDidCloseTerminal notification.
         if(!/Terminal has already been disposed/.test(problem?.message||''))throw problem;
         await pruneExitedCLI();
-        if(cli)throw new Error('The CLI is still closing. Its existing process has been preserved.');
+        if(active().cli)throw new Error('The CLI is still closing. Its existing process has been preserved.');
       }
     }
     if(reusedCLI){
@@ -106,8 +154,12 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     }
     else await openCLI({viewColumn:vscode.ViewColumn.One});
     await openChat(vscode.ViewColumn.Two);
-    if(browserOpen()&&await focusTab(lastBrowser)){
-      await vscode.commands.executeCommand('moveActiveEditor',{to:'last',by:'group'});
+    if(!await until(()=>vscode.window.tabGroups.all.find(g=>g.viewColumn===2)?.activeTab?.input?.viewType?.includes('ucli.chat')))
+      throw new Error('Agent view did not reach the middle group. Reopen the layout.');
+    if(browserOpen()){
+      if(!await focusTab(lastBrowser))throw new Error('The existing browser could not be focused. Its input was preserved.');
+      if(vscode.window.tabGroups.activeTabGroup.viewColumn!==3)
+        await vscode.commands.executeCommand('moveActiveEditor',{to:'last',by:'group'});
     }else{
       await vscode.commands.executeCommand('workbench.action.focusThirdEditorGroup');
       await openWeb(address);
@@ -128,6 +180,10 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     workspacePanel.webview.onDidReceiveMessage(async message=>{
       try{
         if(message.type==='ready')refresh();
+        else if(message.type==='switch')await selectProject();
+        else if(message.type==='addProject')await addProject();
+        else if(message.type==='nextUnread')await nextUnread();
+        else if(message.projectId!==project()?.id)throw new Error('The active project changed. Please try again.');
         else if(message.type==='cli')await openCLI();
         else if(message.type==='agentView')await openChat();
         else if(message.type==='web')await openWeb(message.url);
@@ -136,7 +192,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
       }catch(problem){error(problem);}
     },null,context.subscriptions);refresh();
   }
-  context.subscriptions.push(vscode.window.onDidCloseTerminal(terminal=>{if(terminal===cli)cli=undefined;refresh();}),vscode.window.tabGroups.onDidChangeTabs(event=>{refresh();if(event.closed.some(tab=>tab.input instanceof vscode.TabInputTerminal))pruneExitedCLI().catch(error);}),vscode.window.tabGroups.onDidChangeTabGroups(refresh));
-  return {openWorkspace,openCLI,openWeb,openLayout,snapshot,refresh,error};
+  context.subscriptions.push(vscode.window.onDidCloseTerminal(terminal=>{for(const group of groups.values())if(terminal===group.cli)group.cli=undefined;refresh();}),vscode.window.tabGroups.onDidChangeTabs(event=>{refresh();if(event.closed.some(tab=>tab.input instanceof vscode.TabInputTerminal))pruneExitedCLI().catch(error);}),vscode.window.tabGroups.onDidChangeTabGroups(refresh));
+  return {openWorkspace,revealExisting,focusTab,openCLI,openWeb,openLayout,snapshot,refresh,error};
 }
 module.exports={createPanes,webAddress};

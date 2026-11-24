@@ -17,6 +17,14 @@ async function run(){
   if(process.env.UCLI_IDE_QA_RESTORE==='1'){
     const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.match(snapshot.messages[0].text,/Review this code/);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
     checks.push('Conversation and unsent draft restored in a fresh editor process');
+    const [primary,other]=api.projects.list();
+    assert.equal(api.projects.current().id,primary.id);
+    assert.equal(api.activity.unread(other.id),1);
+    assert.equal(api.activity.list().find(e=>e.id==='archived').unread,false);
+    assert.equal(api.control.info().running,false);
+    await api.projects.select(other.id);assert.equal(api.snapshot().draft,'Other project draft');
+    await api.projects.select(primary.id);
+    checks.push('Unread history, read receipts, project drafts and disabled local control survive a fresh process');
     fs.writeFileSync(path.join(proof,'restore.json'),JSON.stringify({checks,snapshot}));return;
   }
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
@@ -36,7 +44,7 @@ async function run(){
   await vscode.commands.executeCommand('ucli.chat');
   await vscode.commands.executeCommand('workbench.view.extension.ucli');
   fs.writeFileSync(path.join(proof,'ready.json'),JSON.stringify({checks}));
-  let last='';
+  let last='',tracked;
   for(let i=0;i<2400;i++){
     await wait(100);
     const control=path.join(proof,'control.json');if(!fs.existsSync(control))continue;
@@ -104,6 +112,100 @@ async function run(){
         assert(exited,'the exact owned shell process has exited');
       }else if(action.command==='recreateLayout'){
         await api.panes.openLayout(action.url);
+      }else if(action.command==='startBridge'){
+        assert.equal(api.control.info().running,false);
+        await api.projects.ready();
+        const info=await api.control.start();
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:info}));continue;
+      }else if(action.command==='trackHooks'){
+        const target=api.projects.current();
+        const pane=api.snapshot().agents.find(s=>s.id===action.pane);
+        assert(pane,'selected project owns hook pane');
+        const opts=await api.activity.prepareClaude({projectId:target.id,paneId:pane.id,cwd:target.path});
+        const hooks=JSON.parse(fs.readFileSync(opts.shellArgs[1],'utf8')).hooks;
+        const sample={session_id:'qa-session',prompt_id:'qa-turn',cwd:target.path};
+        async function emit(hook_event_name,extra={}){
+          const {command,args}=hooks[hook_event_name][0].hooks[0];
+          await new Promise((resolve,reject)=>{
+            const child=require('node:child_process').spawn(command,args,{windowsHide:true,stdio:['pipe','ignore','pipe']});
+            let err='';child.stderr.on('data',d=>{err+=d;});
+            child.on('error',reject);child.on('close',code=>code===0?resolve():reject(new Error('helper exited '+code+' '+err)));
+            child.stdin.end(JSON.stringify({...sample,hook_event_name,...extra}));
+          });
+        }
+        await api.projects.select(api.projects.list()[0].id);
+        await api.openChat();await wait(350);
+        const before=vscode.window.tabGroups.activeTabGroup.activeTab;
+        await emit('UserPromptSubmit',{prompt:'sensitive QA prompt'});
+        await emit('PostToolUse',{tool_name:'Edit',tool_use_id:'test-tool',tool_input:{file_path:path.join(target.path,'review.txt')}});
+        for(let n=0;n<2;n++)await emit('Notification',{notification_type:'permission_prompt',message:'sensitive QA detail'});
+        const events=api.activity.list();
+        assert.equal(events.length,3);assert.equal(api.activity.unread(),1);
+        assert.equal(api.activity.unread(target.id),1);
+        assert.equal(events[1].file,'review.txt');
+        assert(!JSON.stringify(events).includes('sensitive QA'));
+        assert.equal(before,vscode.window.tabGroups.activeTabGroup.activeTab);
+        assert.equal(api.snapshot().draft,'Unsent follow-up survives restart');
+      }else if(action.command==='jumpToAlert'){
+        await vscode.commands.executeCommand('ucli.nextUnread');
+        for(let n=0;n<40&&vscode.window.activeTerminal!==tracked;n++)await wait(50);
+        assert(tracked&&vscode.window.activeTerminal===tracked,'jump targeted exact sibling shell');
+        assert.equal(api.activity.unread(),0);assert.equal(api.projects.current().id,action.target);
+        await vscode.commands.executeCommand('ucli.inspectTask');
+      }else if(action.command==='rememberShell'){
+        const secondShell=()=>vscode.window.terminals.filter(t=>t.name==='CLI · UCLI').at(-1);
+        for(let n=0;n<80;n++){
+          const candidate=secondShell();
+          if(candidate&&candidate===vscode.window.activeTerminal&&candidate.creationOptions.cwd===api.projects.current().path){tracked=candidate;break;}
+          await wait(50);
+        }
+        assert(tracked,'second project shell became active in the exact folder');
+        tracked.sendText('echo SIBLING> sibling-proof.txt',true);
+        const siblingFile=path.join(api.projects.current().path,'sibling-proof.txt');
+        for(let n=0;n<60&&!fs.existsSync(siblingFile);n++)await wait(50);
+        assert.equal(fs.readFileSync(siblingFile,'utf8').trim(),'SIBLING');
+        assert(!fs.existsSync(path.join(root.fsPath,'sibling-proof.txt')));
+      }else if(action.command==='evidence'){
+        for(let n=0;n<40&&vscode.window.activeTextEditor?.document.uri.fsPath!==path.join(api.projects.current().path,'review.txt');n++)await wait(50);
+        assert.equal(vscode.window.activeTextEditor?.document.uri.fsPath,path.join(api.projects.current().path,'review.txt'));
+        await vscode.commands.executeCommand('ucli.inspectTask');
+      }else if(action.command==='diffProof'){
+        for(let n=0;n<60&&!(vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTextDiff);n++)await wait(50);
+        const input=vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+        assert(input instanceof vscode.TabInputTextDiff,'Git diff tab opened, notice '+api.snapshot().notice);
+        assert.equal(input.modified.fsPath,path.join(api.projects.current().path,'review.txt'));
+      }else if(action.command==='closedAlert'){
+        const p=api.projects.current();
+        await api.activity.record({id:'archived',state:'result',source:'QA',title:'Stored result',paneId:action.pane,projectId:p.id});
+        tracked.dispose();
+        for(let n=0;n<60&&api.snapshot().agents.find(s=>s.id===action.pane)?.status!=='Terminal closed';n++)await wait(50);
+        await api.openAlert('archived');
+        assert.match(api.snapshot().notice,/Original terminal closed/);
+        assert.equal(api.activity.unread(),0);
+      }else if(action.command==='liveCommand'){
+        const shellPath=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+        const script=path.join(vscode.env.appRoot,'out','vs','workbench','contrib','terminal','common','scripts','shellIntegration.ps1');
+        assert(fs.existsSync(script));
+        const t=vscode.window.createTerminal({name:'QA live output',shellPath,
+          shellArgs:['-NoProfile','-NoLogo','-NoExit','-Command',". '"+script.replaceAll("'","''")+"'"],cwd:api.projects.current().path});
+        const pane=api.recordTerminal(t,'QA live output',true);
+        t.show();
+        for(let n=0;n<90&&!t.shellIntegration;n++)await wait(100);
+        assert(t.shellIntegration,'PowerShell integration ready');
+        await api.tracker.start(t,api.projects.current().id,pane,"Write-Output (300 + 47)");
+        let result;
+        for(let n=0;n<70&&!result;n++){
+          result=api.activity.list().find(e=>e.paneId===pane&&e.state==='result');await wait(100);
+        }
+        assert(result,'confirmed shell result '+JSON.stringify(api.activity.list().filter(e=>e.paneId===pane)));
+        assert.match(api.tracker.get(result.turnId).output,/347/);
+        assert(!JSON.stringify(api.activity.list()).includes('Write-Output'));
+        await api.activity.markRead(result.id);t.dispose();
+      }else if(action.command==='stopBridge'){
+        await api.control.stop();
+        const [primary,other]=api.projects.list();
+        await api.activity.record({id:'persisted',state:'waiting',source:'QA',title:'Pending after restart',paneId:action.pane,projectId:other.id});
+        await api.projects.select(primary.id);await api.openChat();
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
         fs.writeFileSync(path.join(proof,'host.json'),JSON.stringify({checks,snapshot},null,2));
