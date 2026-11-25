@@ -40,7 +40,9 @@ function createInbox(context, {activity, projects, open}) {
       const item = new vscode.TreeItem(event.title);
       const project = projects.list().find(p => p.id === event.projectId);
       item.id = event.id;
-      item.description = (event.unread ? 'Unread · ' : '') + (project?.name || 'Unavailable project');
+      const duplicate = project && projects.list().some(p => p.id !== project.id && p.name === project.name);
+      const name = duplicate ? path.join(path.basename(path.dirname(project.path)), project.name) : project?.name;
+      item.description = (event.unread ? 'Unread · ' : '') + (name || 'Unavailable project');
       item.iconPath = new vscode.ThemeIcon(event.unread ? 'bell-dot' : 'history',
         event.unread ? new vscode.ThemeColor('notificationsWarningIcon.foreground') : undefined);
       item.tooltip = [project?.path, event.source, event.title, event.detail, new Date(event.at).toLocaleString()].filter(Boolean).join('\n');

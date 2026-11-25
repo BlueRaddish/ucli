@@ -51,7 +51,13 @@ async function activate(context){
   const current=(b=book())=>b.conversations.find(c=>c.id===b.currentID);
   const folder=()=>{const p=project();if(!p)throw new Error('Open a local project folder first.');return p.path;};
   const perProject=()=>[...sessions.values()].filter(s=>s.projectId===project()?.id).reverse();
-  function snapshot(){return {workspace:project()?.name||'No project',projectId:project()?.id,conversation:current()||null,
+  function displayProject(){
+    const p=project();
+    if(!p)return 'No project';
+    return projects.list().some(other=>other.id!==p.id&&other.name===p.name)
+      ? path.join(path.basename(path.dirname(p.path)),p.name) : p.name;
+  }
+  function snapshot(){return {workspace:displayProject(),projectId:project()?.id,conversation:current()||null,
     messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:false};}
   function sendInspector(){
     if(!inspector)return;
@@ -240,7 +246,11 @@ async function activate(context){
     if(s?.projectId&&project()?.id!==s.projectId)await projects.select(s.projectId);
     const terminal=terminals.get(id);
     if(!terminal||!await liveTerminal(id))throw new Error('This terminal has closed. Its saved activity is still available.');
-    selectedAgent=id;terminal.show();remembered.set(s.projectId,{id});
+    terminal.show();
+    for(let n=0;n<50&&vscode.window.activeTerminal!==terminal;n++)await new Promise(r=>setTimeout(r,30));
+    if(vscode.window.activeTerminal!==terminal||terminals.get(id)!==terminal)
+      throw new Error('Could not focus the original terminal. Check Agent work and try again.');
+    selectedAgent=id;remembered.set(s.projectId,{id});
   }
   function eventById(id){
     const event=activity.list().find(e=>e.id===id);
@@ -254,7 +264,9 @@ async function activate(context){
     selectedEvent=id;selectedAgent=event.paneId;notice='';
     let opened=false;
     if(terminals.has(event.paneId)){
-      try{await showSession(event.paneId);opened=true;}catch{ /* Retain history on disposal. */ }
+      try{await showSession(event.paneId);opened=true;}catch(error){
+        if(await liveTerminal(event.paneId))throw error;
+      }
     }
     if(!opened){notice='Original terminal closed. Showing its saved activity.';await inspect();}
     await activity.markRead(id);sendInspector();
@@ -369,6 +381,10 @@ async function activate(context){
   refresh();if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await roadmap();
   if(vscode.workspace.workspaceFolders){if(vscode.workspace.getConfiguration('ucli').get('openWorkspaceOnStartup',true))await paneManager.openWorkspace();else if(vscode.workspace.getConfiguration('ucli').get('openChatOnStartup',true))await openChat();}
   if(process.env.UCLI_IDE_OPEN_ROADMAP==='1')await vscode.commands.executeCommand('workbench.view.extension.ucli');
-  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker};
+  // The disposable editor driver needs direct access to test the production adapters.
+  // Ordinary windows expose no hook publisher, command runner or opt-in bypass.
+  if(process.env.UCLI_IDE_QA_DIR)return {snapshot,savePrompt,newChat,loadConversation,openChat,
+    refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker};
+  return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
 }
 module.exports={activate};
