@@ -2,9 +2,9 @@
 
 December 19, 2026 · Proposed build order · Windows first
 
-**First milestone** — Leave two projects open. While you edit one, an agent in the other asks a question. See which agent needs you, jump to its exact terminal, inspect the change, then return to your draft. No new model connection is required.
+**Project and attention milestone** — Leave two projects open. While you edit one, an agent in the other asks a question. See which agent needs you, jump to its exact terminal, inspect the change, then return to your draft. No new model connection is required.
 
-This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and msesh. **Read top to bottom for priority.** Ranks are recommendations. Check a box only after the behavior works in UCLI. To trim the plan, strike out a row or mark it “later.” The stable C-numbers link the original [cmux choices and sources](cmux-feature-candidates.md) to this list. They remain optional even when they overlap with an existing goal.
+This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and msesh. **Read top to bottom for priority.** Ranks are recommendations. Check a box only after the behavior works in UCLI. To trim the plan, strike out a row or mark it “later.” The stable C-numbers link the original [cmux choices and sources](cmux-feature-candidates.md) to this list. The first build covers the project and attention loop below. Later phases remain proposals.
 
 | Build order | What you get | Why here |
 | --- | --- | --- |
@@ -29,18 +29,20 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 - [x] Find saved conversations and agent terminals in the sidebar. Open a shell or explicitly launch a native agent, inspect the terminal and open Git changes or output files.
 - [x] Browse HTTP(S) sites and localhost with native navigation. Open CLI, Agent and Web together, reuse live panes and recreate closed panes.
 
-**Current limits.** Save prompt stores text locally. The IDE cannot yet send that draft to a model or tell whether a terminal's task succeeded. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
+**Current limits.** Save prompt stores text locally. The IDE does not send that draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
 ## 1. Find the agent that needs you
 
-- [ ] **01 · Give each workspace and pane a stable ID** (C06). Let the IDE and a local CLI list, create, inspect and focus a specific target. Reject stale IDs even if another pane now occupies the same spot.
-- [ ] **02 · Switch whole projects from a vertical sidebar** (C01). Group files, shells, chats and previews under a named project. Switching back restores the selected pane and draft.
-- [ ] **03 · Identify similar checkouts** (C02). Show folder, branch, linked PR, local ports and latest alert when known. Two branches of the same repo must be easy to distinguish.
+**0.3.0 scope.** Open Projects and Inbox in the UCLI sidebar. Project identity follows the local folder. Native editor tabs stay open across switches. The CLI targets existing workspace roots and creates CLI, Agent and Web panes. Tracked commands supply live output and exit codes. Agent work links reported edits to their files and Git diffs. Claude Code hooks are available by explicit launch, with synthetic event delivery tested. Rank 04 remains open for a live native turn.
+
+- [x] **01 · Give each workspace and pane a stable ID** (C06). Let the IDE and a local CLI list, create, inspect and focus a specific target. Reject stale IDs even if another pane now occupies the same spot.
+- [x] **02 · Switch whole projects from a vertical sidebar** (C01). Group files, shells, chats and previews under a named project. Switching back restores the selected pane and draft.
+- [x] **03 · Identify similar checkouts** (C02). Show folder, branch, linked PR, local ports and latest alert when known. Two branches of the same repo must be easy to distinguish.
 - [ ] **04 · Follow native agent events** (C05). Start with one supported CLI. Capture session, turn, time and source for running, input needed and turn ended. Show unknown when evidence is missing.
-- [ ] **05 · Inspect live work** (C07). Open a task to see its goal, current step, streamed output, timestamped logs and progress supplied by the tool. Keep the composer responsive during long output.
-- [ ] **06 · Flag the right pane** (C03). Mark waiting agents, failures and ready results on both pane and project. Count unread events once and leave keyboard focus where it is.
-- [ ] **07 · Jump from one durable inbox** (C04). Keep blockers, questions and results across restart. Next unread opens the exact source. A closed target offers history or recovery without launching a duplicate.
-- [ ] **08 · Review the result in context.** From the run, open the relevant file and line, diff, test output or artifact. Return to the same run and scroll position. Label missing evidence explicitly.
+- [x] **05 · Inspect live work** (C07). Open a task to see its goal, current step, streamed output, timestamped logs and progress supplied by the tool. Keep the composer responsive during long output.
+- [x] **06 · Flag the right pane** (C03). Mark waiting agents, failures and ready results on both pane and project. Count unread events once and leave keyboard focus where it is.
+- [x] **07 · Jump from one durable inbox** (C04). Keep blockers, questions and results across restart. Next unread opens the exact source. A closed target offers history or recovery without launching a duplicate.
+- [x] **08 · Review the result in context.** From the run, open the relevant file and line, diff, test output or artifact. Return to the same run and scroll position. Label missing evidence explicitly.
 
 **Try it** — Run two agents with similar names in different checkouts. Trigger one question twice. Expect one alert, the correct destination, the relevant diff and an intact draft in the other project.
 

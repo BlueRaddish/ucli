@@ -10,6 +10,12 @@ or leave it blank to decide later. You can also reply with IDs such as
 `keep C01, C03, C06`. These stable IDs refer to the December 16 shortlist.
 Only the roadmap tracks completion. The proposed order does not select anything.
 
+**December 19 update.** The original comparisons below describe the December 16
+baseline. The first implementation now covers projects, inbox, local control,
+tracked commands and opt-in Claude hook handling. See [phase 1](ide-roadmap.md#1-find-the-agent-that-needs-you)
+for the tested scope and open live-agent check. The original selection boxes
+remain available for your preferences.
+
 ## Workspace and attention
 
 - [ ] **C01 — Project workspaces in a vertical sidebar.** Switch an entire

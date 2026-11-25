@@ -1,5 +1,34 @@
 # IDE verification
 
+## Projects, local control and attention
+
+December 19, 2026. Extension `0.3.0`. Run the three Node suites and the native
+editor route in the IDE README. The Node suites passed 14 tests. The full
+Windows run passed 60 checks at `.build/ide/qa-20261219T152826/receipt.json`.
+The implementation and checker stayed unchanged during that run. The private
+desktop kept the QA windows off the foreground desktop and both the foreground
+handle and clipboard sequence matched at the end.
+
+The editor route opens two local folders with matching names. It checks
+different project and Agent IDs, branch and local PR metadata, preview ports,
+draft isolation, the actual named-pipe CLI, a shell proof file in the selected
+folder, and real PowerShell command output and exit status. It sends synthetic
+Claude hook payloads through the generated helper processes. Two notifications
+produce one unread alert. Next unread selects the exact sibling terminal. The
+inspector opens the edited file and Git diff and retains the scroll position.
+A closed target falls back to activity, a stale CLI request fails and a fresh
+process reopens both drafts and read states with control disabled.
+
+Earlier runs exposed an active-terminal timing assumption and a repeated-layout
+race that could move the Agent tab over Web. The final route verifies the shell
+directory and all three positions after a repeated layout. Earlier receipts
+remain separate. Screenshots cover the project rows, inbox and live activity
+inspector across light, dark and narrow editor configurations.
+
+The hook path was tested without a live Claude turn or sign-in. Actual provider
+behavior, notification policy, native macOS/Linux support and long-running
+agent sessions remain unverified. No Go behavior or provider adapter changed.
+
 ## GPL licensing and cmux selection preparation
 
 December 16, 2026. Extension `0.2.1` changes licensing metadata and packaging;
