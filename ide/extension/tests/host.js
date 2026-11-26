@@ -109,7 +109,7 @@ async function run(){
         const groups=vscode.window.tabGroups.all.slice().sort((a,b)=>a.viewColumn-b.viewColumn);
         const first=groups[0]?.activeTab,middle=groups[1]?.activeTab,lastTab=groups[2]?.activeTab;
         const terminal=vscode.window.terminals.filter(t=>t.name==='CLI · UCLI').at(-1);
-        const result={activeGroup:vscode.window.tabGroups.activeTabGroup.viewColumn,threeGroups:groups.length===3,cliFirst:first?.input instanceof vscode.TabInputTerminal,
+        const result={notice:api.panes.snapshot().notice,activeGroup:vscode.window.tabGroups.activeTabGroup.viewColumn,threeGroups:groups.length===3,cliFirst:first?.input instanceof vscode.TabInputTerminal,
           agentMiddle:middle?.input instanceof vscode.TabInputWebview&&middle.input.viewType.includes('ucli.chat'),
           browserLast:lastTab?.label==='UCLI browser proof',
           terminalCount:vscode.window.terminals.length,cliPID:terminal?await terminal.processId:null,

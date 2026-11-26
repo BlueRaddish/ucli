@@ -168,8 +168,12 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     }
     else await openCLI({viewColumn:vscode.ViewColumn.One});
     await openChat(vscode.ViewColumn.Two);
-    if(!await until(()=>vscode.window.tabGroups.all.find(g=>g.viewColumn===2)?.activeTab?.input?.viewType?.includes('ucli.chat')))
-      throw new Error('Agent view did not reach the middle group. Reopen the layout.');
+    // A background group can already have Agent selected. Wait for the
+    // reveal to acquire focus before handing it to the browser group.
+    if(!await until(()=>{
+      const current=vscode.window.tabGroups.activeTabGroup;
+      return current.viewColumn===2&&current.activeTab?.input?.viewType?.endsWith('ucli.chat');
+    }))throw new Error('Agent view did not reach the middle group. Reopen the layout.');
     if(browserOpen()){
       if(!await focusTab(lastBrowser))throw new Error('The existing browser could not be focused. Its input was preserved.');
       if(vscode.window.tabGroups.activeTabGroup.viewColumn!==3){
