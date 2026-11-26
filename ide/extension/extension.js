@@ -7,6 +7,10 @@ const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
 const {createControl}=require('./control');
 const {createInbox,evidence,commandTracker}=require('./work');
+const {createLayouts}=require('./layouts');
+const {createLaunchers}=require('./launchers');
+const {createNavigation}=require('./navigation');
+const {safeURL}=require('./recipes');
 const {createPanes}=require('./panes');
 
 class Items {
@@ -23,7 +27,7 @@ class Items {
 }
 
 async function activate(context){
-  let panel,inspector,paneManager,inbox,tracker,notice='',selectedAgent='',selectedEvent='';
+  let panel,inspector,paneManager,layouts,inbox,tracker,notice='',selectedAgent='',selectedEvent='';
   const chatIDs=new Map();
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
   const browsers=new Map(), remembered=new Map(), books=new Map();
@@ -121,7 +125,7 @@ async function activate(context){
     }else if(panel?.active)remembered.set(p.id,{chat:true});
   }
   async function switchProject(id){
-    if(paneManager?.snapshot().layoutBusy)throw new Error('Wait for the layout to finish opening before switching projects.');
+    if(layouts?.busy()||paneManager?.snapshot().layoutBusy)throw new Error('Wait for the layout to finish opening before switching projects.');
     selectedAgent='';selectedEvent='';notice='';
     if(panel&&!chatIDs.has(id))chatIDs.set(id,crypto.randomUUID());
     refresh();
@@ -219,10 +223,15 @@ async function activate(context){
     const command=await vscode.window.showInputBox({title:'Run and track in '+cwd,prompt:'Runs in a new shell. Output is visible in Agent work for this window. Avoid commands containing secrets.',ignoreFocusOut:true});
     if(!command?.trim())return;
     if(project()?.id!==p.id)throw new Error('Project changed. Run the command again in the intended project.');
-    const terminal=await paneManager.openCLI();
+    return runCommand({projectId:p.id,command,cwd});
+  }
+  async function runCommand({projectId,command,cwd,name}){
+    const p=project();
+    if(!p||!vscode.workspace.isTrusted||p.id!==projectId)throw new Error('Choose the trusted project before running this command.');
+    const terminal=await paneManager.openCLI({cwd,name});
     const id=[...terminals].find(([,t])=>t===terminal)?.[0];
     for(let i=0;i<70&&!terminal.shellIntegration&&terminals.has(id);i++)await new Promise(r=>setTimeout(r,100));
-    if(!terminals.has(id)||project()?.id!==p.id)throw new Error('Terminal or project changed. Command was not sent.');
+    if(!vscode.workspace.isTrusted||!terminals.has(id)||project()?.id!==p.id)throw new Error('Terminal or project changed. Command was not sent.');
     await tracker.start(terminal,p.id,id,command);
   }
   function closedTerminal(terminal){
@@ -271,9 +280,10 @@ async function activate(context){
     if(!opened){notice='Original terminal closed. Showing its saved activity.';await inspect();}
     await activity.markRead(id);sendInspector();
   }
-  async function inspect(){
-    if(inspector){inspector.reveal(inspector.viewColumn);sendInspector();return;}
-    inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',vscode.ViewColumn.Beside,
+  async function inspect(position){
+    const column=Number.isInteger(position)?position:undefined;
+    if(inspector){inspector.reveal(column??inspector.viewColumn);sendInspector();return;}
+    inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',column??vscode.ViewColumn.Beside,
       {enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     inspector.webview.html=html(inspector.webview,'inspector');
     inspector.webview.onDidReceiveMessage(async message=>{
@@ -302,10 +312,19 @@ async function activate(context){
     const prior=[...browsers].find(([,b])=>b.tab===tab);
     if(prior&&prior[1].projectId!==p?.id)throw new Error('This browser belongs to a different project.');
     const id=prior?.[0]||crypto.randomUUID();
-    browsers.set(id,{tab,projectId:p?.id});
+    browsers.set(id,{tab,projectId:p?.id,url:safeURL(url)});
     remembered.set(p?.id,{id});
     const parsed=new URL(url);
     if(p&&['localhost','127.0.0.1','[::1]'].includes(parsed.hostname)&&parsed.port)projects.notePort(p.id,Number(parsed.port));
+  }
+  function browserMove(tab){
+    const pair=[...browsers].find(([,b])=>b.tab===tab);
+    if(!pair||pair[1].projectId!==project()?.id)throw new Error('The Web pane is no longer available.');
+    // A native move can emit a close followed by a replacement Tab object.
+    return replacement=>{
+      if([...browsers].some(([id,b])=>b.tab===replacement&&id!==pair[0]))throw new Error('Web pane changed.');
+      browsers.set(pair[0],{...pair[1],tab:replacement});
+    };
   }
   function inventory(){
     const panes=[];
@@ -316,7 +335,15 @@ async function activate(context){
     return {current:project()?.id,projects:roots.map(p=>({...p,unread:activity.unread(p.id)})),
       panes:panes.filter(p=>roots.some(r=>r.id===p.projectId))};
   }
+  function navigationInventory(){
+    const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
+    const activePane=tab?.input instanceof vscode.TabInputWebview&&tab.input.viewType.endsWith('ucli.chat')?chatIDs.get(project()?.id):
+      tab?.input instanceof vscode.TabInputTerminal?[...terminals].find(([,t])=>t===vscode.window.activeTerminal)?.[0]:
+      [...browsers].find(([,b])=>b.tab===tab)?.[0];
+    return {...inventory(),activePane:activePane||null};
+  }
   async function controlAction({action,id,kind,projectId}){
+    if(layouts?.busy()&&['create','focus'].includes(action))throw new Error('Wait for layout recovery to finish.');
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
     if(action==='list')return list;
@@ -365,9 +392,24 @@ async function activate(context){
   async function stopControl(){await control.stop();output.clear();output.appendLine('Local control disabled.');vscode.window.showInformationMessage('UCLI local control disabled.');}
   inbox=createInbox(context,{activity,projects,open:openAlert});
   tracker=commandTracker(context,{activity,refresh:sendInspector});
-  paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,
-    selectProject:projects.select,addProject:projects.add,nextUnread:inbox.next,inboxCount:()=>activity.unread()});
+  paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,browserMove,
+    selectProject:projects.select,addProject:projects.add,nextUnread:inbox.next,inboxCount:()=>activity.unread(),
+    layoutStatus:()=>layouts?.status(),bindTerminal:(tab,term)=>layouts?.registerTerminal(tab,term)});
+  layouts=createLayouts(context,{project,projects,panes:paneManager,openChat,inspect,browsers,sessions,terminals,liveTerminal,showSession});
+  const launchers=createLaunchers(context,{project,run:runCommand});
+  const navigation=createNavigation(context,{projects,inventory:navigationInventory,focus:id=>controlAction({action:'focus',id}),
+    history:id=>book(id).conversations,
+    openConversation:async(id,conversation)=>{
+      await projects.select(id);
+      if(project()?.id!==id)throw new Error('The selected project changed.');
+      await loadConversation(conversation);
+    }});
   const commands={
+    'ucli.layouts':layouts.pick,'ucli.saveLayout':()=>layouts.save(),'ucli.savePreset':()=>layouts.save(true),
+    'ucli.resumeLayout':layouts.resume,'ucli.projectCommands':launchers.pick,'ucli.addCommand':launchers.add,
+    'ucli.nextProject':navigation.nextProject,'ucli.previousProject':navigation.previousProject,
+    'ucli.nextPane':navigation.nextPane,'ucli.previousPane':navigation.previousPane,
+    'ucli.pickPane':navigation.pickPane,'ucli.searchPrompts':navigation.search,
     'ucli.selectProject':id=>projects.select(typeof id==='string'?id:undefined),'ucli.addProject':projects.add,
     'ucli.openAlert':openAlert,'ucli.inbox':()=>vscode.commands.executeCommand('ucli.inboxView.focus'),
     'ucli.nextUnread':inbox.next,'ucli.startControl':startControl,'ucli.stopControl':stopControl,'ucli.trackCommand':trackCommand,
@@ -384,7 +426,7 @@ async function activate(context){
   // The disposable editor driver needs direct access to test the production adapters.
   // Ordinary windows expose no hook publisher, command runner or opt-in bypass.
   if(process.env.UCLI_IDE_QA_DIR)return {snapshot,savePrompt,newChat,loadConversation,openChat,
-    refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker};
+    refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker,layouts,launchers,navigation,navigationInventory};
   return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
 }
 module.exports={activate};

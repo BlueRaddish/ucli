@@ -2,7 +2,7 @@
   "name": "ucli-ide",
   "displayName": "UCLI IDE",
   "description": "A personal agent workspace: code, conversations and inspectable UCLI work.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "blueraddish",
   "license": "GPL-3.0-or-later",
   "engines": {"vscode": "^1.100.0"},
@@ -11,6 +11,18 @@
   "capabilities": {"untrustedWorkspaces": {"supported": "limited", "description": "You can read the roadmap; starting agents requires a trusted folder."}},
   "contributes": {
     "commands": [
+      {"command":"ucli.layouts","title":"UCLI: Saved Layouts and Pane Presets","icon":"$(layout)"},
+      {"command":"ucli.saveLayout","title":"UCLI: Save Project Layout","icon":"$(save)"},
+      {"command":"ucli.savePreset","title":"UCLI: Save Pane Preset"},
+      {"command":"ucli.resumeLayout","title":"UCLI: Resume Workspace"},
+      {"command":"ucli.projectCommands","title":"UCLI: Project Commands","icon":"$(run-all)"},
+      {"command":"ucli.addCommand","title":"UCLI: Add Personal Project Command"},
+      {"command":"ucli.nextProject","title":"UCLI: Next Project"},
+      {"command":"ucli.previousProject","title":"UCLI: Previous Project"},
+      {"command":"ucli.nextPane","title":"UCLI: Next Project Pane"},
+      {"command":"ucli.previousPane","title":"UCLI: Previous Project Pane"},
+      {"command":"ucli.pickPane","title":"UCLI: Switch Pane"},
+      {"command":"ucli.searchPrompts","title":"UCLI: Search Saved Prompts","icon":"$(search)"},
       {"command":"ucli.selectProject","title":"UCLI: Switch Project","icon":"$(project)"},
       {"command":"ucli.addProject","title":"UCLI: Add Project Folder","icon":"$(new-folder)"},
       {"command":"ucli.nextUnread","title":"UCLI: Go to Next Unread","icon":"$(bell)"},
@@ -33,7 +45,14 @@
       {"command": "ucli.roadmap", "title": "UCLI: Open Project Checklist", "icon": "$(checklist)"},
       {"command": "ucli.addContext", "title": "UCLI: Add Editor Selection to Chat"}
     ],
-    "keybindings": [{"command":"ucli.nextUnread","key":"ctrl+alt+shift+i","mac":"cmd+alt+shift+i"},{"command":"ucli.chat","key":"ctrl+alt+u","mac":"cmd+alt+u"},{"command":"ucli.workspace","key":"ctrl+alt+shift+u","mac":"cmd+alt+shift+u"}],
+    "keybindings": [
+      {"command":"ucli.nextProject","key":"ctrl+alt+shift+pagedown","mac":"cmd+alt+shift+pagedown"},
+      {"command":"ucli.previousProject","key":"ctrl+alt+shift+pageup","mac":"cmd+alt+shift+pageup"},
+      {"command":"ucli.nextPane","key":"ctrl+alt+shift+right","mac":"cmd+alt+shift+right","when":"!terminalFocus"},
+      {"command":"ucli.previousPane","key":"ctrl+alt+shift+left","mac":"cmd+alt+shift+left","when":"!terminalFocus"},
+      {"command":"ucli.pickPane","key":"ctrl+alt+shift+p","mac":"cmd+alt+shift+p"},
+      {"command":"ucli.searchPrompts","key":"ctrl+alt+shift+f","mac":"cmd+alt+shift+f"},
+      {"command":"ucli.nextUnread","key":"ctrl+alt+shift+i","mac":"cmd+alt+shift+i"},{"command":"ucli.chat","key":"ctrl+alt+u","mac":"cmd+alt+u"},{"command":"ucli.workspace","key":"ctrl+alt+shift+u","mac":"cmd+alt+shift+u"}],
     "viewsContainers": {"activitybar": [{"id":"ucli","title":"UCLI","icon":"media/ucli.svg"}]},
     "views": {"ucli": [
       {"id":"ucli.projects","name":"Projects"},
@@ -48,6 +67,8 @@
       {"view":"ucli.tasks","contents":"Code, conversations and agent work in one place.\n[Open Chat](command:ucli.chat)\n[Project Checklist](command:ucli.roadmap)","when":"ucli.noTasks"}],
     "menus": {
       "view/title": [
+        {"command":"ucli.searchPrompts","when":"view == ucli.tasks","group":"navigation"},
+        {"command":"ucli.saveLayout","when":"view == ucli.panes","group":"navigation"},
         {"command":"ucli.addProject","when":"view == ucli.projects","group":"navigation"},
         {"command":"ucli.nextUnread","when":"view == ucli.inboxView","group":"navigation"},
         {"command":"ucli.inspectTask","when":"view == ucli.inboxView","group":"navigation"},

@@ -9,7 +9,13 @@ const head=el('header','workspace-header'),identity=el('div');identity.append(el
 const project=el('span','workspace');project.id='project';head.append(identity,project);main.append(head);
 const quick=el('div','hints'),unread=button('Next unread','nextUnread','pane-open');
 quick.append(button('Switch project…','switch'),button('Add folder…','addProject'),unread);main.append(quick);
-main.append(el('p','workspace-intro','Open a CLI, an agent workspace, or a browser. Keep each in its own tab, arrange them beside your code, or open all three together.'));
+const resume=el('section','resume-row'),details=el('div','resume-details');
+const resumeTitle=el('strong'),resumeText=el('span'),resumeButton=button('Review & restore…','resumeLayout','primary');
+resume.id='resume-row';resume.hidden=true;details.append(resumeTitle,resumeText);resume.append(details,resumeButton);main.append(resume);
+const routes=el('div','workspace-routes');
+const saved=button('Saved layouts…','layouts'),save=button('Save layout…','saveLayout');
+routes.append(saved,save,button('Project commands…','projectCommands'),button('Switch pane…','pickPane'),button('Search prompts…','searchPrompts'));
+main.append(routes);
 const layout=button('Open three-pane layout','layout','primary');layout.id='open-layout';
 const layoutRow=el('div','layout-row');layoutRow.append(layout,el('span','','CLI on the left · Agent in the middle · Web on the right'));main.append(layoutRow);
 const cards=el('div','pane-cards');
@@ -26,5 +32,13 @@ window.addEventListener('message',event=>{if(event.data.type!=='workspace')retur
     projectId=state.projectId;
   }
   project.textContent=[state.workspace,state.branch].filter(Boolean).join(' · ');project.title=state.path||'';
-  unread.textContent=state.unread?'Next unread ('+state.unread+')':'Inbox clear';unread.disabled=!state.unread;notice.textContent=state.notice;layout.disabled=state.layoutBusy;layout.textContent=state.layoutBusy?'Opening panes…':'Open three-pane layout';bottom.textContent=`${state.cliOpen?'CLI open':'CLI ready'} · Agent drafts stay saved · ${state.webOpen?'Web open':'Web ready'}`;});
+  resume.hidden=!state.resume;
+  if(state.resume){
+    resumeTitle.textContent=(state.resume.previous?'Previous session':'Latest workspace')+' · '+new Date(state.resume.updatedAt).toLocaleString();
+    resumeText.textContent=state.resume.summary;
+  }
+  saved.textContent=state.saved?'Saved layouts ('+state.saved+')…':'Saved layouts…';
+  resumeButton.disabled=save.disabled=saved.disabled=!!(state.restoring||state.layoutBusy);
+  resumeButton.textContent=state.restoring?'Restoring…':'Review & restore…';
+  unread.textContent=state.unread?'Next unread ('+state.unread+')':'Inbox clear';unread.disabled=!state.unread;notice.textContent=state.notice;layout.disabled=state.layoutBusy||state.restoring;layout.textContent=state.layoutBusy?'Opening panes…':'Open three-pane layout';bottom.textContent=`${state.cliOpen?'CLI open':'CLI ready'} · Agent drafts stay saved · ${state.webOpen?'Web open':'Web ready'}`;});
 vscode.postMessage({type:'ready'});

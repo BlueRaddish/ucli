@@ -69,3 +69,20 @@ leave the active editor and its selection alone. Next unread goes to the
 original terminal or the recorded activity if it has closed. Retain the reader's
 place when opening an artifact or receiving another event. The same controls
 must remain usable from the keyboard, in narrow splits and in both themes.
+
+## Return to work
+
+The Workspace launcher should answer two questions first. Which project is
+active, and what can I reopen here? Put the previous session and named layouts
+near the project switcher. Keep infrequent management actions in the native
+picker. Use the same keyboard-accessible commands from the palette and sidebar.
+An automatic relaunch risks repeating work. A static history list leaves all
+reconstruction to the user. Choose a saved, reviewable layout with separate
+handling for missing terminals.
+
+Preserve file locations, the selected view and project ownership while switching.
+A shell record carries only a directory and an opaque pane reference. Reconnect
+only when the exact live object is known. Explicitly offer a fresh shell otherwise.
+A saved layout never executes a command. Project launchers separately preview
+the command, source and working directory before execution. Keep missing paths
+and unavailable targets recoverable without dropping the rest of a layout.

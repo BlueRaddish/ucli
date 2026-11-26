@@ -13,7 +13,7 @@ function webAddress(value){
   return url.href;
 }
 
-function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,selectProject,addProject,nextUnread,inboxCount}){
+function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,browserMove,selectProject,addProject,nextUnread,inboxCount,layoutStatus,bindTerminal}){
   let workspacePanel,layoutOperation,notice='';
   const groups=new Map();
   function active(){
@@ -23,6 +23,8 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   }
   const change=new vscode.EventEmitter();
   const commands=[
+    {id:'layouts',label:'Saved layouts',description:'Save or restore',icon:'layout-panel',command:'ucli.layouts'},
+    {id:'commands',label:'Project commands',description:'Review and run',icon:'run-all',command:'ucli.projectCommands'},
     {id:'cli',label:'CLI',description:'Project shell',icon:'terminal',command:'ucli.openCLI'},
     {id:'agent',label:'Agent',description:'Conversation workspace',icon:'comment-discussion',command:'ucli.chat'},
     {id:'web',label:'Web',description:'Integrated browser',icon:'globe',command:'ucli.openWeb'},
@@ -35,15 +37,20 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   context.subscriptions.push(change,vscode.window.registerTreeDataProvider('ucli.panes',provider));
 
   function browserOpen(){const {lastBrowser}=active();return lastBrowser&&vscode.window.tabGroups.all.some(group=>group.tabs.includes(lastBrowser));}
-  function snapshot(){const {cli}=active(),p=project();return {workspace:p?.name||'No project',projectId:p?.id,branch:p?.branch,path:p?.path,unread:inboxCount(),notice,
+  function snapshot(){const {cli}=active(),p=project();return {...layoutStatus(),workspace:p?.name||'No project',projectId:p?.id,branch:p?.branch,path:p?.path,unread:inboxCount(),notice,
     cliOpen:!!cli&&vscode.window.terminals.includes(cli),webOpen:!!browserOpen(),
     layoutBusy:!!layoutOperation,groups:vscode.window.tabGroups.all.length};}
   function refresh(){workspacePanel?.webview.postMessage({type:'workspace',state:snapshot()});change.fire();}
   function error(problem){notice=problem?.message||'The pane could not be opened.';refresh();}
   async function openCLI(options={}){
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before opening a CLI pane.');
-    const terminal=vscode.window.createTerminal({name:'CLI · UCLI',cwd:folder(),location:{viewColumn:options.viewColumn??vscode.ViewColumn.Active}});
-    active().cli=terminal;recordTerminal(terminal,'CLI',true);terminal.show();notice='';refresh();return terminal;
+    const group=active();
+    const terminal=vscode.window.createTerminal({name:options.name?options.name+' · UCLI':'CLI · UCLI',cwd:options.cwd||folder(),location:{viewColumn:options.viewColumn??vscode.ViewColumn.Active}});
+    group.cli=terminal;
+    recordTerminal(terminal,options.name||'CLI',true);terminal.show();
+    if(await until(()=>vscode.window.activeTerminal===terminal&&vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTerminal))
+      bindTerminal(vscode.window.tabGroups.activeTabGroup.activeTab,terminal);
+    notice='';refresh();return terminal;
   }
   async function until(test,timeout=1800){
     const deadline=Date.now()+timeout;
@@ -87,7 +94,11 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     const {cli}=active();
     const deadline=Date.now()+timeout;
     while(Date.now()<deadline){
-      if(vscode.window.activeTerminal===cli&&vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTerminal)return true;
+      const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
+      if(vscode.window.activeTerminal===cli&&tab?.input instanceof vscode.TabInputTerminal){
+        bindTerminal(tab,cli);
+        return true;
+      }
       await new Promise(resolve=>setTimeout(resolve,20));
     }
     return false;
@@ -151,6 +162,9 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
         if(!await waitForCLIEditor(2000))throw new Error('The live CLI could not be restored to an editor pane.');
       }
       await vscode.commands.executeCommand('moveActiveEditor',{to:'first',by:'group'});
+      // Moving across groups can replace the Tab object while keeping the process.
+      await until(()=>vscode.window.tabGroups.activeTabGroup.viewColumn===1);
+      await waitForCLIEditor(500);
     }
     else await openCLI({viewColumn:vscode.ViewColumn.One});
     await openChat(vscode.ViewColumn.Two);
@@ -158,8 +172,18 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
       throw new Error('Agent view did not reach the middle group. Reopen the layout.');
     if(browserOpen()){
       if(!await focusTab(lastBrowser))throw new Error('The existing browser could not be focused. Its input was preserved.');
-      if(vscode.window.tabGroups.activeTabGroup.viewColumn!==3)
+      if(vscode.window.tabGroups.activeTabGroup.viewColumn!==3){
+        const prior=new Set(vscode.window.tabGroups.all.flatMap(g=>g.tabs));
+        const bind=browserMove(lastBrowser),group=active();
         await vscode.commands.executeCommand('moveActiveEditor',{to:'last',by:'group'});
+        if(!await until(()=>{
+          const target=vscode.window.tabGroups.activeTabGroup,tab=target.activeTab;
+          return target.viewColumn===3&&tab&&!tab.input&&
+            (tab===lastBrowser||(!prior.has(tab)&&!browserOpen()));
+        }))throw new Error('Could not confirm the moved browser tab. Check the open tabs.');
+        const moved=vscode.window.tabGroups.activeTabGroup.activeTab;
+        bind(moved);group.lastBrowser=moved;
+      }
     }else{
       await vscode.commands.executeCommand('workbench.action.focusThirdEditorGroup');
       await openWeb(address);
@@ -167,6 +191,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     notice='';refresh();
   }
   async function openLayout(url=''){
+    if(layoutStatus()?.restoring)throw new Error('Wait for workspace recovery to finish.');
     if(layoutOperation)return layoutOperation;
     layoutOperation=makeLayout(url);refresh();
     try{return await layoutOperation;}finally{layoutOperation=undefined;refresh();}
@@ -184,6 +209,8 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
         else if(message.type==='addProject')await addProject();
         else if(message.type==='nextUnread')await nextUnread();
         else if(message.projectId!==project()?.id)throw new Error('The active project changed. Please try again.');
+        else if(['layouts','resumeLayout','saveLayout','projectCommands','pickPane','searchPrompts'].includes(message.type))
+          await vscode.commands.executeCommand('ucli.'+message.type);
         else if(message.type==='cli')await openCLI();
         else if(message.type==='agentView')await openChat();
         else if(message.type==='web')await openWeb(message.url);
