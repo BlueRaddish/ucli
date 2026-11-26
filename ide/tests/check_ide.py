@@ -40,13 +40,17 @@ local_git('commit','-m','QA baseline')
 (OTHER/'review.txt').write_text('After')
 
 (PROJECT/'sample.py').write_text('def greeting():\n    return "before"\n')
+(PROJECT/'tasks').mkdir()
+(PROJECT/'.ucli').mkdir()
+(PROJECT/'.ucli'/'commands.json').write_text(json.dumps({'commands':[{'name':'Project test','cwd':'tasks','command':'echo unexpected > unwanted.txt','kind':'test'},
+    {'name':'Approved proof','cwd':'tasks','command':'Add-Content approved.txt UCLI_APPROVED','kind':'build'}]}))
 PROFILE = PROOF / 'profile'
 (PROFILE/'User').mkdir(parents=True)
 (PROFILE/'User/settings.json').write_text(json.dumps({
-    'workbench.startupEditor':'none', 'update.mode':'none', 'telemetry.telemetryLevel':'off',
+    'workbench.startupEditor':'none', 'window.dialogStyle':'custom', 'update.mode':'none', 'telemetry.telemetryLevel':'off',
     'workbench.colorTheme':'Default Dark Modern', 'ucli.openChatOnStartup':False,
     'ucli.openWorkspaceOnStartup':False,'terminal.integrated.defaultProfile.windows':'Command Prompt',
-    'terminal.integrated.confirmOnKill':'never',
+    'terminal.integrated.confirmOnKill':'never','terminal.integrated.enablePersistentSessions':False,
     'editor.minimap.enabled':False, 'window.restoreWindows':'none',
     'workbench.secondarySideBar.defaultVisibility':'hidden',
     'extensions.autoUpdate':False, 'git.openRepositoryInParentFolders':'never'
@@ -210,6 +214,13 @@ def find_frame(kind='chat'):
     return page,find_view(port,kind)
 
 
+def wait_for_prompt(frame,expected):
+    end=time.monotonic()+6
+    while frame.locator('#prompt').input_value()!=expected and time.monotonic()<end:
+        time.sleep(.05)
+    return frame.locator('#prompt').input_value()==expected
+
+
 def main():
     global browser,port
     print(f'IDE evidence: {PROOF}',flush=True)
@@ -223,6 +234,7 @@ def main():
         (PROOF/'contexts.json').write_text(json.dumps({'url':browser.url,'transport':'Direct CDP; no auto-attach or paused future browser targets'},indent=2))
         page,frame=find_frame()
         frame.locator('#prompt').wait_for()
+        frame.get_by_role('heading',name='What are we building?').wait_for()
         check(frame.get_by_role('heading',name='What are we building?').count()==1,'Chat workspace is rendered in the real editor')
         check('No model connected' in frame.locator('body').inner_text(),'No model connection is invented')
         frame.locator('#prompt').press('Enter')
@@ -241,7 +253,7 @@ def main():
         action('reopen')
         page,frame=find_frame()
         frame.locator('#prompt').wait_for()
-        check(frame.locator('#prompt').input_value()=='Follow-up draft\n','Unsent draft survives closing and reopening chat')
+        check(wait_for_prompt(frame,'Follow-up draft\n'),'Unsent draft survives closing and reopening chat')
         frame.get_by_role('button',name='New chat',exact=True).click()
         end=time.monotonic()+5
         while action('state')['conversation'] is not None and time.monotonic()<end:
@@ -249,9 +261,12 @@ def main():
         frame.locator('#prompt').fill('A separate new draft')
         action('load',conversation=conversation)
         page,frame=find_frame()
-        check(frame.locator('#prompt').input_value()=='Follow-up draft\n','Conversation switching preserves the original unsent draft')
+        check(wait_for_prompt(frame,'Follow-up draft\n'),'Conversation switching preserves the original unsent draft')
         action('sourceContext')
         page,frame=find_frame()
+        end=time.monotonic()+5
+        while 'File: sample.py' not in frame.locator('#prompt').input_value() and time.monotonic()<end:
+            time.sleep(.05)
         check('File: sample.py' in frame.locator('#prompt').input_value(),'Selected source can be attached while chat has focus')
         check(len(action('state')['messages'])==1,'Attaching source never submits or saves a prompt')
         frame.locator('#prompt').fill('Second saved prompt')
@@ -261,7 +276,7 @@ def main():
             time.sleep(.1)
         frame.get_by_role('button',name='New chat',exact=True).click()
         time.sleep(.2)
-        check(frame.locator('#prompt').input_value()=='A separate new draft','Saving in another conversation preserves the separate new draft')
+        check(wait_for_prompt(frame,'A separate new draft'),'Saving in another conversation preserves the separate new draft')
         action('load',conversation=conversation)
         page,frame=find_frame()
         frame.locator('#prompt').fill('Unsent follow-up survives restart')
@@ -336,6 +351,20 @@ def main():
         check(pane_state['threeGroups'] and pane_state['cliFirst'] and pane_state['agentMiddle'] and pane_state['browserLast'],'Repeat layout preserves all three native group positions')
         check(pane_state['terminalCount']==count and pane_state['cliPID']==pid,'Repeating the layout preserves the existing CLI process')
         page.screenshot(path=str(PROOF/'three-panes.png'))
+        action('saveWorkspace',url=web_url)
+        native=find_workbench(port)
+        def picker(title):
+            end=time.monotonic()+6
+            while time.monotonic()<end:
+                if title in native.locator('.quick-input-widget').inner_text():
+                    return native.locator('.quick-input-widget input')
+                time.sleep(.1)
+            raise RuntimeError('Expected native picker '+title+' found '+native.locator('.quick-input-widget').inner_text())
+        layout_name=picker('Save Project Layout')
+        native.call('Input.insertText',{'text':'Build and preview'})
+        layout_name.press('Enter')
+        action('checkWorkspace')
+        check(find_document(port,web_url).locator('#browser-draft').input_value()=='Browser input survives layout','Saving and reopening a named layout reuses the shell and preserves real browser input')
         web=find_document(port,web_url)
         web.get_by_role('link',name='Next page',exact=True).click()
         next_page=find_document(port,web_url+'next');next_page.get_by_role('heading',name='Next page reached',exact=True).wait_for()
@@ -439,6 +468,59 @@ def main():
         action('stopBridge',pane=shell['id'])
         cli('list',fail=True)
         check(not Path(bridge['descriptor']).exists(),'Disabling local control invalidates the CLI and removes its session file')
+        page.set_viewport_size({'width':1500,'height':950})
+        action('phaseTwo')
+        search=picker('Search Saved Prompts')
+        native.call('Input.insertText',{'text':'Review this code'})
+        time.sleep(.3)
+        results=native.locator('.quick-input-widget').inner_text()
+        check('Review this code' in results and 'Other project draft' not in results,'Native prompt search finds a saved message in another project and excludes drafts')
+        page.screenshot(path=str(PROOF/'prompt-search.png'))
+        search.press('Enter')
+        action('checkSearch')
+        check(True,'Next and previous project and pane commands, scoped project launchers and search return to the original draft')
+        page,launcher=find_frame('workspace')
+        launcher.get_by_role('button',name='Review & restore…',exact=True).wait_for()
+        check(launcher.evaluate('!document.querySelector("#resume-row").hidden') and 'Saved layouts (1)' in launcher.locator('body').inner_text(),'Workspace launcher shows an automatic checkpoint and the named layout')
+        time.sleep(.35)
+        check('UCLI Workspace' in native.locator('.editor-group-container.active .tab.active').inner_text(),'Workspace is the visible active tab after prompt navigation')
+        check(launcher.evaluate('document.querySelector(".workspace-home").scrollWidth <= document.querySelector(".workspace-home").clientWidth'),'Recovery controls fit a narrow editor group')
+        launcher.evaluate('document.querySelector(".workspace-home").scrollTop=0')
+        time.sleep(.15)
+        page.screenshot(path=str(PROOF/'recovery-narrow.png'))
+        action('maximize')
+        time.sleep(.35)
+        page.screenshot(path=str(PROOF/'recovery-launcher.png'))
+        def preview_and_cancel(label, required):
+            dialog=native.locator('.monaco-dialog-box')
+            dialog.wait_for()
+            detail=dialog.inner_text()
+            (PROOF/(label+'-preview.txt')).write_text(detail,encoding='utf8')
+            check(all((str(text).casefold() in detail.casefold()) if isinstance(text,Path) else text in detail for text in required),label+' shows the exact scope before confirmation')
+            page.screenshot(path=str(PROOF/(label+'-preview.png')))
+            native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel")?.click() ?? null')
+            end=time.monotonic()+4
+            while time.monotonic()<end and dialog.count():time.sleep(.1)
+            check(not dialog.count(),label+' can be cancelled without starting work')
+        launcher.get_by_role('button',name='Review & restore…',exact=True).click()
+        preview_and_cancel('Recovery',['sample.py','Agent',PROJECT])
+        launcher.get_by_role('button',name='Project commands…',exact=True).click()
+        picker('Project Commands').press('Enter')
+        preview_and_cancel('Command',['echo unexpected > unwanted.txt',PROJECT/'tasks','.ucli/commands.json'])
+        check(not (PROJECT/'tasks'/'unwanted.txt').exists(),'Cancelled command leaves project files untouched')
+        action('maximize')
+        action('prepareLaunch')
+        command_input=picker('Project Commands')
+        native.call('Input.insertText',{'text':'Approved proof'})
+        time.sleep(.3)
+        command_input.press('Enter')
+        dialog=native.locator('.monaco-dialog-box')
+        dialog.wait_for()
+        detail=dialog.inner_text()
+        check('Add-Content approved.txt UCLI_APPROVED' in detail and str(PROJECT/'tasks').casefold() in detail.casefold(),'Named command preview targets the selected project folder')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Run").click()')
+        action('verifyLaunch')
+        check((PROJECT/'tasks'/'approved.txt').read_text().splitlines()==['UCLI_APPROVED'],'Confirmed project command runs exactly once and reports success through shell integration')
         action('done')
         process.wait(timeout=30)
         check(process.returncode==0,'Native extension-host integration route passed')

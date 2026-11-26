@@ -22,6 +22,28 @@ async function run(){
     assert.equal(api.activity.unread(other.id),1);
     assert.equal(api.activity.list().find(e=>e.id==='archived').unread,false);
     assert.equal(api.control.info().running,false);
+    const layout=api.layouts.store.list(primary.id)[0];
+    assert.equal(layout?.name,'Build and preview');
+    const loaded=api.layouts.last();
+    assert(loaded&&loaded.layout.groups.some(g=>g.panes.some(p=>p.kind==='agent')),'automatic recovery checkpoint survived restart');
+    const initialTerminalCount=vscode.window.terminals.length;
+    const recovery=await api.layouts.apply(layout);
+    fs.writeFileSync(path.join(proof,'recovery.json'),JSON.stringify({loaded,recovery},null,2));
+    assert(recovery.skipped.length===1&&recovery.skipped[0].startsWith('Disconnected shell'),JSON.stringify(recovery));
+    assert.equal(vscode.window.terminals.length,initialTerminalCount,'no automatic shell replay');
+    assert(vscode.window.tabGroups.all.some(g=>g.tabs.some(t=>t.input?.uri?.fsPath===path.join(root.fsPath,'sample.py'))));
+    assert.equal(vscode.window.tabGroups.all.length,3);
+    assert.equal(api.snapshot().draft,'Unsent follow-up survives restart');
+    checks.push('A saved three-group layout restores files, Agent and Web in a fresh process and reports a disconnected shell');
+    const reopened=await api.layouts.apply(layout,{fresh:true});
+    assert.deepEqual(reopened.skipped,[]);
+    const created=vscode.window.terminals.length;
+    assert.equal(created,initialTerminalCount+1);
+    await api.layouts.apply(layout,{fresh:true});
+    assert.equal(vscode.window.terminals.length,created);
+    assert(!fs.existsSync(path.join(root.fsPath,'tasks','unwanted.txt')));
+    assert.equal(fs.readFileSync(path.join(root.fsPath,'tasks','approved.txt'),'utf8').trim(),'UCLI_APPROVED');
+    checks.push('An explicit fresh shell is reused on repeated restore and no stored project command runs');
     await api.projects.select(other.id);assert.equal(api.snapshot().draft,'Other project draft');
     await api.projects.select(primary.id);
     checks.push('Unread history, read receipts, project drafts and disabled local control survive a fresh process');
@@ -44,7 +66,7 @@ async function run(){
   await vscode.commands.executeCommand('ucli.chat');
   await vscode.commands.executeCommand('workbench.view.extension.ucli');
   fs.writeFileSync(path.join(proof,'ready.json'),JSON.stringify({checks}));
-  let last='',tracked;
+  let last='',tracked,qaShell,searching;
   for(let i=0;i<2400;i++){
     await wait(100);
     const control=path.join(proof,'control.json');if(!fs.existsSync(control))continue;
@@ -60,9 +82,12 @@ async function run(){
         await vscode.workspace.getConfiguration('workbench').update('colorTheme',action.theme,vscode.ConfigurationTarget.Global);
       }else if(action.command==='shell'){
         const terminal=vscode.window.createTerminal({name:'QA project shell',shellPath:process.env.ComSpec,shellArgs:['/d','/q'],cwd:root.fsPath});
-        api.recordTerminal(terminal,'QA project shell',true);terminal.show();terminal.sendText('echo UCLI_QA_TERMINAL',true);
+        qaShell=terminal;api.recordTerminal(terminal,'QA project shell',true);terminal.show();terminal.sendText('echo UCLI_QA_TERMINAL',true);
       }else if(action.command==='closeShell'){
-        for(const terminal of vscode.window.terminals)if(terminal.name==='QA project shell')terminal.dispose();await wait(500);
+        assert(Number.isInteger(await qaShell.processId),'QA shell started before requesting disposal');
+        qaShell.dispose();
+        for(let n=0;n<80&&vscode.window.terminals.includes(qaShell);n++)await wait(50);
+        assert(!vscode.window.terminals.includes(qaShell),'the original QA shell closed');
       }else if(action.command==='workspace'){
         await vscode.commands.executeCommand('ucli.workspace');
       }else if(action.command==='maximize'){
@@ -206,6 +231,89 @@ async function run(){
         const [primary,other]=api.projects.list();
         await api.activity.record({id:'persisted',state:'waiting',source:'QA',title:'Pending after restart',paneId:action.pane,projectId:other.id});
         await api.projects.select(primary.id);await api.openChat();
+      }else if(action.command==='saveWorkspace'){
+        const layout=await api.layouts.capture();
+        fs.writeFileSync(path.join(proof,'captured.json'),JSON.stringify(layout,null,2));
+        const items=layout.groups.flatMap(g=>g.panes);
+        for(const kind of ['cli','agent','web','file'])assert(items.some(p=>p.kind===kind),'missing '+kind+' in captured workspace');
+        assert.equal(items.find(p=>p.kind==='web').url,action.url);
+        assert.equal(items.find(p=>p.kind==='file').path,'sample.py');
+        assert.equal(layout.groups.length,3);
+        void vscode.commands.executeCommand('ucli.saveLayout');
+      }else if(action.command==='checkWorkspace'){
+        const owner=api.projects.current().id;
+        for(let i=0;i<50&&!api.layouts.store.list(owner).length;i++)await wait(60);
+        const saved=api.layouts.store.list(owner)[0];
+        assert.equal(saved?.name,'Build and preview');
+        const count=vscode.window.terminals.length;
+        const result=await api.layouts.apply(saved);
+        assert.deepEqual(result.skipped,[]);
+        assert.equal(vscode.window.terminals.length,count);
+        const after=await api.layouts.capture();
+        assert.equal(after.groups.length,3);
+        assert.equal(after.groups.flatMap(g=>g.panes).filter(p=>p.kind==='web').length,1);
+      }else if(action.command==='phaseTwo'){
+        const [primary,secondary]=api.projects.list();
+        assert.equal(api.projects.current().id,primary.id);
+        const items=await api.launchers.list();
+        assert.equal(items.warning,'');assert.equal(items.items[0].name,'Project test');
+        assert.equal(items.items[0].cwd,'tasks');
+        assert(!fs.existsSync(path.join(root.fsPath,'tasks','unwanted.txt')));
+        await vscode.commands.executeCommand('ucli.nextProject');
+        assert.equal(api.projects.current().id,secondary.id);
+        assert.equal(api.snapshot().draft,'Other project draft');
+        assert.equal(api.layouts.store.list(secondary.id).length,0);
+        await vscode.commands.executeCommand('ucli.previousProject');
+        assert.equal(api.projects.current().id,primary.id);
+        const waitPane=async valid=>{
+          for(let i=0;i<60;i++){
+            const inv=api.navigationInventory();
+            const pane=inv.panes.find(p=>p.projectId===primary.id&&p.id===inv.activePane);
+            if(pane&&valid(pane))return pane.id;
+            await wait(50);
+          }
+          const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
+          throw new Error('Pane focus did not settle: '+JSON.stringify({tab:tab?.label,...api.navigationInventory()}));
+        };
+        await api.openChat();
+        const before=await waitPane(p=>p.kind==='agent');
+        await vscode.commands.executeCommand('ucli.previousPane');
+        await waitPane(p=>p.id!==before);
+        await vscode.commands.executeCommand('ucli.nextPane');
+        await waitPane(p=>p.id===before);
+        await api.projects.select(secondary.id);
+        searching=vscode.commands.executeCommand('ucli.searchPrompts');
+      }else if(action.command==='checkSearch'){
+        await searching;
+        assert.equal(api.projects.current().id,api.projects.list()[0].id);
+        assert.equal(api.snapshot().draft,'Unsent follow-up survives restart');
+        await wait(1000);
+        const last=api.layouts.last();
+        assert(last?.layout.groups.some(g=>g.panes.some(p=>p.kind==='agent')));
+        fs.writeFileSync(path.join(proof,'checkpoint.json'),JSON.stringify(last,null,2));
+        await vscode.commands.executeCommand('ucli.workspace');
+        const selected=()=>vscode.window.tabGroups.activeTabGroup.activeTab?.input?.viewType?.endsWith('ucli.workspace');
+        for(let n=0;n<60&&!selected();n++)await wait(50);
+        assert(selected(),'the workspace launcher is the active tab');
+      }else if(action.command==='prepareLaunch'){
+        // Use the bundled integration script in the isolated QA profile only.
+        const config=vscode.workspace.getConfiguration('terminal.integrated');
+        const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+        const script=path.join(vscode.env.appRoot,'out','vs','workbench','contrib','terminal','common','scripts','shellIntegration.ps1');
+        await config.update('profiles.windows',{'QA PowerShell':{path:shell,args:['-NoProfile','-NoLogo','-NoExit','-Command',". '"+script.replaceAll("'","''")+"'"]}},vscode.ConfigurationTarget.Global);
+        await config.update('defaultProfile.windows','QA PowerShell',vscode.ConfigurationTarget.Global);
+        await wait(800);
+        void vscode.commands.executeCommand('ucli.projectCommands');
+      }else if(action.command==='verifyLaunch'){
+        let result;
+        for(let i=0;i<130&&!result;i++){
+          result=api.activity.list().find(e=>e.state==='result'&&api.tracker.get(e.turnId)?.command==='Add-Content approved.txt UCLI_APPROVED');
+          if(!result)await wait(100);
+        }
+        assert(result,'named project command exited successfully: '+api.snapshot().notice);
+        assert.equal(result.projectId,api.projects.current().id);
+        await api.activity.markRead(result.id);
+        await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
         fs.writeFileSync(path.join(proof,'host.json'),JSON.stringify({checks,snapshot},null,2));
