@@ -6,7 +6,7 @@
 
 [UCLI](https://github.com/BlueRaddish/ucli) is becoming a personal IDE for code, conversations and agent work. Continued development from the earlier CLI, RaddishHub, ParaDesk, Murmur, cly and msesh projects now belongs here; those projects and working installations remain preserved.
 
-UCLI IDE 0.3.0 adds a Projects sidebar, an activity inbox, live shell output and opt-in local pane control. Use **Ctrl+Alt+Shift+I** to jump to the next unread item. The [IDE guide](ide/README.md) explains tracked commands, optional Claude Code hooks and the local CLI.
+UCLI IDE 0.4.0 adds workspace recovery, saved layouts, project commands and local prompt search. Press **Ctrl+Alt+Shift+U** to open the workspace or **Ctrl+Alt+Shift+F** to find a saved prompt. The IDE also includes a Projects sidebar, an activity inbox, live shell output and opt-in local pane control. Use **Ctrl+Alt+Shift+I** to jump to the next unread item. The [IDE guide](ide/README.md) explains tracked commands, optional Claude Code hooks and the local CLI.
 
 The IDE uses the open-source Code-OSS editor through VSCodium, with CLI, Agent and Web panes and a reusable three-pane layout. The owner deferred the old CLI model integration: this build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [ranked project roadmap](docs/ide-roadmap.md).
 

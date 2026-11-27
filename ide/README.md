@@ -7,7 +7,7 @@ Older projects and the existing Go CLI remain intact as references.
 The combined UCLI project and its extension are GPL-3.0-or-later; the editor keeps
 its own upstream terms. See [the licensing page](../LICENSING.md). The VSIX retains
 the GPL text, prior MIT notice and third-party notices. The
-[ranked roadmap](../docs/ide-roadmap.md) includes all 24 [cmux candidates](../docs/cmux-feature-candidates.md). The first release in this sequence focuses on projects and attention.
+[ranked roadmap](../docs/ide-roadmap.md) includes all 24 [cmux candidates](../docs/cmux-feature-candidates.md). Version 0.4.0 adds workspace recovery, saved layouts, project commands and local prompt search.
 
 The owner explicitly deferred the old UCLI model integration. This build offers
 real file editing, CLI/Agent/Web editor panes, a chat-style prompt/draft workspace,
@@ -57,6 +57,38 @@ UCLI IDE profile. No credential import, model request, old UCLI database access
 or cloud service is part of opening the IDE. Agent terminal creation requires
 normal editor workspace trust. Terminal-open/closed state is not task success.
 
+## Return to work in 0.4.0
+
+Open **UCLI Workspace** with **Ctrl+Alt+Shift+U**. Use **Save layout…** to name the current view, or **Saved layouts… → Save one pane…** for a reusable pane. The picker also lets you delete a saved layout. Save up to 32 names per project in the current editor workspace.
+
+After restarting, reopen the same folder or saved multi-root workspace. Choose **Review & restore…** to see the last automatic checkpoint. UCLI lists the files, Web addresses, Agent views and shell folders it can reopen. **Restore views** skips disconnected terminals. **Restore with fresh shells** starts empty shells in their saved folders. Live panes are reused when their identity is known. No stored command, native agent or previous job is relaunched.
+
+- Layouts support up to 64 panes across nine flat editor groups. Nested splits flatten. UCLI leaves unrelated tabs open. A single pane opens in the current group. Live shells and Web tabs can stay in their current group if moved since saving.
+- Save file edits normally. Layouts keep project-relative file paths and the cursor line for visible editors. Missing files and unsupported tabs may be skipped. Drafts persist separately.
+- Web remembers the address originally opened through UCLI. Localhost and loopback paths are retained. Other sites reopen at their origin. Credentials, queries, fragments, page inputs and subsequent navigation are excluded from the saved layout.
+
+### Project commands
+
+Choose **Project commands… → Add personal command…** to save a test, build, development server, agent or other command in this project's local workspace state. Keep secrets out of these plain-text entries. Projects can also provide a `.ucli/commands.json` file.
+
+```json
+{"commands":[{"name":"Check project","command":"echo check","kind":"test","cwd":"."}]}
+```
+
+Use `test`, `build`, `dev`, `agent` or `other` for the kind. The folder must stay inside this project. Review the source, working folder and shell command before choosing **Run**. Execution requires workspace trust and shell integration. Open **Agent work** for tracked output.
+
+### Keyboard shortcuts on Windows
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+Alt+Shift+Page Down / Page Up | Next / previous project |
+| Ctrl+Alt+Shift+Right / Left | Next / previous UCLI pane outside terminal focus |
+| Ctrl+Alt+Shift+P | Pick a live pane in this project |
+| Ctrl+Alt+Shift+F | Search saved prompts across open projects |
+| Ctrl+Alt+Shift+I | Jump to the next unread event |
+
+Search by text, folder or YYYY-MM-DD. Choose a match to reopen the conversation in its project. The picker shows up to 100 recent matches. It excludes unsent drafts and external agent histories.
+
 ## Projects and attention in 0.3.0
 
 1. Open the UCLI sidebar and use **Add Project Folder** in **Projects**. Each local root gets a row. Save a multi-root workspace through File → Save Workspace As to reopen the same group later. Code-OSS may reload when converting a single folder into a workspace.
@@ -86,7 +118,7 @@ Use `cli`, `agent` or `web` with `create`. Omitting a project ID chooses the cur
 ## Verify
 
 ```console
-node --test ide/tests/activity.test.js ide/tests/control.test.js ide/tests/projects.test.js
+node --test ide/tests/*.test.js
 python tools/ide.py check
 ```
 
@@ -95,7 +127,8 @@ extension-host API on a private Windows desktop, with an isolated profile and
 synthetic project. It checks source editing/saving, rendered Markdown, prompt
 and draft persistence, source attachment, literal untrusted text, terminal
 inspection, real CLI execution, three-pane reuse/recovery, native browser link/Back
-navigation, narrow layout, dark/light and a fresh-process restore. It does not
+navigation, narrow layout, dark/light, project and pane navigation, prompt search,
+named layout reuse and fresh-process recovery with and without new shells. It does not
 invoke an AI provider. Receipts, original failures and screenshots remain in
 `.build/ide/qa-*`. macOS/Linux native execution remains unverified.
 

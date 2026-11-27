@@ -4,7 +4,7 @@ December 19, 2026 · Proposed build order · Windows first
 
 **Project and attention milestone** — Leave two projects open. While you edit one, an agent in the other asks a question. See which agent needs you, jump to its exact terminal, inspect the change, then return to your draft. No new model connection is required.
 
-This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and msesh. **Read top to bottom for priority.** Ranks are recommendations. Check a box only after the behavior works in UCLI. To trim the plan, strike out a row or mark it “later.” The stable C-numbers link the original [cmux choices and sources](cmux-feature-candidates.md) to this list. The first build covers the project and attention loop below. Later phases remain proposals.
+This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and msesh. **Read top to bottom for priority.** Ranks are recommendations. Check a box only after the behavior works in UCLI. To trim the plan, strike out a row or mark it “later.” The stable C-numbers link the original [cmux choices and sources](cmux-feature-candidates.md) to this list. The first two builds cover project activity and returning to work. Unchecked items remain open.
 
 | Build order | What you get | Why here |
 | --- | --- | --- |
@@ -48,10 +48,12 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 ## 2. Return to work
 
-- [ ] **09 · Recover a workspace after restart** (C09). Restore open files, selected views, splits, folders, drafts and safe browser locations. Mark disconnected terminals and offer reconnect or relaunch separately.
-- [ ] **10 · Save a pane preset or a whole layout** (C08). Save “build and preview” or “two reviewers and a diff.” Keep each pane's directory and options attached to it when reordered. Reopening a layout must avoid duplicate jobs.
-- [ ] **11 · Launch project commands** (C11). Offer named test, build, dev server and agent actions. Show the working directory and command before trusting project-supplied actions.
-- [ ] **12 · Navigate without a mouse** (C12). Switch projects, cycle agents and browser tabs, jump to unread work and go back. Keep native shortcuts, terminal text selection and visible focus.
+**0.4.0 scope.** Use Ctrl+Alt+Shift+U to save or review a layout. Reopen the same editor workspace to recover up to nine flat groups. Live panes can be reused where they are. Disconnected terminals require an explicit choice to start empty shells. Commands require separate review. Web stores the original loopback path or public origin. Ctrl+Alt+Shift+F searches saved UCLI prompts only. Rank 14 stays open for native history and filtering.
+
+- [x] **09 · Recover a workspace after restart** (C09). Restore open files, selected views, splits, folders, drafts and safe browser locations. Mark disconnected terminals and offer reconnect or relaunch separately.
+- [x] **10 · Save a pane preset or a whole layout** (C08). Save “build and preview” or “two reviewers and a diff.” Keep each pane's directory and options attached to it when reordered. Reopening a layout must avoid duplicate jobs.
+- [x] **11 · Launch project commands** (C11). Offer named test, build, dev server and agent actions. Show the working directory and command before trusting project-supplied actions.
+- [x] **12 · Navigate without a mouse** (C12). Switch projects, cycle agents and browser tabs, jump to unread work and go back. Keep native shortcuts, terminal text selection and visible focus.
 - [ ] **13 · Observe external sessions safely.** Discover opted-in cly or native sessions with their owner, folder and last activity. Offer only verified actions and mark read-only sessions clearly.
 - [ ] **14 · Search across conversation history** (C23). Preview what will be indexed. Filter local prompts and supported native histories by project, agent, date or text. Open the matching transcript with its origin.
 - [ ] **15 · Resume an exact native conversation** (C10). Verify provider, account, folder and native session ID. Show what context carries over. If resume is unsupported, offer a reviewed handoff or a fresh session.

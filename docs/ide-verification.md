@@ -1,5 +1,29 @@
 # IDE verification
 
+## Recovery, launchers and keyboard navigation
+
+December 19, 2026. Extension `0.4.0`. Follow [the IDE guide](../ide/README.md)
+for the build, Node suite and Windows editor route. The six Node suites passed
+33 tests. The real Windows run passed 75 checks at
+`.build/ide/qa-20261219T164017/receipt.json`. The sources stayed unchanged.
+QA ran on a private desktop and preserved the foreground window and clipboard.
+
+The editor saved a three-group layout through the native picker, reused the
+live browser with its input, and restored the saved files and views in a fresh
+process. A disconnected shell stayed closed until fresh shells were requested.
+The next restore reused it. The test also checks project and pane cycling,
+search across two projects, draft isolation, automatic checkpoints, narrow
+controls and both review dialogs. It cancels a project action and explicitly
+runs a different action in an isolated PowerShell profile. A tracked exit and
+one line in the intended subfolder verify execution across restart.
+
+Earlier runs exposed tab replacement during moves, asynchronous project
+switching, delayed Agent focus and Windows path casing assumptions. The checks
+verify the selected native tab and wait for navigation to finish. Light, dark
+and narrow captures are in the private test directory. Tests invoke navigation
+commands directly. User keybinding overrides and native agent history remain
+outside this route. No live provider turn, sign-in, macOS or Linux run.
+
 ## Projects, local control and attention
 
 December 19, 2026. Extension `0.3.0`. Run the three Node suites and the native
