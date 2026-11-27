@@ -150,7 +150,16 @@ def action(command,**params):
     identity=uuid.uuid4().hex
     temporary=PROOF/'control-next.json'
     temporary.write_text(json.dumps({'id':identity,'command':command,**params}))
-    temporary.replace(PROOF/'control.json')
+    # Windows may briefly deny replacement while the other process reads.
+    # Retry only the atomic rename of this same unpublished action ID.
+    deadline=time.monotonic()+2
+    while True:
+        try:
+            temporary.replace(PROOF/'control.json')
+            break
+        except PermissionError:
+            if time.monotonic()>=deadline:raise
+            time.sleep(.02)
     end=time.monotonic()+20
     while time.monotonic()<end:
         try:
