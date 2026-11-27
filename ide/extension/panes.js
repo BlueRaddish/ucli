@@ -75,20 +75,28 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
     notice='';refresh();return lastBrowser;
   }
   async function focusTab(tab){
-    const group=vscode.window.tabGroups.all.find(g=>g.tabs.includes(tab));
-    if(!group)return false;
     const names=['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth'];
-    if(!names[group.viewColumn-1])return false;
-    await vscode.commands.executeCommand('workbench.action.focus'+names[group.viewColumn-1]+'EditorGroup');
-    if(!await until(()=>vscode.window.tabGroups.activeTabGroup===group))return false;
-    for(let i=0;i<=group.tabs.length;i++){
-      if(vscode.window.tabGroups.activeTabGroup!==group||!group.tabs.includes(tab))return false;
-      const previous=group.activeTab;
-      if(previous===tab)return true;
-      await vscode.commands.executeCommand('workbench.action.nextEditorInGroup');
-      if(!await until(()=>group.activeTab!==previous))return false;
+    const groups=vscode.window.tabGroups;
+    // Group objects can change while a previous reveal settles. Reacquire
+    // the exact Tab before each action and never follow a label or index.
+    const locate=()=>groups.all.find(g=>g.tabs.includes(tab));
+    const limit=(locate()?.tabs.length||0)+4;
+    for(let i=0;i<limit;i++){
+      const group=locate();
+      if(!group||!names[group.viewColumn-1])return false;
+      if(groups.activeTabGroup!==group){
+        await vscode.commands.executeCommand('workbench.action.focus'+names[group.viewColumn-1]+'EditorGroup');
+        await until(()=>groups.activeTabGroup===group,500);
+      }else if(group.activeTab===tab){
+        await new Promise(resolve=>setTimeout(resolve,40));
+        if(groups.activeTabGroup.activeTab===tab)return true;
+      }else{
+        const previous=group.activeTab;
+        await vscode.commands.executeCommand('workbench.action.nextEditorInGroup');
+        await until(()=>groups.activeTabGroup.activeTab!==previous,500);
+      }
     }
-    return false;
+    return groups.activeTabGroup.activeTab===tab;
   }
   async function waitForCLIEditor(timeout){
     const {cli}=active();

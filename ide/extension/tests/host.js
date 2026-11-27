@@ -265,7 +265,7 @@ async function run(){
         assert.equal(api.layouts.store.list(secondary.id).length,0);
         await vscode.commands.executeCommand('ucli.previousProject');
         assert.equal(api.projects.current().id,primary.id);
-        const waitPane=async valid=>{
+        const waitPane=async (stage,valid)=>{
           for(let i=0;i<60;i++){
             const inv=api.navigationInventory();
             const pane=inv.panes.find(p=>p.projectId===primary.id&&p.id===inv.activePane);
@@ -273,14 +273,17 @@ async function run(){
             await wait(50);
           }
           const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
-          throw new Error('Pane focus did not settle: '+JSON.stringify({tab:tab?.label,...api.navigationInventory()}));
+          throw new Error('Pane focus did not settle: '+JSON.stringify({stage,tab:tab?.label,notice:api.snapshot().notice,...api.navigationInventory()}));
         };
         await api.openChat();
-        const before=await waitPane(p=>p.kind==='agent');
+        const before=await waitPane('initial Agent',p=>p.kind==='agent');
+        const order=api.navigationInventory().panes.filter(p=>p.projectId===primary.id);
+        const prev=order[(order.findIndex(p=>p.id===before)+order.length-1)%order.length].id;
+        assert.notEqual(prev,before);
         await vscode.commands.executeCommand('ucli.previousPane');
-        await waitPane(p=>p.id!==before);
+        await waitPane('previous pane',p=>p.id===prev);
         await vscode.commands.executeCommand('ucli.nextPane');
-        await waitPane(p=>p.id===before);
+        await waitPane('next pane',p=>p.id===before);
         await api.projects.select(secondary.id);
         searching=vscode.commands.executeCommand('ucli.searchPrompts');
       }else if(action.command==='checkSearch'){

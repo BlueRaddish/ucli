@@ -130,11 +130,13 @@ async function activate(context){
     if(panel&&!chatIDs.has(id))chatIDs.set(id,crypto.randomUUID());
     refresh();
     const last=remembered.get(id);
-    await paneManager.revealExisting();
+    // Go straight to the remembered pane. Revealing unrelated shells and
+    // browsers first leaves asynchronous focus events racing the next key.
     if(last?.tab&&await paneManager.focusTab(last.tab))return;
-    if(last?.id&&await liveTerminal(last.id)){terminals.get(last.id).show();return;}
+    if(last?.id&&await liveTerminal(last.id))return showSession(last.id);
     if(last?.id&&browsers.has(last.id)&&await paneManager.focusTab(browsers.get(last.id).tab))return;
     if(panel||last?.chat)await openChat();
+    else if(paneManager.snapshot().cliOpen||paneManager.snapshot().webOpen)await paneManager.revealExisting();
     else await paneManager.openWorkspace();
   }
   context.subscriptions.push(tree.change,agents.change,vscode.window.registerTreeDataProvider('ucli.tasks',tree),
@@ -150,9 +152,29 @@ async function activate(context){
     const paneCss=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workspace.css')));
     return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${paneCss}"></head><body data-view="${kind}"><main id="app"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
+  // WebviewPanel.reveal returns before native focus changes. Keep subsequent
+  // layout and navigation steps behind the actual editor selection.
+  async function waitForPanel(target,column){
+    const active=()=>{
+      const group=vscode.window.tabGroups.activeTabGroup;
+      return (!column||group.viewColumn===column)&&group.activeTab?.input?.viewType?.endsWith(target.viewType);
+    };
+    for(let i=0;i<80;i++){
+      if(target!==panel&&target!==inspector)throw new Error('The view closed during navigation.');
+      if(active()){
+        await new Promise(resolve=>setTimeout(resolve,40));
+        if(active())return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    throw new Error('Could not focus '+target.title+'. Select its tab and try again.');
+  }
   async function openChat(position){
     const column=Number.isInteger(position)?position:undefined;
-    if(panel){panel.reveal(column??panel.viewColumn??vscode.ViewColumn.Beside);refresh();return;}
+    if(panel){
+      panel.reveal(column??panel.viewColumn??vscode.ViewColumn.Beside);
+      refresh();return waitForPanel(panel,column);
+    }
     chatIDs.set(project()?.id,crypto.randomUUID());
     panel=vscode.window.createWebviewPanel('ucli.chat','UCLI Agent',column??vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     panel.webview.html=html(panel.webview);
@@ -181,6 +203,7 @@ async function activate(context){
         }
       }catch(error){report(error);}
     },null,context.subscriptions);refresh();
+    return waitForPanel(panel,column);
   }
   async function roadmap(){
     let file;try{file=path.join(folder(),'docs','ide-roadmap.md');}catch{}
@@ -282,7 +305,7 @@ async function activate(context){
   }
   async function inspect(position){
     const column=Number.isInteger(position)?position:undefined;
-    if(inspector){inspector.reveal(column??inspector.viewColumn);sendInspector();return;}
+    if(inspector){inspector.reveal(column??inspector.viewColumn);sendInspector();return waitForPanel(inspector,column);}
     inspector=vscode.window.createWebviewPanel('ucli.inspector','Agent Work',column??vscode.ViewColumn.Beside,
       {enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
     inspector.webview.html=html(inspector.webview,'inspector');
@@ -303,6 +326,7 @@ async function activate(context){
       }catch(error){report(error);}
     },null,context.subscriptions);
     inspector.onDidDispose(()=>{inspector=undefined;},null,context.subscriptions);
+    return waitForPanel(inspector,column);
   }
   async function openArtifact(){
     const files=await vscode.window.showOpenDialog({canSelectMany:false,defaultUri:vscode.Uri.file(folder()),openLabel:'Open output or log'});
