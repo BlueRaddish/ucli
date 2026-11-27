@@ -180,6 +180,7 @@ async function activate(context){
     panel.webview.html=html(panel.webview);
     panel.onDidChangeViewState(remember,null,context.subscriptions);
     panel.onDidDispose(()=>{panel=undefined;chatIDs.clear();},null,context.subscriptions);
+    const sender=panel;
     panel.webview.onDidReceiveMessage(async message=>{
       try{
         if(message.type!=='ready'&&message.projectId!==project()?.id){
@@ -190,7 +191,17 @@ async function activate(context){
         }
         switch(message.type){
           case 'ready':refresh();break;
-          case 'draft':if(typeof message.text==='string'&&Buffer.byteLength(message.text)<=128*1024){setDraft(message.text);await persist();}break;
+          case 'draft':{
+            let saved=false;
+            try{
+              if(typeof message.text!=='string'||Buffer.byteLength(message.text)>128*1024)
+                throw new Error('Keep a draft under 128 KiB.');
+              setDraft(message.text);await persist();saved=true;
+            }finally{
+              if(panel===sender)sender.webview.postMessage({type:'draftResult',revision:message.revision,saved});
+            }
+            break;
+          }
           case 'send':await savePrompt(message.input);break;
           case 'new':await newChat();break;
           case 'inspect':await inspect();break;

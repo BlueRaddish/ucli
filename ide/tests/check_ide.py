@@ -250,6 +250,10 @@ def main():
         frame.locator('#prompt').fill('Follow-up draft')
         frame.locator('#prompt').press('Shift+Enter')
         check('\n' in frame.locator('#prompt').input_value(),'Shift+Enter inserts a newline without saving')
+        end=time.monotonic()+5
+        while frame.locator('#status').inner_text()!='Saved locally' and time.monotonic()<end:
+            time.sleep(.05)
+        check(frame.locator('#status').inner_text()=='Saved locally' and action('state')['draft']=='Follow-up draft\n','Latest draft revision is acknowledged before closing the tab')
         action('reopen')
         page,frame=find_frame()
         frame.locator('#prompt').wait_for()

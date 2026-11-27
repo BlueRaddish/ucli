@@ -2,7 +2,18 @@
 const vscode=acquireVsCodeApi();
 const app=document.getElementById('app');
 const inspector=document.body.dataset.view==='inspector';
-let state,rendered='',taskKey='',saving=false;
+let state,rendered='',taskKey='',saving=false,draftRevision=0,pendingDraft;
+function storeDraft(text){
+  const revision=++draftRevision;
+  pendingDraft={revision,key:taskKey};
+  document.getElementById('status').textContent='Saving draft…';
+  post({type:'draft',text,revision});
+}
+function draftResult(message){
+  if(message.revision!==pendingDraft?.revision||pendingDraft?.key!==taskKey)return;
+  pendingDraft=undefined;
+  document.getElementById('status').textContent=message.saved?'Saved locally':'Draft not saved';
+}
 function post(message){vscode.postMessage({...message,projectId:state?.projectId});}
 function el(tag,className,text){const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=text;return n;}
 function action(label,type,className='quiet'){const b=el('button',className,label);b.type='button';b.addEventListener('click',()=>post({type}));return b;}
@@ -23,7 +34,7 @@ function buildChat(){
   const thread=el('section','thread');thread.id='thread';thread.setAttribute('aria-label','Conversation');
   const footer=el('footer');const notice=el('div','notice');notice.id='notice';notice.setAttribute('role','status');
   const composer=el('div','composer');const textarea=el('textarea');textarea.id='prompt';textarea.rows=4;textarea.placeholder='Ask about your project, plan a change, or review agent work…';textarea.setAttribute('aria-label','Message UCLI');
-  textarea.addEventListener('input',()=>{vscode.setState({draft:textarea.value});post({type:'draft',text:textarea.value});});
+  textarea.addEventListener('input',()=>storeDraft(textarea.value));
   textarea.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
   const choices=el('div','choices');choices.append(el('span','model-status','No model connected'));
   const buttons=el('div','send-tools'),sendButton=el('button','primary','Save prompt');sendButton.id='send';sendButton.addEventListener('click',send);
@@ -38,16 +49,17 @@ function render(next){
   state=next;document.querySelector('.workspace').textContent=next.workspace;
   saving=false;document.getElementById('send').disabled=false;
   const prompt=document.getElementById('prompt'),newKey=next.projectId+' / '+(next.conversation?.id||'new');
-  if(document.activeElement!==prompt||taskKey!==newKey||(!next.draft&&prompt.value)){prompt.value=next.draft;}
+  if(taskKey!==newKey)pendingDraft=undefined;
+  if(!pendingDraft&&(document.activeElement!==prompt||taskKey!==newKey||(!next.draft&&prompt.value)))prompt.value=next.draft;
   taskKey=newKey;
-  document.getElementById('status').textContent=next.status;
+  if(!pendingDraft)document.getElementById('status').textContent=next.status;
   document.getElementById('notice').textContent=next.notice||'';
   const signature=JSON.stringify(next.messages);if(signature===rendered)return;rendered=signature;
   const thread=document.getElementById('thread'),atBottom=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-90,previous=thread.scrollTop;
   thread.replaceChildren();
   if(!next.messages.length){
     const empty=el('div','empty');empty.append(el('div','eyebrow','YOUR PROJECT, IN CONTEXT'),el('h1','','What are we building?'),el('p','','Keep code beside a conversation. Prepare a prompt, add a source selection, or open a native agent terminal.'));
-    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();post({type:'draft',text});});hints.append(b);}empty.append(hints);thread.append(empty);
+    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();storeDraft(text);});hints.append(b);}empty.append(hints);thread.append(empty);
   }
   for(const message of next.messages){
     const user=el('article','message user'),meta=el('div','reply-meta');meta.append(el('span','role','You'),el('span','state','Saved prompt'));
@@ -130,5 +142,5 @@ function renderInspector(data){
   if(focus)[...body.querySelectorAll('[data-key]')].find(e=>e.dataset.key===focus)?.focus({preventScroll:true});
 }
 if(!inspector)buildChat();
-window.addEventListener('message',event=>{if(event.data.type==='state'&&!inspector)render(event.data.state);else if(event.data.type==='inspect'&&inspector)renderInspector(event.data);});
+window.addEventListener('message',event=>{if(event.data.type==='draftResult'&&!inspector)draftResult(event.data);else if(event.data.type==='state'&&!inspector)render(event.data.state);else if(event.data.type==='inspect'&&inspector)renderInspector(event.data);});
 post({type:'ready'});
