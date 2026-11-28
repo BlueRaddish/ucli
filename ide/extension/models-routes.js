@@ -1,0 +1,211 @@
+'use strict';
+
+const vscode = require('vscode');
+const ollama = require('./models-ollama');
+const ui = vscode.window;
+const limits = [512, 2048, 4096, 8192];
+const effortName = value => value == null ? 'model default' :
+  typeof value === 'boolean' ? (value ? 'on' : 'off') : value;
+const size = item => (item.size / 1024 ** 3).toFixed(2) + ' GiB';
+const describe = route => route.name + ' · effort ' + effortName(route.effort) + ' · ' + route.limit + ' tokens max';
+const compatible = (item, effort) => effort == null || item.efforts.includes(effort);
+const valid = route => route && typeof route.name === 'string' &&
+  typeof route.digest === 'string' && limits.includes(route.limit) &&
+  (route.effort == null || ['boolean','string'].includes(typeof route.effort));
+const pin = (item, effort, limit, source) =>
+  ({name:item.name, digest:item.digest, effort:effort ?? null, limit, source});
+
+function createRoutes(context, {project, refresh, ensure}) {
+  const key = id => 'ucli.ide.models.routes.v1.' + id;
+  const cache = new Map();
+  let lastCheck, picking = false;
+  function state(id) {
+    if (!cache.has(id)) {
+      const saved = context.workspaceState.get(key(id));
+      const route = valid(saved?.route) ? saved.route : undefined;
+      const presets = Array.isArray(saved?.presets) ?
+        saved.presets.filter(p => typeof p?.title === 'string' && valid(p.route)).slice(0,16) : [];
+      cache.set(id, {route,presets});
+    }
+    return cache.get(id);
+  }
+  function current(id) { return id && state(id).route; }
+  async function save(id, changes) {
+    ensure(id);
+    const next = {...state(id), ...changes};
+    await context.workspaceState.update(key(id), next);
+    cache.set(id,next);
+    refresh();
+  }
+
+  async function check(id) {
+    ensure(id);
+    try {
+      const catalog = await ollama.catalog();
+      ensure(id);
+      lastCheck = catalog;
+      return catalog;
+    } catch (e) {
+      lastCheck = {error:e.message, checkedAt:Date.now()};
+      throw e;
+    }
+  }
+  async function verify(id, route) {
+    if (!valid(route)) throw new Error('Choose a local model first.');
+    const {items,version} = await check(id);
+    const item = items.find(i => i.name === route.name && i.digest === route.digest);
+    if (!item) throw new Error('The pinned model is missing or changed. Choose it again to review the new digest.');
+    const info = await ollama.inspect(item);
+    ensure(id);
+    if (!compatible(info,route.effort)) throw new Error('The model no longer advertises that effort. Edit the model settings.');
+    return {...info,version};
+  }
+  function detail(id) {
+    const route = current(id);
+    if (!route) return 'Select an installed local Ollama model. No tools or paid fallback.';
+    const cached = lastCheck?.items?.some(i => i.name === route.name && i.digest === route.digest);
+    const status = !lastCheck ? 'unverified since restart' :
+      lastCheck.error ? 'connection check failed' : cached ? 'catalog checked ' +
+        new Date(lastCheck.checkedAt).toLocaleTimeString() : 'pin unavailable';
+    return [describe(route), route.source, status, 'text only'].join(' · ');
+  }
+
+  async function chooseEffort(item, prior) {
+    const values = [null, ...item.efforts];
+    if (!item.efforts.length && prior == null) return null;
+    const rows = values.map(value => ({label:effortName(value), value,
+      description:value === prior ? 'Current' : value == null ? 'Omit effort parameter' : 'Advertised by Ollama'}));
+    const selected = await ui.showQuickPick(rows, {title:'Effort · ' + item.name,
+      placeHolder:compatible(item,prior) ? 'Choose effort independently of the token limit' :
+        'Previous effort is incompatible. Select a replacement or cancel to keep your current pin.'});
+    return selected?.value;
+  }
+
+  async function selectModel(id, route, suggest) {
+    const {items, excluded} = await check(id);
+    if (!items.length) throw new Error('No local weights were found. Install a local completion model in Ollama first. Excluded ' + excluded + ' cloud or invalid entries.');
+    let item, source = 'manual';
+    const effort = route?.effort ?? null;
+    if (suggest) {
+      const reasons = [];
+      for (const candidate of items.slice(0,8)) {
+        ensure(id);
+        try {
+          const info = await ollama.inspect(candidate);
+          if (compatible(info,effort)) { item = info; break; }
+          reasons.push(candidate.name + ' · incompatible effort');
+        } catch { reasons.push(candidate.name + ' · no verified local completion capability'); }
+      }
+      if (!item) throw new Error('No compatible local model in the first eight by size. Use manual selection or change the effort pin.');
+      const explanation = ['Smallest installed weights passing the local completion and effort checks.',
+        'Size is a storage measure. Speed and quality are unknown.',
+        'Keeps effort ' + effortName(effort) + ' and ' + (route?.limit || 2048) + ' tokens maximum.',
+        'Cloud or invalid entries excluded · ' + excluded, ...reasons,
+        'Larger or unexamined candidates · ' + (items.length - reasons.length - 1)];
+      if (route) explanation.unshift('Replacing ' + route.name + ' only if you accept.');
+      const ok = await ui.showInformationMessage('Use ' + item.name + ' · ' + size(item) + '?',
+        {modal:true,detail:explanation.join('\n')}, 'Pin recommendation');
+      if (!ok) return;
+      source = 'size recommendation';
+    } else {
+      const choice = await ui.showQuickPick(items.map(candidate => ({
+        label:candidate.name, description:size(candidate) + (candidate.digest === route?.digest ? ' · pinned weights' : ''),
+        detail:candidate.digest, candidate
+      })), {title:'Installed models · Ollama',placeHolder:'Choose weights to check text support and effort · ' + excluded + ' excluded'});
+      if (!choice) return;
+      ensure(id);
+      item = await ollama.inspect(choice.candidate);
+    }
+    ensure(id);
+    const chosen = compatible(item,effort) && route ? effort : await chooseEffort(item, effort);
+    if (chosen === undefined) return;
+    await save(id, {route:pin(item,chosen,route?.limit || 2048,source)});
+  }
+
+  async function edit(id) {
+    const {route,presets} = state(id);
+    const rows = [
+      {label:'Choose installed model…', description:route?.name || 'No selection', action:'select'},
+      {label:'Recommend a local model…',description:'Compare sizes and effort · review before pinning',action:'recommend'}
+    ];
+    if (route) rows.push(
+      {label:'Change effort…',description:effortName(route.effort),action:'effort'},
+      {label:'Change response limit…',description:route.limit + ' tokens',action:'limit'},
+      {label:'Save as project preset…',description:describe(route),action:'save'});
+    for (const preset of presets) rows.push({label:'Use ' + preset.title, description:describe(preset.route),preset,action:'apply'});
+    if (presets.length) rows.push({label:'Delete a preset…',action:'delete'});
+    if (route) rows.push({label:'Clear selection',description:'Leave attempts and presets intact',action:'clear'});
+    const selected = await ui.showQuickPick(rows,{title:'Local model · ' + project().name,
+      placeHolder:'Ollama · this machine · text only · no account, tools or billing'});
+    if (!selected) return;
+    ensure(id);
+    switch (selected.action) {
+      case 'select': case 'recommend': return selectModel(id, route, selected.action === 'recommend');
+      case 'effort': {
+        const info = await verify(id,{...route,effort:null});
+        const value = await chooseEffort(info,route.effort);
+        if (value !== undefined) await save(id,{route:{...route,effort:value,source:'manual'}});
+        break;
+      }
+      case 'limit': {
+        const choice = await ui.showQuickPick(limits.map(limit => ({label:limit + ' tokens',limit,
+          description:route.limit === limit ? 'Current' : ''})), {title:'Maximum generated tokens'});
+        if (choice) await save(id,{route:{...route,limit:choice.limit,source:'manual'}});
+        break;
+      }
+      case 'save': {
+        const title = (await ui.showInputBox({title:'Name this project preset',prompt:describe(route),
+          validateInput:v => !v.trim() || v.length > 60 || /[\p{C}$]/u.test(v) ? 'Use 1–60 printable characters without $.' : undefined}))?.trim();
+        if (!title) return;
+        const kept = presets.filter(p => p.title.toLowerCase() !== title.toLowerCase());
+        if (kept.length === 16) throw new Error('Remove a preset first. Each project can save 16.');
+        if (kept.length !== presets.length && !await ui.showWarningMessage('Replace “' + title + '”?',{modal:true},'Replace')) return;
+        await save(id,{presets:[{title,route},...kept]});
+        break;
+      }
+      case 'apply':
+        await verify(id,selected.preset.route);
+        return save(id,{route:{...selected.preset.route,source:'preset · ' + selected.preset.title}});
+      case 'delete': {
+        const choice = await ui.showQuickPick(presets.map(p => ({label:p.title,description:describe(p.route),p})), {title:'Delete preset · active pin stays unchanged'});
+        if (choice && await ui.showWarningMessage('Delete “' + choice.label + '”?',{modal:true},'Delete'))
+          await save(id,{presets:presets.filter(p => p !== choice.p)});
+        break;
+      }
+      case 'clear': return save(id,{route:undefined});
+    }
+  }
+
+  async function pick() {
+    if (picking) return;
+    const id = project()?.id;
+    ensure(id);
+    picking = true;
+    try { await edit(id); }
+    finally { picking = false; refresh(); }
+  }
+
+  async function connections() {
+    const id = project()?.id;
+    ensure(id);
+    const lines = [ollama.endpoint, 'Local Ollama · no account used · no tools or cloud fallback'];
+    try {
+      const result = await check(id);
+      lines.push('Version ' + result.version + ' · cloud disabled',
+        result.items.length + ' local weight entries · ' + result.excluded + ' excluded',
+        'Model compatibility checked on selection and before every send.',
+        'Resource capacity unknown. One active request per editor window.');
+    } catch (e) { lines.push(e.message); }
+    ensure(id);
+    lines.push('Checked ' + new Date(lastCheck.checkedAt).toLocaleString(),
+      'Native subscriptions and direct paid APIs are unavailable in this selector.');
+    refresh();
+    if (await ui.showInformationMessage('Model connections', {modal:true,detail:lines.join('\n\n')}, 'Choose model…')) {
+      ensure(id);
+      await pick();
+    }
+  }
+  return {pick, connections, current, detail, verify};
+}
+
+module.exports = {createRoutes, describe};
