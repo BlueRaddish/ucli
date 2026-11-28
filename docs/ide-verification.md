@@ -4,9 +4,15 @@
 
 December 19, 2026. Extension `0.4.0`. Follow [the IDE guide](../ide/README.md)
 for the build, Node suite and Windows editor route. The six Node suites passed
-33 tests. The real Windows run passed 75 checks at
-`.build/ide/qa-20261219T164017/receipt.json`. The sources stayed unchanged.
-QA ran on a private desktop and preserved the foreground window and clipboard.
+33 tests. Two consecutive Windows runs passed 76 checks each at
+`.build/ide/qa-20261219T164657/receipt.json` and
+`.build/ide/qa-20261219T164744/receipt.json`. Both used the same frozen sources.
+QA windows stayed on a private desktop and the clipboard sequence stayed unchanged.
+
+Wait for **Saved locally** before closing Agent. A close while the composer
+still displays **Saving draft…** can interrupt the last edit. The test waits
+for the latest revision to reach workspace storage, closes the tab, and checks
+the full draft including its last newline on reopen.
 
 The editor saved a three-group layout through the native picker, reused the
 live browser with its input, and restored the saved files and views in a fresh
@@ -19,7 +25,7 @@ one line in the intended subfolder verify execution across restart.
 
 Earlier runs exposed tab replacement during moves, asynchronous project
 switching, delayed Agent focus and Windows path casing assumptions. The checks
-verify the selected native tab and wait for navigation to finish. Light, dark
+verify the exact pane ID in each direction and wait for navigation to finish. Light, dark
 and narrow captures are in the private test directory. Tests invoke navigation
 commands directly. User keybinding overrides and native agent history remain
 outside this route. No live provider turn, sign-in, macOS or Linux run.
