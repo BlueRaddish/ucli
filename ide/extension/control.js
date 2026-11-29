@@ -12,13 +12,17 @@ const REQUEST_LIMIT = 4096, RESPONSE_LIMIT = 1024 * 1024;
 const random = () => crypto.randomBytes(32).toString('hex');
 const isHex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const validId = id => typeof id === 'string' && /^[^\s\x00-\x1f\x7f]{1,256}$/u.test(id);
-const usage = 'Usage: node ucli-ide.js --session <file> list | inspect <id> | focus <id> | create cli|agent|web [projectId]';
+const usage = 'Usage: node ucli-ide.js --session <file> list | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | draft <agentId> <requestId> <text>';
 
 function parse(args) {
   if (Array.isArray(args)) {
     const [action, target, projectId] = args;
     if (action === 'list' && args.length === 1) return {action};
-    if (['inspect', 'focus'].includes(action) && args.length === 2 && validId(target)) return {action, id:target};
+    if (action === 'draft' && args.length === 4 && validId(target) && typeof projectId === 'string' &&
+        /^[a-zA-Z0-9_-]{12,96}$/.test(projectId) && typeof args[3] === 'string' &&
+        args[3].trim() && Buffer.byteLength(args[3]) <= 2048 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(args[3]))
+      return {action,id:target,requestId:projectId,text:args[3]};
+    if (['inspect', 'focus', 'events','output'].includes(action) && args.length === 2 && validId(target)) return {action, id:target};
     if (action === 'create' && ['cli', 'agent', 'web'].includes(target)) {
       if (args.length === 2) return {action, kind:target};
       if (args.length === 3 && validId(projectId)) return {action, kind:target, projectId};
@@ -99,7 +103,13 @@ function createControl(context, handler, workspace = require('vscode').workspace
     if (busy) return socket.end('{"error":"Another editor action is in progress."}\n');
     busy = true;
     try {
-      const result = await handler(request);
+      const valid = () => session === active && session.published && workspace.isTrusted && !socket.destroyed;
+      if (request.action === 'draft') {
+        if (session.drafts.size >= 1024) throw new Error('Start a new local control session.');
+        if (session.drafts.has(request.requestId)) throw new Error('Request ID already used. Check the draft.');
+        session.drafts.add(request.requestId);
+      }
+      const result = await handler(request,valid);
       if (result === undefined) throw new Error('The editor returned no result. Check the workspace before retrying.');
       const reply = JSON.stringify({result}) + '\n';
       if (Buffer.byteLength(reply) > RESPONSE_LIMIT) throw new Error('Response too large. Inspect a single target.');
@@ -128,13 +138,13 @@ function createControl(context, handler, workspace = require('vscode').workspace
     const id = random(), address = endpoint(id);
     const dir = path.join(context.globalStorageUri.fsPath, 'control');
     fs.mkdirSync(dir, {recursive:true, mode:0o700});
-    const session = {token:random(), file:path.join(dir,id+'.json'), peers:new Set()};
+    const session = {token:random(), file:path.join(dir,id+'.json'), peers:new Set(), drafts:new Set()};
     if (!windows) fs.mkdirSync(path.dirname(address), {mode:0o700});
     const server = session.server = net.createServer(socket => {
       if (session !== active || !session.published) return socket.destroy();
       session.peers.add(socket);
       socket.once('close', () => session.peers.delete(socket));
-      guard(socket, 10000);
+      guard(socket, 60000);
       serve(socket, session).catch(() => {
         if (!socket.destroyed) socket.end('{"error":"Request refused. Check the session and workspace trust."}\n');
       });
@@ -195,7 +205,7 @@ async function request(file, args) {
   parse(args);
   const {id, token} = readDescriptor(file);
   const socket = net.createConnection(endpoint(id));
-  guard(socket, 12000);
+  guard(socket, ['draft','output'].includes(args[0]) ? 62000 : 12000);
   try {
     const challenge = await readLine(socket, 65);
     if (!isHex(challenge)) throw new Error('Invalid session challenge.');

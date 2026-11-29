@@ -30,9 +30,9 @@ async function evidence(project, event, diff) {
   }
 }
 
-function createInbox(context, {activity, projects, open}) {
+function createInbox(context, {activity, projects, open, visible = () => true}) {
   const change = new vscode.EventEmitter();
-  const alerts = () => activity.list().filter(e => ['waiting','failed','result','ended'].includes(e.state));
+  const alerts = () => activity.list().filter(e => visible(e) && ['waiting','failed','result','ended'].includes(e.state));
   const tree = vscode.window.createTreeView('ucli.inboxView', {treeDataProvider: {
     onDidChangeTreeData: change.event,
     getChildren: parent => parent ? [] : alerts().sort((a,b) => Number(b.unread) - Number(a.unread)),
@@ -59,7 +59,7 @@ function createInbox(context, {activity, projects, open}) {
     try { await jumping; } finally { jumping = undefined; }
   }
   function refresh() {
-    const value = activity.unread();
+    const value = alerts().filter(e => e.unread).length;
     tree.badge = value ? {value, tooltip:value + ' unread alerts'} : undefined;
     change.fire();
   }
@@ -103,6 +103,7 @@ function commandTracker(context, {activity, refresh}) {
       }
     })().catch(() => vscode.window.showWarningMessage('Output stream interrupted. Check the original terminal.'));
     await started;
+    return run.turnId;
   }
   return {start, get:turn => live.get(turn)};
 }

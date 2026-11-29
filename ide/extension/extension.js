@@ -6,6 +6,7 @@ const crypto=require('node:crypto');
 const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
 const {createControl}=require('./control');
+const {createHistory}=require('./history');
 const {createInbox,evidence,commandTracker}=require('./work');
 const {createLayouts}=require('./layouts');
 const {createLaunchers}=require('./launchers');
@@ -93,6 +94,13 @@ async function activate(context){
     if(!panel?.visible&&!inspector?.visible)vscode.window.showWarningMessage(notice);
   }
   function setDraft(text,b=book()){if(current(b))current(b).draft=text;else b.scratch=text;}
+  async function appendDraft(text,projectId){
+    if(!projectId||project()?.id!==projectId||typeof text!=='string'||!text.trim())throw new Error('Open the intended project and review the draft again.');
+    const b=book(),value=[current(b)?.draft??b.scratch,text].filter(Boolean).join('\n\n');
+    if(Buffer.byteLength(value)>128*1024)throw new Error('Keep the combined draft below 128 KiB.');
+    setDraft(value,b);await persist(projectId);
+    if(project()?.id===projectId){await openChat();refresh();}
+  }
   async function savePrompt(input){
     const b=book(),{conversations}=b;
     if(typeof input!=='string'||!input.trim())return;
@@ -266,7 +274,8 @@ async function activate(context){
     const id=[...terminals].find(([,t])=>t===terminal)?.[0];
     for(let i=0;i<70&&!terminal.shellIntegration&&terminals.has(id);i++)await new Promise(r=>setTimeout(r,100));
     if(!vscode.workspace.isTrusted||!terminals.has(id)||project()?.id!==p.id)throw new Error('Terminal or project changed. Command was not sent.');
-    await tracker.start(terminal,p.id,id,command);
+    const turnId=await tracker.start(terminal,p.id,id,command);
+    return {paneId:id,turnId};
   }
   function closedTerminal(terminal){
     for(const [id,t] of terminals)if(t===terminal){
@@ -377,7 +386,7 @@ async function activate(context){
       [...browsers].find(([,b])=>b.tab===tab)?.[0];
     return {...inventory(),activePane:activePane||null};
   }
-  async function controlAction({action,id,kind,projectId}){
+  async function controlAction({action,id,kind,projectId,text,requestId},valid=()=>true){
     if(layouts?.busy()&&['create','focus'].includes(action))throw new Error('Wait for layout recovery to finish.');
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
@@ -396,6 +405,32 @@ async function activate(context){
       const result=inventory().panes.find(p=>p.id===created);
       if(!result)throw new Error('Pane creation could not be confirmed. Check the workspace.');
       return result;
+    }
+    if(['events','output','draft'].includes(action)){
+      const target=list.panes.find(p=>p.id===id),session=sessions.get(id);
+      if(action==='events'&&(target||session?.owned)){
+        const events=activity.list().filter(e=>e.paneId===id).map(({id,state,at,paneId,projectId})=>({id,state,at,paneId,projectId}));
+        return {events,closed:!target};
+      }
+      const owner=project();
+      if(!target||!owner||owner.id!==target.projectId)throw new Error('Choose a live pane in the active project.');
+      if(action==='draft'&&target.kind==='agent'){
+        const original=book().currentID,originalDraft=snapshot().draft;
+        const yes=await vscode.window.showWarningMessage('Append text from local control to this Agent draft?',{modal:true,detail:[owner.path,original||'New draft',requestId,text].join('\n\n')},'Append');
+        if(yes!=='Append'||!valid()||!panel||chatIDs.get(owner.id)!==id||project()?.id!==owner.id||original!==book().currentID||originalDraft!==snapshot().draft)
+          throw new Error('Draft declined, changed or expired.');
+        await appendDraft(text,owner.id);
+        return {id,requestId,appended:true,submitted:false};
+      }
+      if(action==='output'&&target.kind==='cli'&&session?.owned){
+        const event=activity.list().find(e=>e.paneId===id&&tracker.get(e.turnId));
+        if(!event)throw new Error('No tracked output for this pane in this window.');
+        const captured=tracker.get(event.turnId).output.slice(-16000);
+        const yes=await vscode.window.showWarningMessage('Share this tracked output with the requesting local program?',{modal:true,detail:[owner.path,id,event.turnId,captured].join('\n\n')},'Share once');
+        if(yes!=='Share once'||!await liveTerminal(id)||project()?.id!==owner.id||!valid())throw new Error('Output request declined or expired.');
+        return {id,turnId:event.turnId,output:captured};
+      }
+      throw new Error('That operation is unavailable for this pane.');
     }
     const target=[...list.projects,...list.panes].find(p=>p.id===id);
     if(!target)throw new Error('Unknown or closed target.');
@@ -418,7 +453,7 @@ async function activate(context){
   const output=vscode.window.createOutputChannel('UCLI local control');
   context.subscriptions.push(output);
   async function startControl(){
-    const answer=await vscode.window.showWarningMessage('Allow local programs with this window’s session file to list project paths and open or focus panes?',{modal:true},'Enable for this window');
+    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states. Draft changes and tracked output each need separate confirmation.'},'Enable for this window');
     if(answer!=='Enable for this window')return;
     const info=await control.start();
     output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');
@@ -439,7 +474,9 @@ async function activate(context){
       if(project()?.id!==id)throw new Error('The selected project changed.');
       await loadConversation(conversation);
     }});
+  const history=createHistory(context,{project,projects,appendDraft,localHistory:id=>book(id).conversations,loadConversation,openAgent});
   const commands={
+    'ucli.externalSessions':history.home,'ucli.history':history.search,
     'ucli.layouts':layouts.pick,'ucli.saveLayout':()=>layouts.save(),'ucli.savePreset':()=>layouts.save(true),
     'ucli.resumeLayout':layouts.resume,'ucli.projectCommands':launchers.pick,'ucli.addCommand':launchers.add,
     'ucli.nextProject':navigation.nextProject,'ucli.previousProject':navigation.previousProject,
