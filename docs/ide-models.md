@@ -1,0 +1,32 @@
+# UCLI IDE local model route
+
+Development feature. The Windows editor, server and real reply still need the combined integration pass. This adapter is independent of the older Go CLI.
+
+## Before using it
+
+Use your own trusted Ollama installation on the same machine as the extension host. The fixed endpoint is `http://127.0.0.1:11434`. Use a server configured with [cloud features disabled](https://docs.ollama.com/faq) and an installed local text model. If needed, set `OLLAMA_NO_CLOUD=1` on the service and restart it yourself. UCLI does not start Ollama, fetch weights, read credentials or change server settings.
+
+The route requires a trusted, local editor workspace. **Connections** requests the [server version](https://docs.ollama.com/api-reference/get-version), the server's [cloud status endpoint](https://github.com/ollama/ollama/blob/main/server/routes.go) and [installed tags](https://docs.ollama.com/api/tags). No metadata checks run on startup. A missing or incompatible status response blocks the route. An available tag alone does not prove that a model can answer.
+
+Ollama must explicitly report `cloud.disabled` as true. This check relies on a trusted server at the specified address. A loopback transport cannot certify the server's identity or prevent a separate process from replacing the service. The extension supplies no redirects, authentication, tools, web actions, remote fallback, sign-in or paid API connection.
+
+## Select and send
+
+1. Choose a model in Agent. Pick an installed tag to inspect its [completion support](https://docs.ollama.com/api-reference/show-model-details). Names, byte sizes and full model digests come from the local service. The picker excludes cloud markers, remote entries and incomplete metadata.
+2. Set effort where Ollama advertises [supported values](https://docs.ollama.com/capabilities/thinking). The model default omits the parameter. Choose a maximum generation budget of 512, 2048, 4096 or 8192 tokens. The default is 2048. Effort and token budget are independent. Changing the model preserves compatible choices.
+3. Optionally save up to 16 presets per project. The local recommendation compares at most eight candidates in increasing order of installed size and keeps the requested effort. Review the exclusions and accept a new pin explicitly. Size gives no speed or quality guarantee.
+4. Review the draft. **Save prompt** is still local. An ordinary model send includes only the text currently submitted, including any attachments inserted as text. A long request opens a read-only review document before confirmation. Review the full content, destination and settings, then choose **Send once**. The extension rechecks version, local status, tag, digest and capabilities before dispatch. Changing weights requires selecting the model again.
+5. Read the reply in Agent or **Output → UCLI · Local model**. The [chat stream](https://docs.ollama.com/api/chat) accepts assistant text only. The extension omits separate thinking fields and never executes tool calls. Reported token counts appear in the retained attempt. The server can truncate input, and a length-limited response may be incomplete.
+
+Only one model action can be in progress per editor window. For a follow-up, open the project's attempts, select a finished answer, and choose **Follow up**. The review includes the selected attempt's final user message, its answer and your new question. The original model and digest must still match. Previous turns beyond that pair are omitted. No follow-up resumes a provider-owned session.
+
+## Retention, interruption and recovery
+
+- Prompt and reply text are saved in local editor workspace state. Limit input to 96 KiB across all messages. The answer limit is 192 KiB. Up to 16 records are retained per project. The oldest eligible record is removed on a new attempt. Unknown outcomes remain protected until reviewed.
+- Agent can show the last six matching attempts. Unnamed drafts share the project's unsaved conversation key. The attempts picker also searches by prompt prefix, time, model, status or ID. Deleting a record leaves other follow-ups, open documents and editor Output logs intact. Avoid secrets.
+- The extension records dispatch intent before the HTTP request and checkpoints partial answers while data arrives. Closing the window may lose recent uncheckpointed chunks. An interrupted attempt after dispatch becomes **unknown**. The extension never resubmits automatically.
+- **Stop listening** cancels a pending review or disconnects the selected stream. A disconnected stream gives no proof of server cancellation. The request also has a ten-minute deadline. Inspect Ollama and the retained transcript before marking an uncertain result reviewed. A matching new prompt then requires an explicit duplicate confirmation.
+
+## Combined validation still due
+
+Use disposable profiles, folders, synthetic prompts and a loopback fixture first. Check disabled, unavailable and ambiguous cloud state, stale digests, malformed chunks, unadvertised effort, task switches during confirmation, cancellation before dispatch and a lost response after dispatch. Verify that an interrupted request never replays on startup and that unreviewed duplicates stay blocked. Compare prompt text, partial output and per-conversation selection across editor restarts. Live Ollama inference needs its own authorized run. Native subscription accounts, account rotation, direct billing, quota inference, cloud routing and provider-side cancellation remain outside this route.

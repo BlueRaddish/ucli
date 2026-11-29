@@ -1,0 +1,331 @@
+'use strict';
+
+const vscode = require('vscode');
+const {randomUUID} = require('node:crypto');
+const {createRoutes, describe} = require('./models-routes');
+const ollama = require('./models-ollama');
+const ui = vscode.window;
+const maxTurns = 16, maxInput = 96 * 1024, maxAnswer = 192 * 1024;
+const iso = () => new Date().toISOString();
+const literal = value => value.replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(', '\\$(');
+const transcript = messages => messages.map(m => (m.role === 'user' ? 'You' : 'Model') +
+  ' · ' + Buffer.byteLength(m.content) + ' bytes\n\n' + m.content).join('\n\n──────────────\n\n');
+const quota = run => run.metrics ? 'Input ' + (run.metrics.input ?? 'unknown') + ' · output ' +
+  (run.metrics.output ?? 'unknown') + ' tokens · ' + run.metrics.reason : 'Token counts unavailable';
+
+function createModels(context, {project, refresh, refreshStream = refresh}) {
+  const key = id => 'ucli.ide.models.attempts.v1.' + id;
+  const history = new Map(), documents = new Map();
+  const output = ui.createOutputChannel('UCLI · Local model');
+  let active, disposed = false, editingHistory = false;
+
+  context.subscriptions.push(output, {
+    dispose() { disposed = true; active?.controller.abort(); documents.clear(); }
+  }, vscode.workspace.registerTextDocumentContentProvider('ucli-model', {
+    provideTextDocumentContent(uri) { return documents.get(uri.toString()) || 'Preview expired. Reopen it from UCLI.'; }
+  }), vscode.workspace.onDidCloseTextDocument(doc => {
+    if (doc.uri.scheme === 'ucli-model') documents.delete(doc.uri.toString());
+  }));
+
+  function ensure(id) {
+    if (disposed || !id || project()?.id !== id) throw new Error('Open the intended project and try again.');
+    if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before using local models.');
+    if (vscode.env.remoteName) throw new Error('Use a local editor window. Remote model hosts are disabled.');
+  }
+  const routes = createRoutes(context,{project,refresh,ensure});
+
+  function rows(id) {
+    if (!history.has(id)) {
+      const stored = context.workspaceState.get(key(id), []);
+      const items = [];
+      if (!Array.isArray(stored)) throw new Error('Local model history is unreadable.');
+      for (const raw of stored) {
+        const row = structuredClone(raw);
+        if (!row || row.projectId !== id || typeof row.id !== 'string' ||
+            !Array.isArray(row.messages) || !row.messages.length || !row.route ||
+            !row.messages.every(m => ['assistant','user'].includes(m?.role) && typeof m.content === 'string') ||
+            typeof row.answer !== 'string') throw new Error('Unexpected local model record. Sending is disabled for this project.');
+        // A process exit does not tell us whether a request reached Ollama.
+        if (row.state === 'preparing') {
+          row.state = 'not sent';
+          row.note = 'The window closed before dispatch.';
+        } else if (!['finished','not sent','unknown'].includes(row.state)) {
+          row.state = 'unknown';
+          row.note = 'Interrupted before a final response was recorded. Check local activity before repeating.';
+        }
+        items.push(row);
+      }
+      history.set(id,items);
+    }
+    return history.get(id);
+  }
+  async function persist(id,items) {
+    await context.workspaceState.update(key(id),structuredClone(items));
+    history.set(id,items);
+  }
+  async function document(text,title) {
+    if (documents.size >= 12) throw new Error('Close an existing model preview first.');
+    const uri = vscode.Uri.from({scheme:'ucli-model',path:'/' + title + '-' + randomUUID().slice(0,8) + '.txt'});
+    documents.set(uri.toString(),text);
+    try {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      await ui.showTextDocument(doc,{preview:false,viewColumn:vscode.ViewColumn.Beside});
+    } catch (error) {
+      documents.delete(uri.toString());
+      throw error;
+    }
+  }
+
+  function conversationMessages(conversationId) {
+    const id = project()?.id;
+    if (!id || !vscode.workspace.isTrusted || vscode.env.remoteName) return [];
+    try {
+      return rows(id).filter(run => (run.conversationId || '') === (conversationId || ''))
+        .slice(0,6).reverse().map(run => ({
+          id:run.id,model:run.route.name,prompt:run.messages.at(-1).content,
+          answer:run.answer,state:run.state
+        }));
+    } catch { return []; } // status() exposes invalid storage and disables sending.
+  }
+
+  function status() {
+    const id = project()?.id;
+    const route = routes.current(id), own = id && active?.projectId === id;
+    const busy = !!own;
+    const enabled = !!route && vscode.workspace.isTrusted && !vscode.env.remoteName && !active;
+    const label = route ? 'Ollama · ' + route.name : 'Choose model…';
+    let detail = routes.detail(id);
+    if (active) detail = own ? (active.run?.state || 'Reviewing request') + ' · ' + detail :
+      'Another project is using the local model slot.';
+    else if (!vscode.workspace.isTrusted || vscode.env.remoteName) detail = 'Use a trusted local folder to enable requests.';
+    let latest;
+    if (id && vscode.workspace.isTrusted && !vscode.env.remoteName) {
+      try {
+        const result = rows(id).find(r => r.state === 'finished');
+        if (result?.conversationId) latest = {id:result.id,state:result.state,answer:result.answer,
+          model:result.route.name,conversationId:result.conversationId};
+      } catch (error) { return {label,detail:error.message,busy,enabled:false}; }
+    }
+    return {label,detail,busy,enabled,latest};
+  }
+
+  function assertCurrent(task) {
+    ensure(task.projectId);
+    if (task !== active || task.controller.signal.aborted) throw new Error('Request stopped before sending.');
+    if (routes.current(task.projectId) !== task.route) throw new Error('Model selection changed. Review the current settings and send again.');
+  }
+
+  async function confirm(task, messages, info, duplicate) {
+    const content = transcript(messages);
+    const header = [project().path, describe(task.route) + ' · ' + task.route.source,
+      ollama.endpoint + ' · Ollama ' + info.version + ' · cloud disabled',
+      'Digest ' + task.route.digest,
+      'Text only. No tools, account, automatic retry or paid fallback.',
+      info.context ? 'Serving context ' + info.context + ' tokens. Input may truncate.' : 'Serving context unknown. Input may truncate.',
+      'UCLI retains up to ' + maxTurns + ' attempts per project, including prompts and replies.',
+      messages.length > 1 ? 'Follow-up includes exactly the previous prompt and answer.' : 'New turn. Only this draft is included.',
+      duplicate ? 'This prompt was already submitted. Sending again starts a separate attempt.' : ''
+    ].filter(Boolean).join('\n');
+    const long = content.length > 1200;
+    if (long) {
+      await document(header + '\n\n' + content,'Review-request');
+      assertCurrent(task);
+      // Keep the document scrollable while confirmation is pending.
+      const choice = await ui.showInformationMessage('Read the full request in the Review-request tab before continuing.',
+        'Continue to confirmation','Cancel');
+      if (choice !== 'Continue to confirmation') return false;
+    }
+    assertCurrent(task);
+    const action = duplicate ? 'Send again' : 'Send once';
+    return await ui.showWarningMessage('Send to this local model?',{
+      modal:true,detail:header + '\n\n' + (long ? 'The exact messages are in the Review-request tab.' : content)
+    }, action) === action;
+  }
+
+  async function execute(task, messages, info, conversationId, parentId) {
+    const {projectId, route, controller} = task;
+    const run = task.run = {id:randomUUID(),projectId,route,conversationId,parentId,messages,
+      version:info.version,at:iso(),state:'preparing',answer:''};
+    const retained = rows(projectId).slice();
+    if (retained.length >= maxTurns) {
+      const index = retained.findLastIndex(r => r.state !== 'unknown' || r.reviewed);
+      if (index < 0) throw new Error('Review an uncertain attempt before starting another.');
+      retained.splice(index,1);
+    }
+    const list = [run,...retained];
+    const save = () => persist(projectId,list);
+    await save();
+    let dispatched = false;
+    try {
+      assertCurrent(task);
+      const fresh = await routes.verify(projectId,route);
+      if (fresh.version !== info.version || fresh.context !== info.context)
+        throw new Error('Ollama changed after confirmation. Check the connection and review again.');
+      assertCurrent(task);
+      // Persist the uncertainty boundary first, even on abrupt extension exit.
+      run.state = 'dispatching';
+      await save();
+      assertCurrent(task);
+      output.clear();
+      output.appendLine(project().name + ' · ' + describe(route) + ' · ' + run.id);
+      output.show(true);
+      refresh();
+      let lastCheckpoint = Date.now(), lastRender = 0, bytes = 0;
+      dispatched = true;
+      run.metrics = await ollama.stream(route,messages,controller.signal,async content => {
+        if (controller.signal.aborted) throw new Error('Stop requested.');
+        const first = !run.acceptedAt;
+        if (first) {
+          run.acceptedAt = iso();
+          run.state = 'running';
+        }
+        bytes += Buffer.byteLength(content);
+        if (bytes > maxAnswer) throw new Error('The answer exceeded the 192 KiB storage limit.');
+        run.answer += content;
+        output.append(content);
+        if (Date.now() - lastRender >= 500 && !disposed && project()?.id === projectId) {
+          lastRender = Date.now();
+          refreshStream();
+        }
+        if (first || Date.now() - lastCheckpoint >= 1000) {
+          await save();
+          lastCheckpoint = Date.now();
+        }
+      });
+      run.state = 'finished';
+      run.note = run.answer ? quota(run) : 'Ollama finished without a text answer. ' + quota(run);
+    } catch (error) {
+      run.state = dispatched ? 'unknown' : 'not sent';
+      run.note = controller.signal.aborted ? (dispatched ?
+        'Stopped listening. Server cancellation is unconfirmed.' : 'Cancelled before dispatch.') :
+        error.message + (dispatched ? ' Verify the outcome before repeating.' : '');
+    }
+    run.endedAt = iso();
+    await save();
+    if (!disposed) {
+      if (dispatched) output.appendLine('\n\n' + run.state + ' · ' + run.note);
+      if (run.state !== 'finished') void ui.showWarningMessage('UCLI local model · ' + run.state + '. ' + run.note);
+    }
+  }
+
+  async function send({text, projectId, conversationId}, parent) {
+    ensure(projectId);
+    if (active || editingHistory) throw new Error('Wait for the current local model action to finish.');
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
+    const route = routes.current(projectId);
+    if (!route) throw new Error('Choose a local model first.');
+    const messages = [];
+    if (parent) {
+      if (!rows(projectId).includes(parent) || parent.state !== 'finished' || !parent.answer)
+        throw new Error('Reopen the finished attempt first.');
+      if (parent.route.name !== route.name || parent.route.digest !== route.digest)
+        throw new Error('Select the original model and weights before following up.');
+      messages.push(parent.messages.at(-1),{role:'assistant',content:parent.answer});
+    }
+    messages.push({role:'user',content:text});
+    if (messages.reduce((n,m) => n + Buffer.byteLength(m.content),0) > maxInput)
+      throw new Error('Limit the combined messages to 96 KiB. Start fresh or shorten the draft.');
+    const matches = rows(projectId).filter(r => r.messages.at(-1).content === text && r.state !== 'not sent');
+    if (matches.some(r => r.state === 'unknown' && !r.reviewed))
+      throw new Error('This prompt has an uncertain attempt. Open Model Attempts to review it first.');
+    if (typeof conversationId !== 'string') conversationId = '';
+    const task = active = {projectId,route,controller:new AbortController()};
+    let started = false;
+    try {
+      refresh();
+      const info = await routes.verify(projectId,route);
+      assertCurrent(task);
+      if (!await confirm(task,messages,info,matches.length > 0)) return;
+      assertCurrent(task);
+      started = true;
+      void execute(task,messages,info,conversationId,parent?.id)
+        .catch(error => {
+          if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying. ' + error.message);
+        }).finally(() => {
+          if (active === task) active = undefined;
+          if (!disposed) refresh();
+        });
+    } finally {
+      if (!started && active === task) { active = undefined; if (!disposed) refresh(); }
+    }
+  }
+
+  async function stop() {
+    const target = active;
+    if (!target) return void ui.showInformationMessage('No model request is active in this window.');
+    if (target.projectId !== project()?.id) throw new Error('Switch back to the originating project to stop this attempt.');
+    const confirmed = await ui.showWarningMessage('Stop this local request?',{modal:true,
+      detail:[target.route.name,target.run?.id || 'Review in progress','Closing the connection cannot confirm that Ollama stopped.'].join('\n')}, 'Stop listening');
+    if (confirmed !== 'Stop listening' || target !== active || project()?.id !== target.projectId) return;
+    if (target.run && ['preparing','dispatching','running'].includes(target.run.state)) {
+      target.run.state = 'stop requested';
+      target.run.stopRequestedAt = iso();
+    }
+    target.controller.abort();
+    // A non-modal review notification can remain in the notification center.
+    // Invalidate its task before making the slot available to the next prompt.
+    if (!target.run) active = undefined;
+    refresh();
+  }
+
+  async function attempts() {
+    const id = project()?.id;
+    ensure(id);
+    const items = rows(id);
+    if (!items.length) return void ui.showInformationMessage('No model attempts in this project yet.');
+    const picked = await ui.showQuickPick(items.map(run => ({
+      label:literal(run.messages.at(-1).content.slice(0,100)),run,
+      description:run.state + (run.reviewed ? ' · reviewed' : '') + ' · ' + run.route.name,
+      detail:run.at + ' · ' + run.id
+    })), {title:'Model attempts · ' + project().name,matchOnDescription:true,matchOnDetail:true,
+      placeHolder:'Search by prompt, time, model, status or attempt ID'});
+    if (!picked) return;
+    const run = picked.run;
+    ensure(id);
+    const actions = [{label:'Open transcript',description:quota(run),do:'open'}];
+    if (active?.run === run) actions.unshift({label:'Show stream',do:'stream'},{label:'Stop listening…',do:'stop'});
+    if (run.state === 'finished' && run.answer) actions.push({label:'Follow up…',description:'Include this prompt and answer only',do:'follow'});
+    if (run.state === 'unknown' && !run.reviewed)
+      actions.push({label:'Review uncertain outcome…',description:'No automatic resubmission',do:'review'});
+    else if (!active) actions.push({label:'Delete retained attempt…',do:'delete'});
+    const choice = await ui.showQuickPick(actions,{title:run.state + ' · ' + describe(run.route)});
+    if (!choice) return;
+    ensure(id);
+    if (choice.do === 'open') return document([
+      project().path,run.id + ' · ' + run.at,run.state + ' · ' + (run.note || 'In progress'),
+      describe(run.route),run.route.digest, 'Ollama ' + run.version + ' · ' + ollama.endpoint,
+      transcript(run.messages), 'Model' + (run.state === 'finished' ? '' : ' · partial'),run.answer
+    ].join('\n\n'),'Model-attempt');
+    if (choice.do === 'stream' || choice.do === 'stop') {
+      if (active?.run !== run) throw new Error('That attempt is no longer running.');
+      if (choice.do === 'stream') return output.show(true);
+      return stop();
+    }
+    if (choice.do === 'follow') {
+      const text = await ui.showInputBox({title:'Follow up with ' + run.route.name,
+        prompt:'Review the previous prompt, answer and new message together before sending.'});
+      if (text) return send({text,projectId:id,conversationId:run.conversationId},run);
+      return;
+    }
+    if (active || editingHistory || !rows(id).includes(run)) throw new Error('Wait for current work to finish, then reopen the attempt.');
+    editingHistory = true;
+    try {
+      const review = choice.do === 'review';
+      const action = review ? 'Mark reviewed' : 'Delete';
+      const yes = await ui.showWarningMessage(review ? 'Acknowledge the unknown outcome?' : 'Delete this local record?', {
+        modal:true,detail:run.id + '\n' + (review ? 'Check local activity first. A future send could repeat this request.' :
+          'Other follow-ups, open documents and the current Output view may still contain copies.')
+      },action);
+      if (yes !== action) return;
+      ensure(id);
+      const current = rows(id);
+      const next = review ? current.map(r => r === run ? {...r,reviewed:iso()} : r) : current.filter(r => r !== run);
+      await persist(id,next);
+      refresh();
+    } finally { editingHistory = false; }
+  }
+
+  return {pick:routes.pick, connections:routes.connections, attempts, send, stop, status, messages:conversationMessages};
+}
+
+module.exports = {createModels};
