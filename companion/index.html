@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>UCLI · Handoff</title>
+<style>
+:root{--bg:#f6f7f9;--paper:#fff;--ink:#192734;--muted:#546271;--line:#d1d9e1;--accent:#005cb9;--active:#e5f0ff;--on:#fff;--danger:#ad290e}
+@media(prefers-color-scheme:dark){:root{--bg:#15181d;--paper:#1e232a;--ink:#f2f5fa;--muted:#b4bfcc;--line:#404958;--accent:#91c4ff;--active:#243b55;--on:#071e34;--danger:#ffab9b}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);margin:0;font:16px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+main,header{max-width:1060px;margin:auto;padding:0 max(20px,env(safe-area-inset-left)) 0 max(20px,env(safe-area-inset-right))}
+header,.row,.brand,.actions{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+header{padding-top:max(14px,env(safe-area-inset-top));padding-bottom:16px}
+.brand{font-size:14px;font-weight:700;letter-spacing:.08em;gap:9px}.brand svg{color:var(--accent)}
+h1,h2,p,pre{margin:0}h1{font-size:clamp(30px,5vw,44px);line-height:1.12;font-weight:640;letter-spacing:-.04em}
+h2{font-size:19px;font-weight:620;line-height:1.25}
+button{font:inherit;font-weight:550;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:10px 14px;color:inherit;background:var(--paper);min-height:44px;cursor:pointer}
+.primary{background:var(--accent);color:var(--on);border-color:transparent}
+button:disabled{opacity:.52;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.muted,.meta,summary,footer{font-size:13px;color:var(--muted)}
+.label{font-size:12px;letter-spacing:.1em;color:var(--accent);font-weight:650;text-transform:uppercase}
+main{padding-bottom:max(24px,env(safe-area-inset-bottom))}
+#start{margin:clamp(42px,10vh,124px) auto;max-width:570px}
+#start p{margin:18px 0;color:var(--muted)}
+#start .primary{min-height:50px;padding-inline:24px;font-size:16px}
+.route{display:flex;gap:12px;color:var(--accent);margin-bottom:22px}
+.route svg{width:144px;height:60px}
+#start .privacy{font-size:14px;border-top:1px solid var(--line);margin-top:32px;padding-top:20px}
+#status{color:var(--accent);font-weight:550;font-size:14px}
+#status:not(:empty){margin:12px 0}
+#status.error{color:var(--danger)}
+#project{margin:6px 0 12px;font-size:clamp(24px,4vw,34px)}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;margin-top:20px}
+section.pane{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:clamp(16px,3vw,24px);min-width:0}
+pre,textarea{font:inherit;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext;tab-size:4}
+pre{padding-top:16px;margin-top:14px;border-top:1px solid var(--line);max-height:55vh;overflow:auto}
+details{margin-top:16px;font-size:13px}summary{cursor:pointer}
+.tabs{display:flex;border-bottom:1px solid var(--line);gap:12px;margin:4px 0 16px}
+.tabs button{background:transparent;border:0;border-radius:0;color:var(--muted);padding:10px 2px;flex:1}
+.tabs [aria-pressed=true]{border-bottom:3px solid var(--accent);color:var(--accent)}
+textarea{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;min-height:200px;width:100%;padding:14px;resize:vertical;margin:10px 0;display:block}
+.actions{margin-top:16px}footer{margin-top:20px}
+@media(max-width:740px){.columns{grid-template-columns:minmax(0,1fr)}pre{max-height:32vh}.actions button{flex-grow:1}.actions #size{flex-basis:100%}}
+@media(forced-colors:active){button{border:1px solid ButtonText}.tabs [aria-pressed=true]{border-bottom-color:Highlight}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="24" height="22" rx="5"/><path d="M8 10l4 4-4 4m7 0h5"/></svg>UCLI</div>
+<span class="muted" id="mode">Offline handoff</span>
+<button type="button" id="replace" hidden>Open another</button>
+<input type="file" id="file" accept="application/json,.json" hidden>
+</header>
+<main>
+<div id="status" role="status" aria-live="polite"></div>
+<div id="start">
+<div class="route"><svg viewBox="0 0 144 60" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="10" width="52" height="35" rx="4"/><path d="M28 45v7M16 52h24M10 20l6 6-6 6m11 0h10M65 23h37l-6-6m6 20H65l6 6"/><rect x="113" y="3" width="28" height="53" rx="6"/><path d="M123 49h8m-7-40h6"/></svg></div>
+<h1>Continue a draft<br>on this device</h1>
+<p>Open a handoff exported from UCLI. Read the original, write a reply or revise the draft, then save a new file to take back to your editor.</p>
+<button class="primary" id="open">Open handoff file</button>
+<p class="muted">UCLI JSON · up to 256 KiB</p>
+<p class="privacy">Files stay on your device. No sign-in, sync or model request. Only open files you trust. Review the exported text before sharing it.</p>
+</div>
+<div id="workspace" hidden>
+<div class="label">Project</div>
+<h1 id="project" tabindex="-1"></h1>
+<div class="meta" id="created"></div>
+<div class="columns">
+<section class="pane" aria-label="Incoming handoff">
+<div class="row"><h2>Original</h2><span class="meta">Read only</span></div>
+<pre id="original" tabindex="0"></pre>
+<details><summary>File details</summary><p id="identifier"></p></details>
+</section>
+<section class="pane" aria-label="New handoff">
+<div class="tabs" role="group" aria-label="Draft type">
+<button id="reply" aria-pressed="true">Reply</button>
+<button id="revise" aria-pressed="false">Revise draft</button>
+</div>
+<label id="label" for="draft">Your reply</label>
+<textarea id="draft" rows="8" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="Write a reply…" aria-describedby="scope"></textarea>
+<div class="meta" id="scope"></div>
+<div class="actions"><span class="meta" id="size"></span><button class="primary" id="export" disabled>Save new handoff</button></div>
+</section>
+</div>
+<footer>Only the selected draft goes into the new file. The original stays unchanged. Edits live in this page until you save a file. Keep handoffs private and avoid secrets.</footer>
+</div>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const bridge=window.UcliFiles;
+const encoder=new TextEncoder(),max=256*1024;
+let active,which='reply',buffers={},written={},saving,opening=false;
+function report(text,error=false){
+  el('status').textContent=text;
+  el('status').classList.toggle('error',error);
+  if(text)el('status').scrollIntoView({block:'nearest'});
+}
+function uuid(){
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&15)|64;
+  bytes[8]=(bytes[8]&63)|128;
+  return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('');
+}
+function parse(bytes){
+  if(!bytes.length||bytes.length>max)throw Error();
+  const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  if(data?.format!=='ucli-handoff'||data.version!==1||
+    typeof data.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)||
+    typeof data.project!=='string'||!data.project.trim()||data.project.length>512||/[\p{Cc}\p{Cf}]/u.test(data.project)||
+    typeof data.text!=='string'||!data.text.trim()||typeof data.created!=='string'||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(data.created)||!Number.isFinite(Date.parse(data.created)))throw Error();
+  return data;
+}
+function envelope(id,created){
+  return JSON.stringify({format:'ucli-handoff',version:1,id,created,project:active.project,text:buffers[which]},null,2);
+}
+function update(){
+  if(active){
+    const bytes=encoder.encode(envelope(active.id,new Date().toISOString())).length;
+    el('size').textContent=bytes>max?'Over 256 KiB. Shorten the draft.':(bytes/1024).toFixed(1)+' KiB';
+    el('export').disabled=!!saving||opening||!buffers[which].trim()||bytes>max;
+  }
+  el('replace').disabled=!!saving||opening;
+  el('open').disabled=opening;
+}
+function choose(name){
+  which=name;
+  el('reply').setAttribute('aria-pressed',String(name==='reply'));
+  el('revise').setAttribute('aria-pressed',String(name==='revise'));
+  el('label').textContent=name==='reply'?'Your reply':'Revised text';
+  el('scope').textContent=name==='reply'?'The original text is excluded from a reply.':'The entire edited version will be exported.';
+  el('draft').value=buffers[name];
+  el('draft').placeholder=name==='reply'?'Write a reply…':'Edit the draft…';
+  update();
+}
+function receive(bytes){
+  opening=false;
+  try{
+    const data=parse(bytes);
+    if(active&&Object.keys(buffers).some(k=>buffers[k]!==written[k])&&!confirm('Replace this handoff and discard unsaved drafts?'))return;
+    active=data;
+    buffers={reply:'',revise:data.text};written={...buffers};
+    el('project').textContent=data.project;
+    el('original').textContent=data.text;
+    el('created').textContent='Created '+new Date(data.created).toLocaleString();
+    el('identifier').textContent='Version 1 · '+data.id;
+    el('start').hidden=true;
+    el('workspace').hidden=false;
+    el('replace').hidden=false;
+    el('mode').hidden=true;
+    report('');choose('reply');el('project').focus();
+  }catch{report('Choose a valid UCLI version 1 handoff file up to 256 KiB. Your current drafts are unchanged.',true);}
+  finally{update();}
+}
+function openFile(){
+  if(opening||saving)return;
+  if(bridge){opening=true;update();bridge.open();}
+  else el('file').click();
+}
+el('file').addEventListener('change',async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file)return;
+  opening=true;update();
+  try{receive(file.size<=max?new Uint8Array(await file.arrayBuffer()):[]);}
+  catch{receive([]);}
+});
+function saved(ok){
+  if(!saving)return;
+  if(ok)written[saving.which]=saving.text;
+  report(ok?(bridge?'File saved.':'Download requested. Check your downloads before closing.'):'File not saved. Your edits are still here.',!ok);
+  saving=undefined;update();
+}
+window.ucliOpened=encoded=>{
+  if(!opening)return;
+  if(encoded===null){opening=false;update();return;}
+  receive(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)));
+};
+window.ucliSaved=saved;
+el('export').addEventListener('click',()=>{
+  if(!active||saving||opening||el('export').disabled)return;
+  saving={which,text:buffers[which]};update();
+  try{
+    const id=uuid(),json=envelope(id,new Date().toISOString());
+    if(bridge)return bridge.save(json);
+    const link=el('a');
+    link.download='ucli-'+which+'-'+id+'.json';
+    link.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    saved(true);
+  }catch{saved(false);}
+});
+el('draft').addEventListener('input',()=>{buffers[which]=el('draft').value;report('');update();});
+el('open').onclick=el('replace').onclick=openFile;
+el('reply').onclick=()=>choose('reply');
+el('revise').onclick=()=>choose('revise');
+</script>
+</body>
+</html>
