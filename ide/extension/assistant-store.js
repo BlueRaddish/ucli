@@ -141,5 +141,10 @@ function advance(state,projects,events,now) {
   state.held = [];
   return {count,catchup};
 }
-module.exports = {MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+function watchItems(storage,projectId) {
+  const items=storage.get(KEY,{items:[]}).items;
+  return items.filter(item=>item.kind==='task' && !item.done && item.projectId===projectId &&
+    Number.isSafeInteger(effectiveDue(item))).slice(0,400);
+}
+module.exports = {watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,advance};

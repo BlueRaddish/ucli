@@ -28,7 +28,10 @@ const openText = async content => ui.showTextDocument(await vscode.workspace.ope
 
 function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,refresh=()=>{},sessions,terminals,showSession}) {
   let stopped=false, ticking=false, lastError, lastQuiet;
-  const store=createStore(context.workspaceState,()=>refresh());
+  const store=createStore(context.workspaceState,()=>{
+    refresh();
+    require('./assistant-watch').syncWatch(context);
+  });
   const getProject = id => {
     const owner = projects.list().find(p=>p.id===id);
     if(!owner)throw new Error('Reopen the original project folder to use this item.');
@@ -422,6 +425,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       row('Notes',notes,'Search or capture a selection'),
       row('Schedules',schedules,'Recurring local briefings'),
       row('Quiet hours and notifications',quiet,data.quiet?data.quiet.start+'–'+data.quiet.end:'No quiet hours'),
+      row('Reminder watch…',()=>vscode.commands.executeCommand('ucli.watch'),'Optional 24-hour offline receipts'),
       row('Computer usage',()=>require('./assistant-resources').resources({sessions,terminals,projects,showSession}),
         'One local sample'),
       row('Return to Agent',()=>openChat()));

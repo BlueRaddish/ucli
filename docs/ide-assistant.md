@@ -59,6 +59,40 @@ is no cross-device scheduler, external delivery or service after shutdown.
 Avoid using simultaneous windows to schedule the same workspace. Pause and
 resume to skip missed runs. Recheck times after changing system time zones.
 
+## Optional local Reminder Watch
+
+Open **Assistant → Reminder watch** from a trusted, local workspace. A watch
+is off until you choose **Start a 24-hour reminder watch**, select an installed
+Node.js executable you trust and confirm the displayed project, executable,
+worker script and storage folder. A single workspace follows one project at
+a time. This feature never registers for login or startup.
+
+A separate process checks the last synchronized snapshot of that project's
+dated reminders every five seconds, including after the IDE closes. The
+worker stores IDs, deadlines, its process ID, heartbeat and observation
+times under the editor's per-workspace extension storage. It receives no note
+or reminder bodies. It keeps up to 400 current receipts, one per reminder
+and effective deadline. It only records due items locally. It cannot show
+a notification while the editor is closed, contact an agent, run a briefing
+or send anything to another device. The computer must be awake and the
+user session must remain running. Signing out or restarting can end the
+worker early. There is no execution while the PC is off.
+
+Reopen the same saved workspace and review **Due during watch**. The editor
+matches receipts to current open reminders and excludes completed or changed
+deadlines. A current worker reconnects on trusted workspace activation.
+**Reconnect and sync deadlines** refreshes the snapshot without creating a
+second process. Edits are synchronized asynchronously. Sync before closing
+if a deadline just changed. Assistant's regular local reminders continue
+to work even when the worker is unavailable.
+
+Select the status row to inspect ownership, expiry and the last heartbeat.
+**Stop watch** requests a cooperative stop using the exact watch ID. If the
+heartbeat is unavailable, the worker state is uncertain. No stop action
+terminates a PID or an unrelated process. After a stop request and stale
+heartbeat, starting a replacement invalidates the old ID and replaces the
+previous local receipt files. The watch expires after 24 hours.
+
 ## Inspect computer usage
 
 **Computer usage** takes one sample on demand. It shows system CPU and memory.
@@ -76,5 +110,7 @@ snooze and restart, and an expired alert while a second question arrives.
 Check project switching with same-name roots, note and source capture, and
 review a Markdown excerpt before appending it. Inspect the briefing after a
 missed occurrence and confirm a manual run leaves the schedule unchanged.
-Check a closed terminal's resource row and an unavailable PowerShell sample.
+In an isolated workspace, explicitly start and stop a disposable watch,
+change a deadline, close and reopen, verify the matching receipt, and check
+that another project cannot claim the result. Check a closed terminal's resource row and an unavailable PowerShell sample.
 These scenarios are pending the combined editor test pass.
