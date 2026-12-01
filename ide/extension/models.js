@@ -208,7 +208,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     }
   }
 
-  async function send({text, projectId, conversationId}, parent) {
+  async function send({text, projectId, conversationId, onFinish}, parent) {
     ensure(projectId);
     if (active || editingHistory) throw new Error('Wait for the current local model action to finish.');
     if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
@@ -239,6 +239,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       assertCurrent(task);
       started = true;
       void execute(task,messages,info,conversationId,parent?.id)
+        .then(()=>{
+          if(!disposed&&task.run?.state==='finished'&&project()?.id===projectId)
+            onFinish?.(task.run.answer);
+        })
         .catch(error => {
           if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying. ' + error.message);
         }).finally(() => {
