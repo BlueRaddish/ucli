@@ -36,13 +36,20 @@ function buildChat(){
   const composer=el('div','composer');const textarea=el('textarea');textarea.id='prompt';textarea.rows=4;textarea.placeholder='Ask about your project, plan a change, or review agent work…';textarea.setAttribute('aria-label','Message UCLI');
   textarea.addEventListener('input',()=>storeDraft(textarea.value));
   textarea.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
-  const choices=el('div','choices');choices.append(el('span','model-status','No model connected'));
-  const buttons=el('div','send-tools'),sendButton=el('button','primary','Save prompt');sendButton.id='send';sendButton.addEventListener('click',send);
-  buttons.append(action('Add selection','context'),sendButton);
+  const choices=el('div','choices'),model=action('Choose model…','model','model-choice');
+  model.id='model';choices.append(model,action('Attempts','attempts'));
+  const request=el('button','primary','Review & send…');request.id='request';request.disabled=true;
+  request.addEventListener('click',()=>{
+    if(!state?.model?.enabled||!textarea.value.trim())return;
+    post({type:'modelSend',input:textarea.value,conversationId:state.conversation?.id||''});
+  });
+  const stop=action('Stop','stopModel','stop');stop.id='stop-model';stop.hidden=true;
+  const buttons=el('div','send-tools'),sendButton=el('button','save-prompt','Save prompt');sendButton.id='send';sendButton.addEventListener('click',send);
+  buttons.append(action('Add selection','context'),sendButton,request,stop);
   const bar=el('div','composer-bar');bar.append(choices,buttons);composer.append(textarea,bar);
   const bottom=el('div','bottomline');const status=el('span');status.id='status';status.setAttribute('aria-live','polite');
-  bottom.append(status,el('span','','Shift+Enter for a new line'),action('Workspace','workspace'),action('Agent terminal','agent'),action('Source changes','changes'));
-  const context=el('div','context-note','Drafts and prompts stay in this workspace. Model connections will be added separately.');
+  bottom.append(status,el('span','','Shift+Enter for a new line'),action('Workspace','workspace'),action('Agent terminal','agent'),action('Source changes','changes'),action('Voice','voice'),action('Tools','tools'));
+  const context=el('div','context-note','No model connected · Enter saves locally.');context.id='route-info';
   footer.append(notice,composer,bottom,context);app.append(header,thread,footer);
 }
 function render(next){
@@ -54,16 +61,32 @@ function render(next){
   taskKey=newKey;
   if(!pendingDraft)document.getElementById('status').textContent=next.status;
   document.getElementById('notice').textContent=next.notice||'';
-  const signature=JSON.stringify(next.messages);if(signature===rendered)return;rendered=signature;
+  const route=next.model||{};
+  const model=document.getElementById('model'),request=document.getElementById('request');
+  model.textContent=route.label||'Choose model…';model.title=route.detail||'';
+  model.disabled=!!route.busy;
+  request.hidden=!!route.busy;request.disabled=!route.enabled;
+  document.getElementById('stop-model').hidden=!route.busy;
+  document.getElementById('route-info').textContent=(route.enabled||route.busy?route.detail:'No model connected · '+(route.detail||'Choose a local model.'))+' · Enter saves locally.';
+  const signature=JSON.stringify([next.messages,next.attempts]);if(signature===rendered)return;rendered=signature;
   const thread=document.getElementById('thread'),atBottom=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-90,previous=thread.scrollTop;
   thread.replaceChildren();
-  if(!next.messages.length){
+  if(!next.messages.length&&!next.attempts?.length){
     const empty=el('div','empty');empty.append(el('div','eyebrow','YOUR PROJECT, IN CONTEXT'),el('h1','','What are we building?'),el('p','','Keep code beside a conversation. Prepare a prompt, add a source selection, or open a native agent terminal.'));
     const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();storeDraft(text);});hints.append(b);}empty.append(hints);thread.append(empty);
   }
   for(const message of next.messages){
     const user=el('article','message user'),meta=el('div','reply-meta');meta.append(el('span','role','You'),el('span','state','Saved prompt'));
     user.append(meta,prose(message.text));thread.append(user);
+  }
+  for(const run of next.attempts||[]){
+    const block=el('article','message model-reply'),request=el('details','model-request');
+    request.append(el('summary','','Request · '+run.prompt.slice(0,72)),prose(run.prompt));
+    const meta=el('div','reply-meta');
+    meta.append(el('span','role',run.model),el('span','state',run.state));
+    block.append(request,meta);
+    if(run.answer)block.append(prose(run.answer));
+    thread.append(block);
   }
   thread.scrollTop=atBottom?thread.scrollHeight:previous;
 }
@@ -144,3 +167,25 @@ function renderInspector(data){
 if(!inspector)buildChat();
 window.addEventListener('message',event=>{if(event.data.type==='draftResult'&&!inspector)draftResult(event.data);else if(event.data.type==='state'&&!inspector)render(event.data.state);else if(event.data.type==='inspect'&&inspector)renderInspector(event.data);});
 post({type:'ready'});
+
+// Observe complete Ctrl+Win taps in Agent only. Never capture a system
+// shortcut or start the microphone from another application.
+if(!inspector){
+  let held=false,taps=0,stamp=0,invalid=false;
+  function resetTap(){held=false;taps=0;invalid=false;}
+  window.addEventListener('blur',resetTap);
+  window.addEventListener('keydown',e=>{
+    if(!['Control','Meta'].includes(e.key)){invalid=true;taps=0;return;}
+    if(e.ctrlKey&&e.metaKey&&!held&&!invalid){
+      if(Date.now()-stamp>360)taps=0;
+      held=true;stamp=Date.now();
+    }
+  });
+  window.addEventListener('keyup',e=>{
+    if(e.ctrlKey||e.metaKey)return;
+    if(held&&!invalid&&Date.now()-stamp<=300){
+      held=false;stamp=Date.now();
+      if(++taps===3){resetTap();post({type:'voice'});}
+    }else resetTap();
+  });
+}

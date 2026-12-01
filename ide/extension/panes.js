@@ -13,7 +13,7 @@ function webAddress(value){
   return url.href;
 }
 
-function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,browserMove,selectProject,addProject,nextUnread,inboxCount,layoutStatus,bindTerminal}){
+function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,browserMove,selectProject,addProject,nextUnread,inboxCount,assistantStatus,layoutStatus,bindTerminal}){
   let workspacePanel,layoutOperation,notice='';
   const groups=new Map();
   function active(){
@@ -23,6 +23,8 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   }
   const change=new vscode.EventEmitter();
   const commands=[
+    {id:'assistant',label:'Assistant',description:'What needs me?',icon:'bell',command:'ucli.assistant'},
+    {id:'tools',label:'All tools',description:'Ctrl+Alt+Shift+T',icon:'tools',command:'ucli.tools'},
     {id:'layouts',label:'Saved layouts',description:'Save or restore',icon:'layout-panel',command:'ucli.layouts'},
     {id:'commands',label:'Project commands',description:'Review and run',icon:'run-all',command:'ucli.projectCommands'},
     {id:'cli',label:'CLI',description:'Project shell',icon:'terminal',command:'ucli.openCLI'},
@@ -37,7 +39,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
   context.subscriptions.push(change,vscode.window.registerTreeDataProvider('ucli.panes',provider));
 
   function browserOpen(){const {lastBrowser}=active();return lastBrowser&&vscode.window.tabGroups.all.some(group=>group.tabs.includes(lastBrowser));}
-  function snapshot(){const {cli}=active(),p=project();return {...layoutStatus(),workspace:p?.name||'No project',projectId:p?.id,branch:p?.branch,path:p?.path,unread:inboxCount(),notice,
+  function snapshot(){const {cli}=active(),p=project();return {...layoutStatus(),assistant:assistantStatus(),workspace:p?.name||'No project',projectId:p?.id,branch:p?.branch,path:p?.path,unread:inboxCount(),notice,
     cliOpen:!!cli&&vscode.window.terminals.includes(cli),webOpen:!!browserOpen(),
     layoutBusy:!!layoutOperation,groups:vscode.window.tabGroups.all.length};}
   function refresh(){workspacePanel?.webview.postMessage({type:'workspace',state:snapshot()});change.fire();}
@@ -221,7 +223,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
         else if(message.type==='addProject')await addProject();
         else if(message.type==='nextUnread')await nextUnread();
         else if(message.projectId!==project()?.id)throw new Error('The active project changed. Please try again.');
-        else if(['layouts','resumeLayout','saveLayout','projectCommands','pickPane','searchPrompts'].includes(message.type))
+        else if(['layouts','resumeLayout','saveLayout','projectCommands','pickPane','searchPrompts','assistant','workflows','tools','voice','notes','history','model','remote'].includes(message.type))
           await vscode.commands.executeCommand('ucli.'+message.type);
         else if(message.type==='cli')await openCLI();
         else if(message.type==='agentView')await openChat();

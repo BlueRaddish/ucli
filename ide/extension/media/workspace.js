@@ -9,6 +9,9 @@ const head=el('header','workspace-header'),identity=el('div');identity.append(el
 const project=el('span','workspace');project.id='project';head.append(identity,project);main.append(head);
 const quick=el('div','hints'),unread=button('Next unread','nextUnread','pane-open');
 quick.append(button('Switch project…','switch'),button('Add folder…','addProject'),unread);main.append(quick);
+const bar=el('div','workspace-tools'),watch=button('Assistant','assistant','pane-open'),summary=el('span','watch-summary');
+bar.append(watch,summary,button('Workflows','workflows'),button('History','history'),button('Voice','voice'),button('All tools…','tools','pane-open'));
+main.append(bar);
 const resume=el('section','resume-row'),details=el('div','resume-details');
 const resumeTitle=el('strong'),resumeText=el('span'),resumeButton=button('Review & restore…','resumeLayout','primary');
 resume.id='resume-row';resume.hidden=true;details.append(resumeTitle,resumeText);resume.append(details,resumeButton);main.append(resume);
@@ -20,7 +23,7 @@ const layout=button('Open three-pane layout','layout','primary');layout.id='open
 const layoutRow=el('div','layout-row');layoutRow.append(layout,el('span','','CLI on the left · Agent in the middle · Web on the right'));main.append(layoutRow);
 const cards=el('div','pane-cards');
 const cli=el('article','pane-card');cli.append(el('span','pane-number','01'),el('h2','','CLI'),el('p','','A real project shell in an editor tab. Run commands and native tools while your files stay open.'),button('Open CLI','cli','pane-open'));
-const agent=el('article','pane-card');agent.append(el('span','pane-number','02'),el('h2','','Agent'),el('p','','Keep conversations, source context and unsent drafts together. Model connections follow separately.'),button('Open agent','agentView','pane-open'),button('Native agent CLI…','nativeAgent'));
+const agent=el('article','pane-card');agent.append(el('span','pane-number','02'),el('h2','','Agent'),el('p','','Keep conversations, source context and unsent drafts together. Choose a local model or open a native agent terminal.'),button('Open agent','agentView','pane-open'),button('Native agent CLI…','nativeAgent'));
 const web=el('article','pane-card');web.append(el('span','pane-number','03'),el('h2','','Web'),el('p','','Use a native browser tab for websites, documentation and local app previews.'));
 const label=el('label','web-label','Address (optional)'),address=el('input');address.id='web-address';address.type='text';address.placeholder='https://… or localhost:3000';address.setAttribute('aria-label','Web address');address.value=vscode.getState()?.url||'';
 address.addEventListener('input',()=>vscode.setState({url:address.value}));address.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();send('web');}});label.append(address);web.append(label,button('Open web','web','pane-open'));cards.append(cli,agent,web);main.append(cards);
@@ -32,6 +35,8 @@ window.addEventListener('message',event=>{if(event.data.type!=='workspace')retur
     projectId=state.projectId;
   }
   project.textContent=[state.workspace,state.branch].filter(Boolean).join(' · ');project.title=state.path||'';
+  watch.textContent=state.assistant?.label||'Assistant';
+  summary.textContent=state.assistant?.detail||'';
   resume.hidden=!state.resume;
   if(state.resume){
     resumeTitle.textContent=(state.resume.previous?'Previous session':'Latest workspace')+' · '+new Date(state.resume.updatedAt).toLocaleString();

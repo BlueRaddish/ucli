@@ -35,3 +35,15 @@ summary{cursor:pointer;width:fit-content}
   .section-title{margin-top:14px}
   .thread{padding:15px 12px;scrollbar-gutter:auto}
 }
+
+.model-choice,.save-prompt{border:1px solid var(--vscode-panel-border);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}
+.model-choice{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.send-tools{flex-wrap:wrap;justify-content:flex-end;max-width:100%}
+.send-tools button,.choices button{max-width:100%;font-size:12px}
+.composer-bar .primary{padding-inline:12px}
+.context-note,.model-request,.model-reply .role{overflow-wrap:anywhere}
+.model-request{padding:8px 0;border-bottom:1px solid var(--vscode-panel-border);margin-bottom:14px}
+.model-request summary{margin-bottom:4px;color:var(--vscode-textLink-foreground)}
+.model-reply .reply-meta{flex-wrap:wrap}
+.stop{border-color:var(--vscode-inputValidation-warningBorder)}
+@media(max-width:480px){.send-tools button,.choices button{font-size:11px;padding:6px 7px}.composer-bar{gap:4px}.choices{gap:4px}.send-tools{margin-left:0;justify-content:flex-start}footer{padding-bottom:8px}.thread{padding-block:12px}}

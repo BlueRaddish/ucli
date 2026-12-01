@@ -10,3 +10,8 @@
 .workspace-home button{max-width:100%;overflow-wrap:anywhere}
 @media(max-width:500px){.workspace-routes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}.resume-row:not([hidden]){padding:12px}.workspace-home .primary{padding-inline:12px}}
 @media(max-width:300px){.workspace-routes{grid-template-columns:1fr}}
+
+.workspace-tools{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:16px;gap:4px 8px}
+.workspace-tools .pane-open{margin-top:0}.workspace-tools button{font-size:12px}
+.watch-summary{font-size:12px;color:var(--vscode-descriptionForeground);flex:1;min-width:120px;overflow-wrap:anywhere}
+@media(max-width:520px){.workspace-tools .watch-summary{order:2;flex-basis:100%}.workspace-tools button{padding-inline:6px}}

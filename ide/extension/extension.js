@@ -7,6 +7,15 @@ const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
 const {createControl}=require('./control');
 const {createHistory}=require('./history');
+const {createModels}=require('./models');
+const {nativeConnections}=require('./models-native');
+const {createWorkflows}=require('./workflows');
+const {createAssistant}=require('./assistant');
+const {createPublish}=require('./publish');
+const {createWatch}=require('./assistant-watch');
+const {createVoice}=require('./voice');
+const {createPreview}=require('./preview');
+const {createRemote}=require('./remote');
 const {createInbox,evidence,commandTracker}=require('./work');
 const {createLayouts}=require('./layouts');
 const {createLaunchers}=require('./launchers');
@@ -28,7 +37,7 @@ class Items {
 }
 
 async function activate(context){
-  let panel,inspector,paneManager,layouts,inbox,tracker,notice='',selectedAgent='',selectedEvent='';
+  let panel,inspector,paneManager,layouts,inbox,tracker,assistant,models,notice='',selectedAgent='',selectedEvent='';
   const chatIDs=new Map();
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
   const browsers=new Map(), remembered=new Map(), books=new Map();
@@ -62,7 +71,11 @@ async function activate(context){
     return projects.list().some(other=>other.id!==p.id&&other.name===p.name)
       ? path.join(path.basename(path.dirname(p.path)),p.name) : p.name;
   }
-  function snapshot(){return {workspace:displayProject(),projectId:project()?.id,conversation:current()||null,
+  function snapshot(){
+    const {label,detail,enabled,busy}=models?.status()||{};
+    const conversationId=current()?.id||book().scratchID;
+    return {model:{label,detail,enabled,busy},attempts:conversationId?models?.messages(conversationId)||[]:[],
+      workspace:displayProject(),projectId:project()?.id,conversation:current()||null,
     messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:false};}
   function sendInspector(){
     if(!inspector)return;
@@ -108,12 +121,12 @@ async function activate(context){
     if(conversations.reduce((n,c)=>n+c.messages.reduce((sum,m)=>sum+m.text.length,0)+c.draft.length,0)+input.length>4*1024*1024)throw new Error('This project reached its conversation limit. Keep additional notes in project files.');
     let conversation=current();
     if(!conversation){
-      conversation={id:crypto.randomUUID(),title:input.split('\n')[0].slice(0,80),draft:'',messages:[],updated:new Date().toISOString()};
-      conversations.push(conversation);b.currentID=conversation.id;b.scratch='';
+      conversation={id:b.scratchID||crypto.randomUUID(),title:input.split('\n')[0].slice(0,80),draft:'',messages:[],updated:new Date().toISOString()};
+      conversations.push(conversation);b.currentID=conversation.id;b.scratch='';delete b.scratchID;
     }
     conversation.messages.push({id:crypto.randomUUID(),role:'user',text:input,savedAt:new Date().toISOString()});
     conversation.draft='';conversation.updated=new Date().toISOString();
-    await persist();notice='Prompt saved locally. Model connections will be added separately.';refresh();
+    await persist();notice='Prompt saved locally. No model request was sent.';refresh();
   }
   async function loadConversation(id){
     if(!book().conversations.some(c=>c.id===id))throw new Error('This saved conversation is unavailable.');
@@ -211,6 +224,17 @@ async function activate(context){
             break;
           }
           case 'send':await savePrompt(message.input);break;
+          case 'modelSend':{
+            if((current()?.id||'')!==message.conversationId)throw new Error('Conversation changed. Review the current draft.');
+            const b=book(),projectId=message.projectId;
+            if(!current(b)&&!b.scratchID){b.scratchID=crypto.randomUUID();await persist(projectId);}
+            if(projectId!==project()?.id||(current(b)?.id||'')!==message.conversationId)throw new Error('Target changed. Review the current draft.');
+            notice='';
+            await models.send({text:message.input,projectId,conversationId:current(b)?.id||b.scratchID});
+            break;
+          }
+          case 'model':case 'attempts':case 'stopModel':case 'tools':case 'voice':case 'history':
+            await vscode.commands.executeCommand('ucli.'+message.type);break;
           case 'new':await newChat();break;
           case 'inspect':await inspect();break;
           case 'roadmap':await roadmap();break;
@@ -460,10 +484,11 @@ async function activate(context){
     output.appendLine('node "'+info.cli+'" --session "'+info.descriptor+'" list');output.show();
   }
   async function stopControl(){await control.stop();output.clear();output.appendLine('Local control disabled.');vscode.window.showInformationMessage('UCLI local control disabled.');}
-  inbox=createInbox(context,{activity,projects,open:openAlert});
+  const visible=e=>assistant?.visible(e)??true;
+  inbox=createInbox(context,{activity,projects,open:openAlert,visible});
   tracker=commandTracker(context,{activity,refresh:sendInspector});
   paneManager=createPanes(context,{folder,openChat,openAgent,html,recordTerminal,closedTerminal,project,registerBrowser,browserMove,
-    selectProject:projects.select,addProject:projects.add,nextUnread:inbox.next,inboxCount:()=>activity.unread(),
+    selectProject:projects.select,addProject:projects.add,nextUnread:inbox.next,inboxCount:()=>activity.list().filter(e=>e.unread&&visible(e)).length,assistantStatus:()=>assistant?.status(),
     layoutStatus:()=>layouts?.status(),bindTerminal:(tab,term)=>layouts?.registerTerminal(tab,term)});
   layouts=createLayouts(context,{project,projects,panes:paneManager,openChat,inspect,browsers,sessions,terminals,liveTerminal,showSession});
   const launchers=createLaunchers(context,{project,run:runCommand});
@@ -474,9 +499,52 @@ async function activate(context){
       if(project()?.id!==id)throw new Error('The selected project changed.');
       await loadConversation(conversation);
     }});
-  const history=createHistory(context,{project,projects,appendDraft,localHistory:id=>book(id).conversations,loadConversation,openAgent});
+  const history=createHistory(context,{project,projects,appendDraft,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
+  const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
+  models=createModels(context,{project,refresh,refreshStream:refreshChat});
+  assistant=createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
+  const workflows=createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,refresh});
+  const voice=createVoice(context,{project,projects,appendDraft,models});
+  const publish=createPublish(context,{project});
+  const watch=createWatch(context,{project,projects,refresh:refreshActivity});
+  const preview=createPreview(context,{project,appendDraft});
+  const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft});
+  async function tools(){
+    const rows=[];
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.workflows","ucli.worktrees","ucli.handoff","ucli.pickElement","ucli.voice","ucli.stopVoice"]],["Other devices",["ucli.remote","ucli.transfer"]]]){
+      rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
+      for(const id of ids){
+        const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
+        rows.push({label:item.icon+' '+item.title.replace(/^UCLI: /,''),id});
+      }
+    }
+    const choice=await vscode.window.showQuickPick(rows,{title:'UCLI tools · '+displayProject(),placeHolder:'Find a tool or choose a section'});
+    if(choice)await vscode.commands.executeCommand(choice.id);
+  }
   const commands={
-    'ucli.externalSessions':history.home,'ucli.history':history.search,
+    'ucli.tools':tools,
+    'ucli.assistant':()=>assistant.home(),
+    'ucli.reminders':()=>assistant.reminders(),
+    'ucli.quiet':()=>assistant.quiet(),
+    'ucli.notes':()=>assistant.notes(),
+    'ucli.watch':()=>watch.home(),
+    'ucli.publishNote':publish,
+    'ucli.schedules':()=>assistant.schedules(),
+    'ucli.model':()=>models.pick(),
+    'ucli.connections':()=>models.connections(),
+    'ucli.nativeConnections':()=>nativeConnections(),
+    'ucli.attempts':()=>models.attempts(),
+    'ucli.stopModel':()=>models.stop(),
+    'ucli.externalSessions':()=>history.home(),
+    'ucli.history':()=>history.search(),
+    'ucli.workflows':()=>workflows.home(),
+    'ucli.worktrees':()=>workflows.worktrees(),
+    'ucli.handoff':()=>workflows.handoff(),
+    'ucli.pickElement':()=>preview(),
+    'ucli.voice':()=>voice.home(),
+    'ucli.stopVoice':()=>voice.stop(),
+    'ucli.remote':()=>remote.connections(),
+    'ucli.transfer':()=>remote.transfer(),
     'ucli.layouts':layouts.pick,'ucli.saveLayout':()=>layouts.save(),'ucli.savePreset':()=>layouts.save(true),
     'ucli.resumeLayout':layouts.resume,'ucli.projectCommands':launchers.pick,'ucli.addCommand':launchers.add,
     'ucli.nextProject':navigation.nextProject,'ucli.previousProject':navigation.previousProject,

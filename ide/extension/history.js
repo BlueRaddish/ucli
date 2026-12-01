@@ -52,7 +52,7 @@ function decode(source,stat){
   if(agent&&safeId(id)&&typeof folder==='string'&&messages.length)sessions.push({agent,folder,id,at:at||fallback,owner:'Native export',messages});
   return sessions;
 }
-function createHistory(context,{project,projects,appendDraft,localHistory,loadConversation,openAgent}){
+function createHistory(context,{project,projects,appendDraft,localHistory,loadConversation,openAgent,activity,sessions,terminals,showSession}){
   const ui=vscode.window,sources=new Map(),documents=new Map(),scheme='ucli-transcript';
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(scheme,{provideTextDocumentContent:uri=>documents.get(uri.path)||'This temporary transcript has been cleared.'}),
     vscode.workspace.onDidCloseTextDocument(doc=>{if(doc.uri.scheme===scheme)documents.delete(doc.uri.path);}),
@@ -106,6 +106,16 @@ function createHistory(context,{project,projects,appendDraft,localHistory,loadCo
     }
     return all.sort((a,b)=>String(b.at).localeCompare(String(a.at)));
   }
+  function matchLive(r){
+    if(!['claude','claude code'].includes(r.agent.toLowerCase()))return;
+    const lastByPane=new Map();
+    for(const e of activity.list()){
+      if(e.source==='Claude Code'&&e.projectId===r.projectId&&!lastByPane.has(e.paneId))lastByPane.set(e.paneId,e);
+    }
+    const matches=[...lastByPane.values()].filter(e=>e.sessionId===r.id&&terminals.has(e.paneId)&&
+      sessions.get(e.paneId)?.owned&&sessions.get(e.paneId).projectId===r.projectId);
+    return matches.length===1?matches[0].paneId:undefined;
+  }
   async function search(){
     const rows=list();
     const query=await ui.showInputBox({title:'Search session history',prompt:'Search saved UCLI prompts and '+sources.size+' selected files · names, date, folder, agent or text',placeHolder:'Leave blank to list sessions'});
@@ -126,14 +136,19 @@ function createHistory(context,{project,projects,appendDraft,localHistory,loadCo
     const {r,hit}=selected;
     if(r.local){await projects.select(r.projectId);if(project()?.id===r.projectId)await loadConversation(r.id);return;}
     const p=projects.list().find(p=>p.id===r.projectId);
-    if(!p||!sources.has(r.file))throw new Error('That source is no longer available.');
+    if(!p||!sources.get(r.file)?.rows.some(row=>row.messages===r.messages))throw new Error('That source is no longer available.');
     await projects.select(p.id);check(p);
     const header=[r.agent+' · '+r.id,r.folder,r.file,r.at,'Read only · account and live process unverified'].join('\n');
-    const action=await ui.showQuickPick([...(r.messages.length?[{label:'Open read-only transcript',id:'view'},{label:'Review matching message for handoff',id:'draft'}]:[]),
+    const live=matchLive(r);
+    const action=await ui.showQuickPick([...(live?[{label:'Show matching live Claude terminal',description:'Session ID matches · verify the account in the terminal',id:'live'}]:[]),...(r.messages.length?[{label:'Open read-only transcript',id:'view'},{label:'Review matching message for handoff',id:'draft'}]:[]),
       {label:'Open fresh native terminal…',description:'No history or text sent',id:'new'},{label:'View source details',id:'info'}],
       {title:'Exact resume unavailable · no verified account binding',placeHolder:literal(r.agent+' · '+r.id)});
     if(!action)return;
     check(p);
+    if(action.id==='live'){
+      if(!live||matchLive(r)!==live)throw new Error('The original session has changed. Search again.');
+      return showSession(live);
+    }
     if(action.id==='new')return openAgent();
     if(action.id==='draft'){
       const text=(hit||r.messages.at(-1)).text;
