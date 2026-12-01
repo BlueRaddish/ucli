@@ -87,7 +87,7 @@ def build():
                     ignore=shutil.ignore_patterns('tests'))
     (extension / 'docs').mkdir(exist_ok=True)
     shutil.copyfile(ROOT / 'docs/ide-roadmap.md', extension / 'docs/ide-roadmap.md')
-    for name in ('cmux-feature-candidates.md','ide-verification.md'):
+    for name in ('cmux-feature-candidates.md','ide-verification.md','ide-models.md','ide-assistant.md','ide-workflows.md','ide-preview.md'):
         shutil.copyfile(ROOT / 'docs' / name, extension / 'docs' / name)
     for name in ('LICENSE','LICENSING.md','THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(ROOT / name, extension / name)
@@ -115,11 +115,11 @@ def install():
     print(f'UCLI IDE {EXTENSION_VERSION} installed; existing windows can keep their current extension until reload.')
 
 
-def launch(folder, roadmap):
+def launch(folder, roadmap, preview=False):
     runtime = BUILD / 'vscodium/VSCodium.exe'
     if not runtime.is_file():
         raise RuntimeError('Run python tools/ide.py setup first.')
-    profile = BUILD / 'user-data'
+    profile = BUILD / ('preview-data' if preview else 'user-data')
     user = profile / 'User'
     user.mkdir(parents=True, exist_ok=True)
     settings = user / 'settings.json'
@@ -134,15 +134,18 @@ def launch(folder, roadmap):
     environment = os.environ.copy()
     if roadmap:
         environment['UCLI_IDE_OPEN_ROADMAP'] = '1'
-    command = [str(runtime), '--user-data-dir', str(profile), '--extensions-dir', str(BUILD/'extensions'),
+    extensions = BUILD / ('preview-extensions' if preview else 'extensions')
+    command = [str(runtime), '--user-data-dir', str(profile), '--extensions-dir', str(extensions),
                '--new-window', '--skip-welcome', '--skip-release-notes', str(Path(folder).resolve())]
+    if preview:
+        command.insert(1, '--extensionDevelopmentPath=' + str(BUILD/'extension-build'))
     subprocess.Popen(command, env=environment, creationflags=FLAGS, cwd=ROOT)
     print('Opened UCLI IDE with its own editor profile; existing editors are preserved.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['setup', 'build', 'install', 'launch', 'check'])
+    parser.add_argument('action', choices=['setup', 'build', 'install', 'launch', 'preview', 'check'])
     parser.add_argument('--folder', default=str(ROOT))
     parser.add_argument('--roadmap', action='store_true')
     args = parser.parse_args()
@@ -154,6 +157,9 @@ def main():
         build()
     elif args.action == 'install':
         install()
+    elif args.action == 'preview':
+        build()
+        launch(args.folder, args.roadmap, preview=True)
     elif args.action == 'launch':
         launch(args.folder, args.roadmap)
     else:

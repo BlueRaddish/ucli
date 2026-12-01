@@ -1,5 +1,9 @@
 # UCLI IDE
 
+**0.5.0 development preview** · Run `python tools/ide.py preview --roadmap` after the portable editor is set up. **Ctrl+Alt+Shift+T** opens All Tools. The preview has an isolated profile. See the [preview guide and deferred test list](../docs/ide-preview.md), [model route](../docs/ide-models.md), [local assistant](../docs/ide-assistant.md), [workflow board](../docs/ide-workflows.md) and [offline handoffs](../companion/README.md).
+
+## Stable 0.4.0 baseline
+
 The desktop foundation for the combined UCLI project. Uses the MIT-licensed
 Code-OSS editor through official VSCodium, with a small first-party extension.
 Older projects and the existing Go CLI remain intact as references.
@@ -9,7 +13,7 @@ its own upstream terms. See [the licensing page](../LICENSING.md). The VSIX reta
 the GPL text, prior MIT notice and third-party notices. The
 [ranked roadmap](../docs/ide-roadmap.md) includes all 24 [cmux candidates](../docs/cmux-feature-candidates.md). Version 0.4.0 adds workspace recovery, saved layouts, project commands and local prompt search.
 
-The owner explicitly deferred the old UCLI model integration. This build offers
+The owner explicitly deferred the old UCLI model integration. The stable build offers
 real file editing, CLI/Agent/Web editor panes, a chat-style prompt/draft workspace,
 native agent terminals and an inspector linking to terminals, Git changes and output/log files. Saved
 prompts are local user content; there are no simulated assistant responses.
@@ -113,7 +117,7 @@ node ide/extension/ucli-ide.js focus PROJECT_OR_PANE_ID
 node ide/extension/ucli-ide.js create agent PROJECT_ID
 ```
 
-Use `cli`, `agent` or `web` with `create`. Omitting a project ID chooses the current project. Agent opens a local draft and Web starts blank. This interface has no input injection, arbitrary shell execution or provider-send operation. Check the inventory after an interrupted response before repeating a create action.
+Use `cli`, `agent` or `web` with `create`. Omitting a project ID chooses the current project. Agent opens a local draft and Web starts blank. The 0.4.0 interface has no input injection, arbitrary shell execution or provider-send operation. Check the inventory after an interrupted response before repeating a create action.
 
 ## Verify
 

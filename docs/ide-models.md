@@ -23,7 +23,7 @@ Only one model action can be in progress per editor window. For a follow-up, ope
 ## Retention, interruption and recovery
 
 - Prompt and reply text are saved in local editor workspace state. Limit input to 96 KiB across all messages. The answer limit is 192 KiB. Up to 16 records are retained per project. The oldest eligible record is removed on a new attempt. Unknown outcomes remain protected until reviewed.
-- Agent can show the last six matching attempts. Unnamed drafts share the project's unsaved conversation key. The attempts picker also searches by prompt prefix, time, model, status or ID. Deleting a record leaves other follow-ups, open documents and editor Output logs intact. Avoid secrets.
+- Agent can show the last six matching attempts. A draft gets an identifier at first send and keeps that identifier when saved as a conversation. The attempts picker also searches by prompt prefix, time, model, status or ID. Deleting a record leaves other follow-ups, open documents and editor Output logs intact. Avoid secrets.
 - The extension records dispatch intent before the HTTP request and checkpoints partial answers while data arrives. Closing the window may lose recent uncheckpointed chunks. An interrupted attempt after dispatch becomes **unknown**. The extension never resubmits automatically.
 - **Stop listening** cancels a pending review or disconnects the selected stream. A disconnected stream gives no proof of server cancellation. The request also has a ten-minute deadline. Inspect Ollama and the retained transcript before marking an uncertain result reviewed. A matching new prompt then requires an explicit duplicate confirmation.
 

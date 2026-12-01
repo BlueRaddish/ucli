@@ -29,7 +29,23 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 - [x] Find saved conversations and agent terminals in the sidebar. Open a shell or explicitly launch a native agent, inspect the terminal and open Git changes or output files.
 - [x] Browse HTTP(S) sites and localhost with native navigation. Open CLI, Agent and Web together, reuse live panes and recreate closed panes.
 
-**Current limits.** Save prompt stores text locally. The IDE does not send that draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
+**0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
+
+## Development preview · 0.5.0
+
+See the [preview guide](ide-preview.md). Work below is implemented in source and awaits the combined acceptance pass. Unchecked boxes also cover capabilities beyond this first implementation.
+
+| Phase | Available for the combined pass | Still open |
+| --- | --- | --- |
+| 2 | Selected cly and native exports, transcript search, live terminal lookup, reviewed draft and output, event watch | Account-verified native resume, broader native adapters |
+| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Verified native replies and approvals, full attribution |
+| 4 | Local Ollama selector, review, streaming, attempt history, follow-up and stop | Subscription execution, paid API opt-in and full CLI parity |
+| 5 | Project presets, compatible effort and token choices, local recommendations | Account pools, quotas and provider failover |
+| 6 | Git worktrees, workflow map, ready commands, evidence gates and retry | Native teams and unattended execution |
+| 7 | Static HTML element picker, reviewed command and output tools | Live browser profiles, scoped browser actions and grants |
+| 8 | Windows speech capture, scoped gestures, recent takes, Promptify and read-aloud | Global gestures, device selection, realtime and phone microphones |
+| 9 | Local schedules, briefings, Markdown excerpts and explicit PARA publication | Remote scheduling, cross-host claims and delivery recovery |
+| 10 | SSH terminals, port forwarding, file transfer and Android development package | Paired devices, hosted workers, push notifications, signed release and physical device checks |
 
 ## 1. Find the agent that needs you
 

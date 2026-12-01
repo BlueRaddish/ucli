@@ -6,9 +6,11 @@
 
 [UCLI](https://github.com/BlueRaddish/ucli) is becoming a personal IDE for code, conversations and agent work. Continued development from the earlier CLI, RaddishHub, ParaDesk, Murmur, cly and msesh projects now belongs here; those projects and working installations remain preserved.
 
+**0.5.0 development preview** · [Open the preview](docs/ide-preview.md) with `python tools/ide.py preview --roadmap` on a prepared Windows checkout. **Ctrl+Alt+Shift+T** opens the tools picker. New work includes local model replies, Assistant, workflows, dictation, SSH and an [offline phone companion](companion/README.md). Runtime acceptance is pending.
+
 UCLI IDE 0.4.0 adds workspace recovery, saved layouts, project commands and local prompt search. Press **Ctrl+Alt+Shift+U** to open the workspace or **Ctrl+Alt+Shift+F** to find a saved prompt. The IDE also includes a Projects sidebar, an activity inbox, live shell output and opt-in local pane control. Use **Ctrl+Alt+Shift+I** to jump to the next unread item. The [IDE guide](ide/README.md) explains tracked commands, optional Claude Code hooks and the local CLI.
 
-The IDE uses the open-source Code-OSS editor through VSCodium, with CLI, Agent and Web panes and a reusable three-pane layout. The owner deferred the old CLI model integration: this build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [ranked project roadmap](docs/ide-roadmap.md).
+The IDE uses the open-source Code-OSS editor through VSCodium, with CLI, Agent and Web panes and a reusable three-pane layout. The owner deferred the old CLI model integration: the stable 0.4.0 build saves prompts/drafts locally and opens native agent terminals directly. Model connections, the assistant, voice, memory, scheduling and cloud work follow the [ranked project roadmap](docs/ide-roadmap.md).
 
 ## IDE quick start
 
