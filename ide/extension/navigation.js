@@ -2,7 +2,7 @@
 
 // Use the same stable IDs as the project switcher and local control bridge.
 // Quick Pick keeps keyboard selection native and never opens on preview.
-const kinds = {cli: 'CLI', agent: 'Agent', web: 'Web'};
+const kinds = {cli: 'CLI', agent: 'Agent', web: 'Web', browser:'Isolated browser'};
 const clean = text => String(text || '').replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim();
 const literal = text => clean(text).replaceAll('$(', '\\$(');
 

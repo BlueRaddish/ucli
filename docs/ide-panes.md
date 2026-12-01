@@ -86,3 +86,19 @@ only when the exact live object is known. Explicitly offer a fresh shell otherwi
 A saved layout never executes a command. Project launchers separately preview
 the command, source and working directory before execution. Keep missing paths
 and unavailable targets recoverable without dropping the rest of a layout.
+
+## 0.6 workspace and browser plan
+
+Keep the selected checkout and pending attention visible above the primary
+CLI, Agent and Web choices. Put management links below those choices. Keep
+keyboard order consistent with reading order. Give each pane a single clear
+launch button and let narrow windows scroll vertically without clipping actions.
+In Agent, separate draft saving from a reviewed model request and preserve
+reading position and expanded prompts during updates.
+
+For isolated browsing, show the profile, current page, capture time and an
+explicit refresh. Render the page as an inert image with an accessible element
+list. Require fresh confirmation for each local program request. Reject stale
+page or project selections. Closing the pane ends control of that profile.
+Verify narrow and wide views, keyboard access, failure messages, stale action
+rejection and profile isolation using disposable pages.

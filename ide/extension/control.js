@@ -12,7 +12,7 @@ const REQUEST_LIMIT = 4096, RESPONSE_LIMIT = 1024 * 1024;
 const random = () => crypto.randomBytes(32).toString('hex');
 const isHex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const validId = id => typeof id === 'string' && /^[^\s\x00-\x1f\x7f]{1,256}$/u.test(id);
-const usage = 'Usage: node ucli-ide.js --session <file> list | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | draft <agentId> <requestId> <text>';
+const usage = 'Usage: node ucli-ide.js --session <file> list | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | page <browserId> | click <browserId> <snapshot> <index> | fill <browserId> <snapshot> <index> <text> | navigate <browserId> <snapshot> <url> | draft <agentId> <requestId> <text>';
 
 function parse(args) {
   if (Array.isArray(args)) {
@@ -22,7 +22,16 @@ function parse(args) {
         /^[a-zA-Z0-9_-]{12,96}$/.test(projectId) && typeof args[3] === 'string' &&
         args[3].trim() && Buffer.byteLength(args[3]) <= 2048 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(args[3]))
       return {action,id:target,requestId:projectId,text:args[3]};
-    if (['inspect', 'focus', 'events','output'].includes(action) && args.length === 2 && validId(target)) return {action, id:target};
+    if (['click','fill','navigate'].includes(action) && validId(target) &&
+        typeof projectId==='string' && /^[a-f0-9-]{36}$/.test(projectId) &&
+        args.length===(action==='fill'?5:4)){
+      const index=action==='navigate'?undefined:Number(args[3]);
+      const text=action==='click'?'':args.at(-1);
+      if((action==='navigate'||(typeof args[3]==='string'&&/^\d{1,2}$/.test(args[3])&&index<65)) &&
+        typeof text==='string'&&text.length<=512&&!/[\x00-\x1f\x7f]/.test(text))
+        return {action,id:target,token:projectId,index,text};
+    }
+    if (['inspect', 'focus', 'events','output','page'].includes(action) && args.length === 2 && validId(target)) return {action, id:target};
     if (action === 'create' && ['cli', 'agent', 'web'].includes(target)) {
       if (args.length === 2) return {action, kind:target};
       if (args.length === 3 && validId(projectId)) return {action, kind:target, projectId};
@@ -205,7 +214,7 @@ async function request(file, args) {
   parse(args);
   const {id, token} = readDescriptor(file);
   const socket = net.createConnection(endpoint(id));
-  guard(socket, ['draft','output'].includes(args[0]) ? 62000 : 12000);
+  guard(socket, ['draft','output','click','fill','navigate','page'].includes(args[0]) ? 62000 : 12000);
   try {
     const challenge = await readLine(socket, 65);
     if (!isHex(challenge)) throw new Error('Invalid session challenge.');
@@ -221,4 +230,4 @@ async function request(file, args) {
   }
 }
 
-module.exports = {createControl, request, usage};
+module.exports = {parse, createControl, request, usage};
