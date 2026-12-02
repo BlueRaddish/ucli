@@ -1,0 +1,75 @@
+'use strict';
+
+module.exports=(nonce,source,asset)=>`<!doctype html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${source}; script-src 'nonce-${nonce}'">
+<link rel="stylesheet" href="${asset('workbench.css')}">
+<link rel="stylesheet" href="${asset('voice.css')}">
+</head><body data-view="voice">
+<main id="voice">
+  <div class="top">
+    <div><span class="eyebrow">WINDOWS · LOCAL SPEECH</span><h1>Voice</h1></div>
+    <span id="project"></span>
+  </div>
+  <div class="source">
+    <button id="input" title="Choose a connected microphone or headset">Windows default microphone</button>
+    <button id="import" title="Transcribe a transferred phone recording or local WAV file">Import WAV…</button>
+  </div>
+  <div id="bar">
+    <div class="controls">
+      <button id="mic" class="primary"><svg aria-hidden="true" viewBox="0 0 18 18"><rect x="6" y="1" width="6" height="10" rx="3"/><path d="M3 8a6 6 0 0 0 12 0M9 14v3M6 17h6"/></svg>Record</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="cancel" class="quiet" disabled>Cancel</button>
+      <span id="timer" aria-hidden="true">0:00</span>
+    </div>
+    <div class="status"><i aria-hidden="true"></i><span role="status">Microphone off</span></div>
+  </div>
+  <div class="strip">
+    <label for="destination">Destination</label>
+    <select id="destination">
+      <option value="review">Transcript</option>
+      <option value="draft">Agent draft</option>
+      <option value="assistant">Assistant</option>
+    </select>
+    <button id="keys" class="quiet" aria-pressed="false">Ctrl + Win off</button>
+  </div>
+  <p id="commands" hidden>Try “what needs me”, “open reminders”, “open notes”, “show schedules”, “open inbox” or “open agent”. Review each command before it opens.</p>
+  <div class="editor">
+    <textarea placeholder="Speak, import a recording or type here…" maxlength="32000" aria-label="Editable transcript"></textarea>
+    <div class="controls">
+      <button id="retry" class="quiet" disabled>Retry audio</button>
+      <button id="clear" class="quiet">Clear</button>
+      <span id="count">0 characters</span>
+    </div>
+  </div>
+  <div class="controls output">
+    <button id="use" class="primary" disabled>Save take</button>
+    <button id="promptify" disabled>Promptify…</button>
+    <button id="keep" hidden>Save take</button>
+    <button id="recent">Recent takes</button>
+  </div>
+  <section hidden id="proposal">
+    <h2>Proposed rewrite</h2>
+    <p id="warning"></p>
+    <textarea aria-label="Proposed rewrite" maxlength="32000"></textarea>
+    <button id="accept">Use rewrite</button> <button id="discard">Dismiss</button>
+  </section>
+  <div class="controls secondary">
+    <button id="read" disabled>Read aloud</button>
+    <button id="reply">Read latest reply…</button>
+    <button id="alert" hidden>Read alert…</button>
+    <button id="mute" aria-pressed="false">Mute speech</button>
+    <button id="vocabulary">Vocabulary…</button>
+  </div>
+  <details>
+    <summary>Shortcuts, phones and privacy</summary>
+    <p>Hold Space on the page background for 300 ms and wait for Listening. Release to transcribe, or double-tap to start and stop. Triple-tap returns to the transcript or toggles Assistant recording. Escape cancels.</p>
+    <p>Ctrl + Win is optional and stays active outside UCLI until disabled or this tab closes. Other input can cancel a hold. Do not use it alongside another app listening for the same shortcut.</p>
+    <p>Transfer a phone recording as uncompressed 16-bit PCM WAV, mono or stereo, 8–48 kHz. You can also choose a phone or headset already connected as a Windows input. Each recording can last up to five minutes.</p>
+    <p>Speech runs locally after recording. The latest audio is kept in memory for retry until you clear it, replace it or close this tab. Saved text takes stay here until the tab closes. Project vocabulary persists. Promptify uses a separately confirmed model request.</p>
+  </details>
+</main>
+<script nonce="${nonce}" src="${asset('voice.js')}"></script>
+</body></html>`;

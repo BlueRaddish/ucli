@@ -1,0 +1,270 @@
+'use strict';
+// Trusted static helper programs. Device references and user content travel
+// through standard input. Never interpolate recognized text into a command.
+const header=String.raw`
+$ErrorActionPreference='Stop'
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+`;
+const speech=header+String.raw`
+Add-Type -AssemblyName System.Speech
+`;
+const speak=speech+String.raw`
+$gate=[Threading.Mutex]::new($false,'Local\UCLI-Voice-Audio')
+try { $ok=$gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ok=$true }
+if(!$ok){ [Console]::WriteLine('BUSY');exit 2 }
+try {
+  $synth=[System.Speech.Synthesis.SpeechSynthesizer]::new()
+  try { $synth.Speak([Console]::In.ReadToEnd()) } finally { $synth.Dispose() }
+} finally { $gate.ReleaseMutex(); $gate.Dispose() }
+`;
+const transcribe=speech+String.raw`
+$stream=[IO.MemoryStream]::new()
+$r=[System.Speech.Recognition.SpeechRecognitionEngine]::new()
+try {
+  [Console]::OpenStandardInput().CopyTo($stream)
+  $stream.Position=0
+  $r.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+  $r.SetInputToWaveStream($stream)
+  $null=Register-ObjectEvent -InputObject $r -EventName SpeechRecognized -SourceIdentifier phrase
+  $null=Register-ObjectEvent -InputObject $r -EventName RecognizeCompleted -SourceIdentifier done
+  $r.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+  $complete=$false
+  while(!$complete){
+    $null=Wait-Event -Timeout 1
+    foreach($eventRow in @(Get-Event)){
+      if($eventRow.SourceIdentifier -eq 'phrase'){
+        $bytes=[Text.Encoding]::UTF8.GetBytes($eventRow.SourceEventArgs.Result.Text)
+        [Console]::WriteLine('TEXT '+[Convert]::ToBase64String($bytes))
+      }
+      if($eventRow.SourceIdentifier -eq 'done'){
+        if($eventRow.SourceEventArgs.Error){throw 'Speech recognition failed.'}
+        $complete=$true
+      }
+      Remove-Event -EventIdentifier $eventRow.EventIdentifier
+    }
+  }
+} finally { $r.Dispose();$stream.Dispose() }
+`;
+
+// WinMM offers a separate input path for a specific microphone without
+// changing Windows' system-wide defaults. Audio never goes to a temp file.
+const waveSource=String.raw`
+using System;
+using System.Text;
+using System.Threading;
+using System.Runtime.InteropServices;
+public static class UcliCapture {
+  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+  struct Caps {
+    public ushort vendor, product;
+    public uint version;
+    [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string name;
+    public uint formats;
+    public ushort channels, reserved;
+  }
+  [StructLayout(LayoutKind.Sequential,Pack=2)]
+  struct Format {
+    public ushort tag,channels;
+    public uint rate, bytes;
+    public ushort align,bits,extra;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct Header {
+    public IntPtr data;
+    public uint size, recorded;
+    public UIntPtr user;
+    public uint flags, loops;
+    public IntPtr next;
+    public UIntPtr reserved;
+  }
+  [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+  [DllImport("winmm.dll")] static extern uint waveInGetDevCapsW(UIntPtr index,out Caps caps,uint size);
+  [DllImport("winmm.dll")] static extern uint waveInOpen(out IntPtr handle,uint index,ref Format fmt,IntPtr callback,IntPtr user,uint flags);
+  [DllImport("winmm.dll")] static extern uint waveInPrepareHeader(IntPtr handle,IntPtr header,uint size);
+  [DllImport("winmm.dll")] static extern uint waveInAddBuffer(IntPtr handle,IntPtr header,uint size);
+  [DllImport("winmm.dll")] static extern uint waveInStart(IntPtr handle);
+  [DllImport("winmm.dll")] static extern uint waveInReset(IntPtr handle);
+  [DllImport("winmm.dll")] static extern uint waveInUnprepareHeader(IntPtr handle,IntPtr header,uint size);
+  [DllImport("winmm.dll")] static extern uint waveInClose(IntPtr handle);
+
+  static readonly uint headerSize=(uint)Marshal.SizeOf(typeof(Header));
+  static volatile bool stopping;
+  static string Device(uint index){
+    Caps caps;
+    if(waveInGetDevCapsW((UIntPtr)index,out caps,(uint)Marshal.SizeOf(typeof(Caps)))!=0)return null;
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(caps.name));
+  }
+  public static void List(){
+    uint count=waveInGetNumDevs();
+    for(uint i=0;i<count;i++){
+      string token=Device(i);
+      if(token!=null)Console.WriteLine("INPUT "+i+" "+token);
+    }
+  }
+  static void Check(uint code){
+    if(code!=0)throw new InvalidOperationException("Input device unavailable.");
+  }
+  static bool Write(IntPtr address){
+    Header header=(Header)Marshal.PtrToStructure(address,typeof(Header));
+    if((header.flags&1)==0)return false;
+    if(header.recorded>0 && header.recorded<=header.size){
+      byte[] pcm=new byte[header.recorded];
+      Marshal.Copy(header.data,pcm,0,pcm.Length);
+      Console.WriteLine("PCM "+Convert.ToBase64String(pcm));
+    }
+    return true;
+  }
+  public static void Start(){
+    string request=Console.ReadLine();
+    if(request==null)return;
+    uint index=UInt32.MaxValue;
+    if(request!="default"){
+      string[] parts=request.Split(' ');
+      if(parts.Length!=2 || !UInt32.TryParse(parts[0],out index) ||
+          index>=waveInGetNumDevs() || parts[1]!=Device(index)){
+        Console.WriteLine("MISSING");return;
+      }
+    }
+    using(var gate=new Mutex(false,@"Local\UCLI-Voice-Audio")){
+      bool owned;
+      try{owned=gate.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
+      if(!owned){Console.WriteLine("BUSY");return;}
+      try{Capture(index);}finally{gate.ReleaseMutex();}
+    }
+  }
+  static void Capture(uint index){
+    var watch=new System.Diagnostics.Stopwatch();
+    var fmt=new Format{tag=1,channels=1,rate=16000,bytes=32000,align=2,bits=16};
+    var buffers=new IntPtr[10];
+    var headers=new IntPtr[10];
+    int prepared=0;
+    IntPtr handle;
+    Check(waveInOpen(out handle,index,ref fmt,IntPtr.Zero,IntPtr.Zero,0));
+    try {
+      for(int i=0;i<headers.Length;i++){
+        buffers[i]=Marshal.AllocHGlobal(3200);
+        headers[i]=Marshal.AllocHGlobal((int)headerSize);
+        Marshal.StructureToPtr(new Header{data=buffers[i],size=3200},headers[i],false);
+        Check(waveInPrepareHeader(handle,headers[i],headerSize));
+        prepared++;
+        Check(waveInAddBuffer(handle,headers[i],headerSize));
+      }
+      new Thread(new ThreadStart(delegate{try{Console.ReadLine();}finally{stopping=true;}})){IsBackground=true}.Start();
+      if(stopping)return;
+      Check(waveInStart(handle));
+      watch.Start();
+      Console.WriteLine("READY");
+      int cursor=0;
+      long received=0;
+      while(!stopping && watch.ElapsedMilliseconds<299900){
+        if(Write(headers[cursor])){
+          received=watch.ElapsedMilliseconds;
+          Check(waveInAddBuffer(handle,headers[cursor],headerSize));
+          cursor=(cursor+1)%headers.Length;
+        }else{
+          if(watch.ElapsedMilliseconds-received>3500)throw new InvalidOperationException("Device stopped.");
+          Thread.Sleep(20);
+        }
+      }
+      Check(waveInReset(handle));
+      for(int k=0;k<headers.Length;k++)Write(headers[(cursor+k)%headers.Length]);
+    } finally {
+      waveInReset(handle);
+      for(int i=0;i<prepared;i++)waveInUnprepareHeader(handle,headers[i],headerSize);
+      waveInClose(handle);
+      foreach(IntPtr address in headers)if(address!=IntPtr.Zero)Marshal.FreeHGlobal(address);
+      foreach(IntPtr address in buffers)if(address!=IntPtr.Zero)Marshal.FreeHGlobal(address);
+    }
+  }
+}
+`;
+const wave=header+"Add-Type -TypeDefinition @'\n"+waveSource+"\n'@\n";
+const inputs=wave+'[UcliCapture]::List()';
+const capture=wave+'[UcliCapture]::Start()';
+
+
+// Sample only Ctrl, Windows, Shift and Alt. An aggregate last-input timestamp
+// cancels the chord when extra input arrives. No hooks, key codes, character
+// data, foreground window metadata or desktop input injection are needed.
+const gestureSource=String.raw`
+using System;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+public static class UcliGesture {
+  [StructLayout(LayoutKind.Sequential)]
+  struct LastInput { public uint size,time; }
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+  static bool Held(int key){return (GetAsyncKeyState(key)&0x8000)!=0;}
+  static volatile bool closing;
+  static volatile string display="idle";
+  static void Read(){
+    try{
+      string line;
+      while((line=Console.ReadLine())!=null){
+        if(line=="close")break;
+        if(line=="idle"||line=="pending"||line=="listening")display=line;
+      }
+    }finally{closing=true;}
+  }
+  public static void Start(){
+    using(var gate=new Mutex(false,@"Local\UCLI-Voice-Gestures")){
+      bool owned;
+      try{owned=gate.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
+      if(!owned){Console.WriteLine("BUSY");return;}
+      try{Watch();}finally{gate.ReleaseMutex();}
+    }
+  }
+  static void Watch(){
+    new Thread(Read){IsBackground=true}.Start();
+    using(var tray=new NotifyIcon())
+    using(var menu=new ContextMenuStrip())
+    using(var timer=new System.Windows.Forms.Timer()){
+      menu.Items.Add("Stop and disable UCLI voice",null,delegate{closing=true;});
+      tray.ContextMenuStrip=menu;
+      tray.Icon=SystemIcons.Application;
+      tray.Text="UCLI Voice · Ctrl + Win enabled";
+      tray.Visible=true;
+      string previousDisplay="idle";
+      var input=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
+      bool initialized=false,priorDown=false,blocked=true,priorCtrl=false,priorWin=false;
+      timer.Interval=15;
+      timer.Tick+=delegate{
+        if(closing){Application.ExitThread();return;}
+        if(display!=previousDisplay){
+          previousDisplay=display;
+          tray.Icon=display=="listening"?SystemIcons.Information:
+            display=="pending"?SystemIcons.Warning:SystemIcons.Application;
+          tray.Text=display=="listening"?"UCLI Voice · Listening":
+            display=="pending"?"UCLI Voice · Waiting":"UCLI Voice · Ctrl + Win enabled";
+        }
+        bool ctrl=Held(0x11), win=Held(0x5B)||Held(0x5C);
+        bool down=ctrl&&win;
+        uint before=input.time;
+        if(!GetLastInputInfo(ref input)){Application.ExitThread();return;}
+        bool extra=Held(0x10)||Held(0x12)||
+          (initialized&&before!=input.time&&ctrl==priorCtrl&&win==priorWin);
+        if(initialized&&!blocked){
+          if(extra && (priorDown||down)){
+            Console.WriteLine("invalid");blocked=true;
+          }else if(down!=priorDown){
+            Console.WriteLine(down?"down":"up");
+          }
+        }
+        if(!ctrl&&!win)blocked=false;
+        initialized=true;priorDown=down;priorCtrl=ctrl;priorWin=win;
+      };
+      timer.Start();
+      Console.WriteLine("READY");
+      Application.Run();
+      tray.Visible=false;
+    }
+  }
+}
+`;
+const hotkeys=header+"Add-Type -TypeDefinition @'\n"+gestureSource+
+  "\n'@ -ReferencedAssemblies 'System.Drawing','System.Windows.Forms'\n[UcliGesture]::Start()";
+module.exports={inputs,capture,transcribe,speak,hotkeys,waveSource,gestureSource};

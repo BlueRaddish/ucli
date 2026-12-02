@@ -1,1 +1,49 @@
-#voice{max-width:680px;margin:6vh auto;padding:22px}#voice textarea{display:block;min-height:200px;margin-top:28px;border:1px solid var(--vscode-panel-border);border-radius:6px}#voice textarea:focus-visible{outline:1px solid var(--vscode-focusBorder)}[role=status]{display:inline-block;padding:8px;font-size:12px;transition:color 240ms ease}.listening [role=status]{color:var(--vscode-charts-green)}#voice .hints{margin-top:14px}@media(prefers-reduced-motion:reduce){[role=status]{transition:none}}
+#voice{width:min(100%,760px);margin:0 auto;padding:clamp(16px,4vw,38px);overflow-wrap:anywhere}
+#voice button,#voice select{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#voice [hidden]{display:none}
+#voice h1{margin:7px 0 0;font-size:28px}
+.top,.strip,.source,.controls,.status{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.top{justify-content:space-between;gap:12px 24px;margin-bottom:26px}
+#project{color:var(--vscode-descriptionForeground);max-width:60%}
+.source{justify-content:space-between}
+#input{flex:1 1 190px;text-align:left;background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border-color:var(--vscode-dropdown-border,var(--vscode-panel-border));padding:9px 12px}
+#bar{padding:18px 0 14px;border-bottom:1px solid var(--vscode-panel-border)}
+#mic{display:inline-flex;align-items:center;gap:7px;padding-block:9px}
+#mic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4}
+#timer,#count{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px;color:var(--vscode-descriptionForeground)}
+#timer{font-size:16px}
+.status{font-size:12px;padding-top:12px;flex-wrap:nowrap}
+.status i{width:9px;height:9px;border-radius:50%;flex:none;background:var(--vscode-disabledForeground,var(--vscode-descriptionForeground));transition:background-color 240ms ease}
+[data-stage=pending] .status i,[data-stage=capture] .status i{background:var(--vscode-charts-orange)}
+[data-stage=listening] .status i{background:var(--vscode-charts-green)}
+[data-stage=transcribe] .status i,[data-stage=speak] .status i{background:var(--vscode-charts-blue)}
+[data-stage=listening] #stop{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+.strip{margin:14px 0 12px}
+.strip label{font-size:12px}
+#keys{margin-left:auto}
+#voice button[aria-pressed=true]{border-color:var(--vscode-focusBorder);color:var(--vscode-foreground)}
+#voice .editor,#proposal textarea{border:1px solid var(--vscode-input-border,var(--vscode-panel-border));border-radius:8px;background:var(--vscode-input-background)}
+#voice textarea{min-height:170px;max-height:62vh;font-size:14px;line-height:1.65;color:var(--vscode-input-foreground)}
+#voice .editor:focus-within,#voice textarea:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
+#voice .editor textarea:focus-visible{outline:none}
+.editor .controls{padding:4px 10px 9px;font-size:12px}
+#voice .editor button,#count{color:var(--vscode-input-foreground)}
+.output{margin:12px 0 24px}
+.secondary{padding:16px 0;border-block:1px solid var(--vscode-panel-border)}
+#proposal{padding-block:8px 22px}
+#proposal h2{font-size:17px;font-weight:500;margin:0}
+#proposal textarea{margin-bottom:12px}
+details{margin-top:18px;font-size:12px;line-height:1.6}
+summary{cursor:pointer}
+summary:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
+@media(max-width:410px){
+  #voice .top{margin-bottom:16px}
+  #project{max-width:100%}
+  #voice .primary{padding-inline:12px}
+  #voice .controls{gap:6px}
+  #keys{margin-left:0}
+  #voice textarea{min-height:150px;padding:12px}
+  #timer{font-size:13px}
+  #count{font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.status i{transition:none}}
