@@ -1,0 +1,274 @@
+'use strict';
+const vscode=require('vscode');
+const path=require('node:path');
+const fs=require('node:fs/promises');
+const {randomUUID}=require('node:crypto');
+const {spawn}=require('node:child_process');
+const {configure,heartbeat,owner,HOUR,DAY}=require('./devices-worker');
+const {localTime,parseTime}=require('./assistant-store');
+const ui=vscode.window;
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const label=s=>String(s).replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(','\\$(');
+const say=msg=>{void ui.showInformationMessage(msg);};
+const title=p=>'Devices · '+p.name;
+function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()=>{}}){
+  const storage=context.storageUri;
+  let busy=false,view;
+  function ensure(p){
+    if(!p||!/^project-[a-f0-9]{24}$/.test(p.id)||project()?.id!==p.id||project().path!==p.path||
+       !vscode.workspace.isTrusted||vscode.env.remoteName||storage?.scheme!=='file'||storage.authority||storage.fsPath.startsWith('\\\\'))
+      throw new Error('Choose the intended trusted local project in a saved workspace.');
+  }
+  function root(p){ensure(p);return path.join(storage.fsPath,'devices-v1',p.id);}
+  function call(p,info,action,args={}){
+    return owner(root(p),p.id,info.lease,{...args,action});
+  }
+  async function confirm(p,message,details,ok){
+    ensure(p);
+    const result=await ui.showWarningMessage(message,{modal:true,detail:details.join('\n\n')},ok);
+    ensure(p);
+    return result===ok;
+  }
+  async function start(p){
+    const [uri]=await ui.showOpenDialog({canSelectFiles:true,canSelectFolders:false,canSelectMany:false,
+      title:'Choose the installed Node.js 20.10 or newer executable',openLabel:'Review local worker'});
+    if(!uri)return;
+    if(uri.scheme!=='file'||uri.authority)throw new Error('Choose a local Node executable.');
+    const node=await fs.realpath(uri.fsPath),folder=root(p),script=path.join(__dirname,'devices-worker.js');
+    if(path.basename(node).toLowerCase()!==(process.platform==='win32'?'node.exe':'node')||
+       !path.isAbsolute(node)||node.startsWith('\\\\')||script.startsWith('\\\\'))
+      throw new Error('Choose an installed local Node executable you trust.');
+    if(!await confirm(p,'Start a 24-hour device service?',[
+      p.path,'A separate process will listen on 127.0.0.1, including after you close the editor. Use Devices to stop it.',
+      'Only approved browser tabs may see previously shared updates and device schedules or request changes. Existing schedules resume. No source folder, shell or model access is provided by the service.',
+      'Messages and receipts stay in plain text in this profile. Keep the folder private.',folder,node,script],'Start service'))return;
+    const cfg=await configure(folder,p.id,p.name);
+    const prior=await heartbeat(folder,p.id);
+    if(prior?.online)throw new Error('Already running. Reopen Devices.');
+    ensure(p);
+    const env={};
+    for(const k of ['SystemRoot','WINDIR','TEMP','TMP','LANG','TZ'])if(process.env[k])env[k]=process.env[k];
+    const lease=randomUUID();
+    const child=spawn(node,[script,folder,p.id,lease],{env,windowsHide:true,cwd:folder,detached:true,shell:false,stdio:'ignore'});
+    await new Promise((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('spawn',()=>{child.unref();resolve();});
+    });
+    for(let i=0;i<40;i++){
+      await wait(150);
+      const state=await heartbeat(folder,p.id);
+      if(state?.online&&state.lease===lease&&state.pid===child.pid&&state.port===cfg.port){
+        if(project()?.id!==p.id||!vscode.workspace.isTrusted){
+          await owner(folder,p.id,lease,{action:'stop'});
+          return;
+        }
+        return state;
+      }
+      if(child.exitCode!==null)break;
+    }
+    throw new Error('No matching worker receipt. Check the Node version and local port '+cfg.port+' before retrying. Reopen Devices to inspect status.');
+  }
+  async function stop(p,info){
+    if(!await confirm(p,'Stop the device service?',[p.path,'All paired tabs will lose access. Stored updates, requests and schedules remain. Missed reminders will catch up on restart.'],'Stop service'))return;
+    await call(p,info,'stop');
+    for(let i=0;i<20;i++){
+      const now=await heartbeat(root(p),p.id);
+      if(now?.lease===info.lease&&!now.running){view=undefined;say('Device service stopped.');return;}
+      await wait(150);
+    }
+    throw new Error('Stop requested. No matching exit receipt yet. Check Devices.');
+  }
+  async function approve(p,info,data){
+    const row=data.waiting;
+    if(!row)throw new Error('No pending device. Submit the code in the browser before reviewing.');
+    const ok=await confirm(p,'Pair “'+label(row.name)+'”?',[
+      'Check these characters on the requesting device · '+row.check,
+      p.path,data.entries.length+' shared updates · '+data.jobs.length+' device schedules',
+      'This tab can see existing and future shared content, mark it read, and submit text or reminder requests. Requests require editor review. Access ends on revocation or service exit.'],'Pair this tab');
+    await call(p,info,ok?'approve':'decline',{id:row.id});
+    say(ok?'Device paired. Only reviewed updates will be shared.':'Pairing declined.');
+  }
+  async function pair(p,info,data){
+    if(data.waiting)return approve(p,info,data);
+    const {pin,until}=await call(p,info,'invite');
+    const url='http://127.0.0.1:'+info.port+'/';
+    const next=await ui.showInformationMessage('Open '+url+' on the device',{modal:true,detail:[
+      'Pairing code · '+pin,'Expires '+new Date(until).toLocaleTimeString()+' · Use once.',
+      'Use this computer or a trusted private forward to the same loopback port. Never expose the port to your network.',
+      'Enter the code in the browser, then choose Review request. You can also return to Devices later.'].join('\n\n')},'Review request');
+    if(next==='Review request')return approve(p,info,await call(p,info,'status'));
+  }
+  async function revoke(p,info,data){
+    if(!data.devices.length)return say('No paired devices.');
+    const choice=await ui.showQuickPick(data.devices.map(d=>({label:label(d.name),id:d.id,description:d.id.slice(0,8),
+      detail:'Approved '+localTime(d.at)+' · '+(d.last?'Last contact '+localTime(d.last):'No sync yet')})),
+      {title:'Revoke a tab · '+p.name});
+    if(!choice)return;
+    if(!await confirm(p,'Revoke “'+choice.label+'”?',[choice.id,'Future requests will be rejected. Previously viewed or copied content cannot be withdrawn.'],'Revoke'))return;
+    await call(p,info,'revoke',{id:choice.id});
+    say('Device access revoked.');
+  }
+  async function publish(p,info){
+    const events=activity.list().filter(e=>e.projectId===p.id).slice(0,50);
+    const menu=[{label:'Write a short update…',type:'write'}];
+    if(snapshot?.().draft?.trim()&&snapshot().draft.length<=4096)
+      menu.push({label:'Share a copy of the current draft…',type:'draft'});
+    menu.push(...events.map(event=>({label:label(event.title),description:label(event.source),detail:localTime(event.at),event})));
+    const selected=await ui.showQuickPick(menu,{title:'Share an update · '+p.name,placeHolder:'Review the full text before sharing'});
+    if(!selected)return;
+    ensure(p);
+    let headline,body;
+    if(selected.type==='write'){
+      headline=await ui.showInputBox({title:'Update title',validateInput:s=>s.trim()&&s.length<=180?undefined:'Enter 1–180 characters.'});
+      if(!headline)return;
+      body=await ui.showInputBox({title:'Update text',prompt:'Visible to every paired tab. Keep credentials out.',
+        validateInput:s=>s.trim()&&s.length<=4096?undefined:'Enter 1–4,096 characters.'});
+      if(!body)return;
+    }else if(selected.type==='draft'){
+      headline='Agent draft';body=snapshot().draft;
+    }else{
+      const e=selected.event;
+      headline=e.title.slice(0,180);
+      body=[e.source+' · '+e.state,localTime(e.at),e.detail].filter(Boolean).join('\n');
+    }
+    if(!await confirm(p,'Share with current and future paired tabs?',[p.path,headline,body,
+      'Stored locally until removed or replaced by newer updates. No live feed of project activity is shared.'],'Share update'))return;
+    await call(p,info,'publish',{title:headline,body});
+    say('Added to the device inbox.');
+  }
+  async function updates(p,info,data){
+    const choice=await ui.showQuickPick(data.entries.map(row=>({label:label(row.title),description:row.read?'Read':'Unread',detail:localTime(row.at),row})),
+      {title:'Shared updates · '+p.name,placeHolder:'Inspect a shared copy or remove it from future syncs'});
+    if(!choice)return;
+    const {row}=choice;
+    if(await confirm(p,'Remove this shared copy?',[row.title,row.body,'Previously seen copies and any summary text on other devices cannot be erased.'],'Remove update'))
+      await call(p,info,'withdraw',{id:row.id});
+  }
+  async function schedules(p,info,data){
+    const rows=data.jobs.map(job=>({label:label(job.text),description:job.paused?'Paused':job.due?localTime(job.due):'Complete',
+      detail:[job.kind,job.every?'Every '+job.every/HOUR+' h':'Once',job.last?'Last recorded '+localTime(job.last.at):'No receipt'].join(' · '),job}));
+    const picked=await ui.showQuickPick([{label:'New reminder…',kindName:'reminder'},{label:'New inbox summary…',kindName:'digest'},...rows],
+      {title:'Device schedules · '+p.name,placeHolder:'Local worker · Expires '+localTime(info.until)});
+    if(!picked)return;
+    if(picked.job){
+      const job=picked.job;
+      const actions=[{label:'Remove schedule',action:'remove'}];
+      if(job.due)actions.unshift({label:job.paused?'Resume':'Pause',action:job.paused?'resume':'pause'});
+      const choice=await ui.showQuickPick(actions,{title:label(job.text)});
+      if(!choice||!await confirm(p,choice.label+'?',[job.text,p.path,'Previous deliveries stay in the shared inbox.'],choice.label))return;
+      await call(p,info,choice.action,{id:job.id});
+      return;
+    }
+    const kind=picked.kindName;
+    const text=await ui.showInputBox({title:'Message for paired tabs',value:kind==='digest'?'Unread project updates':'',
+      validateInput:s=>s.trim()&&s.length<=480?undefined:'Enter 1–480 characters.'});
+    if(!text)return;
+    const date=await ui.showInputBox({title:'First delivery · local time',value:localTime(Date.now()+3600000),
+      prompt:'YYYY-MM-DD HH:MM · within 30 days',validateInput:s=>{
+        const ms=parseTime(s);
+        return ms>Date.now()&&ms<=Date.now()+30*DAY?undefined:'Choose a time within 30 days.';
+      }});
+    if(!date)return;
+    const cycle=await ui.showQuickPick([{label:'Once',every:0},{label:'Every hour',every:HOUR},{label:'Every 24 hours',every:DAY}],
+      {title:'Delivery interval',placeHolder:'Starts only while the worker runs. A restart combines missed intervals.'});
+    if(!cycle)return;
+    if(!await confirm(p,'Schedule this shared message?',[p.path,text,date+' · '+cycle.label,
+      kind==='digest'?'Adds the number and titles of unread shared updates. No model request.':'Publishes a reminder to every paired tab.',
+      'Worker stops at '+localTime(info.until)+'. Restart it to resume.'],'Schedule'))return;
+    await call(p,info,'create',{kind,text,due:parseTime(date),every:cycle.every});
+    say('Device schedule saved.');
+  }
+  function draft(){
+    const current=snapshot();
+    return JSON.stringify([current.conversation?.id||null,current.draft,current.projectId]);
+  }
+  async function review(p,info,data){
+    const rows=data.requests.filter(r=>r.state==='pending'||r.state==='claimed');
+    if(!rows.length)return say('No phone requests waiting.');
+    const picked=await ui.showQuickPick(rows.map(r=>({label:label(r.name)+' · '+(r.kind==='reminder'?'Reminder':label(r.title)),
+      description:r.state==='claimed'?'Check outcome':localTime(r.at),detail:label(r.text),row:r})),
+      {title:'Device requests · '+p.name,matchOnDetail:true});
+    if(!picked)return;
+    ensure(p);
+    const r=picked.row,msg=[p.path,label(r.name)+' · '+localTime(r.at)+' · '+r.id];
+    const entry=data.entries.find(e=>e.id===r.target);
+    const prior=draft();
+    if(r.kind==='reply')msg.push(entry?entry.title+'\n'+entry.body:'Original update removed.');
+    else msg.push('One-time reminder · '+localTime(r.due));
+    msg.push(r.text);
+    const actions=['Dismiss request'];
+    if(r.state==='claimed')msg.push('An earlier append has no final receipt. Check the draft first. It cannot be automatically retried.');
+    else if(r.kind==='reminder'&&r.due>Date.now())actions.unshift('Schedule reminder');
+    else if(entry){
+      msg.push('This external text will be added to the current Agent draft. It will never be executed or sent automatically.');
+      actions.unshift('Append to draft');
+    }
+    const answer=await ui.showWarningMessage('Review external request',{modal:true,detail:msg.join('\n\n')},...actions);
+    if(!answer)return;
+    ensure(p);
+    if(answer==='Dismiss request')return call(p,info,'dismiss',{id:r.id});
+    if(answer==='Schedule reminder')return call(p,info,'accept',{id:r.id});
+    if(answer!=='Append to draft'||prior!==draft())throw new Error('The destination draft changed. Review again.');
+    const {claim}=await call(p,info,'claim',{id:r.id});
+    try{
+      ensure(p);
+      if(prior!==draft())throw new Error();
+      await appendDraft(r.text,p.id);
+      await call(p,info,'finish',{id:r.id,claim});
+    }catch{throw new Error('Append outcome uncertain. Check your draft before dismissing the claimed request.');}
+  }
+  async function quiet(p,info,data){
+    const rule=context.workspaceState.get('ucli.assistant.v1')?.quiet||null;
+    const answer=await ui.showQuickPick([...(rule?[{label:'Copy Assistant hours · '+rule.start+'–'+rule.end,value:rule}]:[]),
+      {label:'Mute all device notifications',value:'mute'},{label:'No quiet hours',value:null}],
+      {title:'Device quiet hours',placeHolder:'Hours use the worker clock. Inbox updates remain available.'});
+    if(!answer)return;
+    await call(p,info,'quiet',{value:answer.value});
+  }
+  const commands={pair,stop,revoke,review,publish,updates,schedules,quiet};
+  function status(){
+    if(!view||project()?.id!==view.id||view.until<Date.now())return {label:'Devices',detail:'Check local worker status'};
+    return {label:'Devices · '+view.count,detail:'Last checked '+localTime(view.checked)+' · '+view.pending+' pending requests'};
+  }
+  async function menu(which){
+    if(busy)return;
+    busy=true;
+    try{
+      const p=project();
+      let info=await heartbeat(root(p),p.id);
+      if(!info?.online){
+        view=undefined;
+        if(which==='stop'||which==='revoke')throw new Error('No current heartbeat. Check Devices before assuming the service stopped.');
+        const picked=await ui.showQuickPick([{label:'Start local device service…',description:'24 hours',
+          detail:'Loopback only · Continues while editor is closed · Explicit pairing required'}],
+          {title:title(p),placeHolder:info?.running?'Heartbeat unavailable. Check the previous worker.':'Currently off'});
+        if(!picked)return;
+        info=await start(p);
+        if(!info)return;
+      }
+      const data=await call(p,info,'status');
+      const pending=data.requests.filter(r=>['pending','claimed'].includes(r.state)).length;
+      view={id:p.id,count:data.devices.length,pending,until:info.until,checked:Date.now()};
+      if(!which){
+        const rows=[
+          ['pair',data.waiting?'Review pairing request…':'Pair a device…',data.waiting?label(data.waiting.name):'http://127.0.0.1:'+info.port+'/'],
+          ['review','Review device requests…',pending+' waiting'],
+          ['publish','Share an update…','Preview one message, draft or event'],
+          ['updates','Shared inbox…',data.entries.length+' updates'],
+          ['schedules','Device schedules…',data.jobs.length+' jobs'],
+          ['quiet','Notification rules…',data.quiet==='mute'?'Muted':data.quiet?data.quiet.start+'–'+data.quiet.end:'No quiet hours'],
+          ['revoke','Revoke a device…',data.devices.length+' paired'],
+          ['stop','Stop device service…','PID '+info.pid+' · Expires '+localTime(info.until)]
+        ];
+        const picked=await ui.showQuickPick(rows.map(([id,label,description])=>({id,label,description})),
+          {title:title(p),placeHolder:p.path+' · Local only · Expires '+localTime(info.until)});
+        if(!picked)return;
+        which=picked.id;
+      }
+      ensure(p);
+      await commands[which](p,info,data);
+    }finally{busy=false;refresh();}
+  }
+  return {home:()=>menu(),pair:()=>menu('pair'),review:()=>menu('review'),stop:()=>menu('stop'),revoke:()=>menu('revoke'),status};
+}
+module.exports={createDevices};
