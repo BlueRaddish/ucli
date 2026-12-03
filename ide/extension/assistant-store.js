@@ -43,7 +43,19 @@ function binding(event) {
 function sameEvent(event, ref) {
   return event && ref && Object.entries(binding(event)).every(([k,v])=>ref[k]===v);
 }
-function briefing(project, state, events, now) {
+const sourceLabels = Object.freeze({
+  activity:'Unread activity',due:'Due now',upcoming:'Next actions',notes:'Recent notes'
+});
+function recipe(job={}) {
+  // Existing schedules included all four sections. Explicit selections must
+  // never silently broaden if a key later becomes unsupported.
+  const sources=Object.keys(sourceLabels).filter(k=>job.sources===undefined ||
+    Array.isArray(job.sources)&&job.sources.includes(k));
+  const instructions=typeof job.instructions==='string'?job.instructions.trim().slice(0,500):'';
+  return {sources,instructions};
+}
+function briefing(project, state, events, now, job) {
+  const {sources,instructions}=recipe(job);
   const items = state.items.filter(i=>i.projectId===project.id&&!i.done);
   const urgent = events.filter(e=>e.projectId===project.id && e.unread);
   const due = items.filter(i=>i.kind==='task'&&isDue(i,now));
@@ -52,25 +64,29 @@ function briefing(project, state, events, now) {
   const notes = items.filter(i=>i.kind==='note'&&!i.source?.paneId).sort((a,b)=>b.updated-a.updated);
   const lines = [project.name + ' · ' + localTime(now), project.path];
   const refs = [];
-  function section(label, rows, format) {
-    lines.push('', label+' ('+rows.length+')');
+  if(instructions)lines.push('', 'Instructions for review', instructions);
+  function section(key, rows, format) {
+    if(!sources.includes(key))return;
+    lines.push('', sourceLabels[key]+' ('+rows.length+')');
     for (const row of rows.slice(0,8)) {
       lines.push('• '+format(row).slice(0,240));
       refs.push(row.kind ? {kind:'item',id:row.id} : {kind:'alert',ref:binding(row)});
     }
     if (rows.length>8) lines.push('… and '+(rows.length-8)+' more');
   }
-  section('Unread activity',urgent,e=>e.source+' · '+e.title+' · '+localTime(e.at));
+  section('activity',urgent,e=>e.source+' · '+e.title+' · '+localTime(e.at));
   const describe = i=> (effectiveDue(i) ? localTime(effectiveDue(i))+' · ' : '')+i.text;
-  section('Due now',due,describe);
-  section('Next actions',upcoming,describe);
-  section('Recent notes',notes,i=>localTime(i.updated)+' · '+i.text);
-  return {text:lines.join('\n'),refs};
+  section('due',due,describe);
+  section('upcoming',upcoming,describe);
+  section('notes',notes,i=>localTime(i.updated)+' · '+i.text);
+  return {at:now,text:lines.join('\n'),refs,sources,instructions};
 }
 function makeRun(job, project, state, events, now, manual=false) {
   const due = manual ? null : job.next;
   if (!manual && job.history.some(r=>r.due===due)) throw new Error('This occurrence was already recorded.');
-  const run = {id:randomUUID(),due,at:now,...briefing(project,state,events,now)};
+  if(project.id!==job.projectId)throw new Error('Schedule belongs to another project.');
+  const run = {id:randomUUID(),due,at:now,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+    generation:'saved',...briefing(project,state,events,now,job)};
   job.history = [run,...job.history].slice(0,8);
   if (!manual) job.next = nextRun(job,now);
   return run;
@@ -88,7 +104,7 @@ function createStore(storage, changed) {
       const draft = clockOnly ? {...data,jobs:data.jobs.map(j=>({...j}))} : structuredClone(data);
       const result = mutate(draft);
       if(clockOnly && draft.snoozes.length===data.snoozes.length &&
-          draft.jobs.every((j,i)=>j.history===data.jobs[i].history) &&
+          draft.jobs.every((j,i)=>j.history===data.jobs[i].history&&j.next===data.jobs[i].next) &&
           ['held','delivered'].every(k=>draft[k].length===data[k].length &&
             draft[k].every((v,i)=>v===data[k][i])))return result;
       if (draft.items.length>400 || draft.jobs.length>12)
@@ -115,11 +131,12 @@ function advance(state,projects,events,now) {
   const messages = [];
   for (const job of state.jobs) {
     if (!job.paused && open.has(job.projectId) && job.next<=now) {
-      makeRun(job,open.get(job.projectId),state,events,now);
+      if(job.history.some(r=>r.due===job.next))job.next=nextRun(job,now);
+      else makeRun(job,open.get(job.projectId),state,events,now);
     }
-    const last=job.history[0];
-    if (open.has(job.projectId)&&last?.due&&!last.read)
-      messages.push({id:last.id,kind:'digest'});
+    if(open.has(job.projectId))for(const run of job.history){
+      if(run.due&&!run.read)messages.push({id:run.id,kind:'digest'});
+    }
   }
   for (const e of unread) {
     if(!state.snoozes.some(s=>sameEvent(e,s.ref)))
@@ -146,5 +163,5 @@ function watchItems(storage,projectId) {
   return items.filter(item=>item.kind==='task' && !item.done && item.projectId===projectId &&
     Number.isSafeInteger(effectiveDue(item))).slice(0,400);
 }
-module.exports = {watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+module.exports = {sourceLabels,recipe,watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,advance};

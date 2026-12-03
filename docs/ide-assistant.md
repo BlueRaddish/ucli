@@ -44,12 +44,36 @@ apply to Assistant messages. System and native agent settings stay unchanged.
 
 ## Schedule a briefing
 
-Choose **Schedules** to preview or save a daily or weekday briefing. The
-local generator lists unread activity, due and upcoming reminders, and recent
-notes. It includes up to eight entries per section. Inspect a schedule to
-check its time, editor host and last result. Select a saved result to open the
-text or inspect individual sources. Links open the current source version.
-**Run now** adds an extra briefing without changing the next occurrence.
+Choose **Schedules** for an unsaved preview or a daily or weekday briefing.
+Select the sections to include from unread activity, due reminders, upcoming
+actions and recent notes. A short review instruction is included verbatim
+for you or a later Agent draft. Local generation just assembles selected
+sections. It does not execute the instructions or start a model. Existing
+schedules retain all four sections until edited.
+
+Each section lists up to eight entries. **Inspect schedule** shows the
+current inputs, instructions, editor host, local time zone and saved run
+history. Each saved run records the selections used at generation time.
+Select a result to read the saved briefing, inspect its delivery status
+or open the current version of a source. **Run now** adds an extra briefing
+without changing the next occurrence or hiding unread scheduled results.
+
+### Hand off a saved briefing
+
+In the intended project and conversation, select a saved result and choose
+**Preview in Agent draft**. Confirm the destination and content. This action
+appends once to the editable draft without submitting a model request.
+Opening the text and reading the local schedule never send a prompt.
+
+If the destination changed before the append or the combined draft is too
+large, fix the destination and use **Retry draft handoff** on the same saved
+result. UCLI reuses the saved text without regenerating from newer sources.
+If a write was interrupted after the append could have begun, check the
+original conversation. Another automatic or manual append of this result is
+blocked because its outcome is uncertain. The receipts protect one workspace
+extension host. Avoid concurrent editing from multiple windows.
+
+### Timing and recovery
 
 Checks run about every 15 seconds while the workspace is open. After a missed
 occurrence the editor prepares one catch-up using the current inputs. The
@@ -105,7 +129,9 @@ does not imply an idle process.
 
 ## Combined verification pass
 
-Use disposable folders and synthetic activity. Try an overnight quiet period,
+Run \`node --test ide/tests/assistant.test.js\` for synthetic deadlines, quiet
+hours, overlapping ticks, failed writes and interrupted draft handoffs.
+Use disposable folders and synthetic activity for the editor pass. Try an overnight quiet period,
 snooze and restart, and an expired alert while a second question arrives.
 Check project switching with same-name roots, note and source capture, and
 review a Markdown excerpt before appending it. Inspect the briefing after a

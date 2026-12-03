@@ -4,7 +4,8 @@ const {randomUUID} = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
-  briefing,makeRun,createStore} = require('./assistant-store');
+  briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
+const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
 
 const ui = vscode.window;
 const plain = s => String(s||'').replace(/[\x00-\x1f\x7f]+/g,' ').replaceAll('$(','\\$(');
@@ -26,7 +27,7 @@ const rules = {task:'Due reminders',waiting:'Questions and permission requests',
 const openText = async content => ui.showTextDocument(await vscode.workspace.openTextDocument({
   content,language:'plaintext'}),{preview:true});
 
-function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,refresh=()=>{},sessions,terminals,showSession}) {
+function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession}) {
   let stopped=false, ticking=false, lastError, lastQuiet;
   const store=createStore(context.workspaceState,()=>{
     refresh();
@@ -56,7 +57,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const alerts=activity.list().filter(e=>matches(e)&&e.unread&&visible(e));
     const waiting=alerts.filter(e=>e.state==='waiting').length;
     const failed=alerts.filter(e=>e.state==='failed').length;
-    const digests=data.jobs.filter(j=>matches(j)&&j.history[0]?.due&&!j.history[0]?.read).length;
+    const digests=data.jobs.filter(matches).flatMap(j=>j.history).filter(r=>r.due&&!r.read).length;
     const count=alerts.length+due+digests;
     const parts=[[waiting,'waiting'],[failed,'failed'],[alerts.length-waiting-failed,'to review'],
       [due,'due'],[digests,'briefings']].filter(([n])=>n).map(([n,label])=>n+' '+label);
@@ -216,19 +217,71 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     if(answer)await answer.action();
   }
 
+  const inputLabel=job=>recipe(job).sources.map(k=>sourceLabels[k]).join(', ')||'No supported sources';
+  async function configure(existing){
+    const prior=recipe(existing);
+    const choices=await ui.showQuickPick(Object.entries(sourceLabels).map(([key,label])=>({
+      label,key,picked:prior.sources.includes(key)
+    })),{canPickMany:true,title:'Local briefing sources',placeHolder:'Select one or more sections for this project'});
+    if(!choices)return;
+    if(!choices.length)throw new Error('Choose at least one briefing source.');
+    const instructions=await ask('Briefing instructions',
+      'Optional review note included verbatim. It does not run a model or command.',prior.instructions,
+      v=>v.length>500?'Use up to 500 characters.':undefined);
+    if(instructions===undefined)return;
+    return {sources:choices.map(i=>i.key),instructions:instructions.trim()};
+  }
+  function draftTarget(id){
+    if(project()?.id!==id)return;
+    const live=snapshot?.();
+    if(live&&live.projectId!==id)return;
+    const saved=context.workspaceState.get('ucli.book.'+id);
+    const conversation=live?live.conversation:saved?.conversations?.find(c=>c.id===saved.currentID);
+    return {id:conversation?.id||'',title:conversation?.title||'New conversation',
+      draft:live?live.draft||'':conversation?.draft||saved?.scratch||''};
+  }
+  async function handoff(p,jobId,run){
+    if(project()?.id!==p.id)throw new Error('Switch to the original project before reviewing this draft.');
+    const reviewed=draftTarget(p.id);
+    if(!reviewed)throw new Error('The draft changed. Review this briefing in its original project.');
+    const detail=[p.path,'Conversation · '+reviewed.title,
+      'Append this saved result once. It stays editable. No prompt will be sent.',run.text].join('\n\n');
+    if(await ui.showInformationMessage('Append briefing to Agent?',{modal:true,detail},'Append')!=='Append')return;
+    const result=await deliver({store,projectId:p.id,jobId,run,reviewed,target:()=>draftTarget(p.id),appendDraft});
+    if(result.status==='delivered')message(result.detail);
+    else void ui.showWarningMessage(result.detail);
+  }
+  const runInfo=run=>[
+    'Created · '+localTime(run.at)+' · '+(run.zone||'Local time'),
+    run.due?'Occurrence · '+localTime(run.due):'Manual run',
+    'Generation · Saved locally without a model',
+    'Sources · '+inputLabel(run),
+    'Review instructions · '+(run.instructions||'None'),
+    'Draft handoff · '+(run.delivery?deliveryLabel(run):'Not requested'),
+    run.delivery?'Attempts · '+run.delivery.attempts+' · '+localTime(run.delivery.at):'',
+    run.delivery?'Conversation · '+(run.delivery.conversation||'New conversation'):'',
+    run.delivery?.detail||'',
+    run.delivery?.status==='pending'?'Check the original draft. No automatic retry.':''
+  ].filter(Boolean).join('\n');
   async function editSchedule(projectId,existing) {
     const p=getProject(projectId);
     const title='Local briefing · '+display(p);
     const time=await ask(title,'Local time HH:mm',existing?.time||'09:00',
       v=>clock(v)?undefined:'Use a 24-hour time, for example 09:00.');
     if(time===undefined)return;
-    const frequency=await choose(title,[{label:'Every weekday',weekdays:true},{label:'Every day',weekdays:false}]);
+    const frequencies=[{label:'Every weekday',weekdays:true},{label:'Every day',weekdays:false}];
+    if(existing?.weekdays===false)frequencies.reverse();
+    const frequency=await choose(title,frequencies);
     if(!frequency)return;
-    const schedule={time,weekdays:frequency.weekdays};
+    const inputs=await configure(existing);
+    if(!inputs)return;
+    const schedule={time,weekdays:frequency.weekdays,...inputs};
     schedule.next=nextRun(schedule,Date.now());
     const detail=[p.path,frequency.label+' at '+time+' · '+Intl.DateTimeFormat().resolvedOptions().timeZone,
-      'Next occurrence '+localTime(schedule.next),
-      'Summarize unread activity, reminders and recent local notes. No model or external delivery.',
+      existing?.paused?'Remains paused':'Next occurrence '+localTime(schedule.next),
+      'Sources · '+inputLabel(schedule),
+      'Instructions · '+(schedule.instructions||'None'),
+      'Local text only. Agent drafts require separate confirmation.',
       'Runs in this workspace while open. Missed occurrences combine into one briefing on reopen.'].join('\n\n');
     if(await ui.showInformationMessage('Save this local schedule?',{modal:true,detail},'Save')!=='Save')return;
     await store.update(s=>{
@@ -240,9 +293,16 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     });
     message('Schedule saved. View results in Assistant → Schedules.');
   }
-  async function viewBriefing(p,run) {
+  async function viewBriefing(p,run,jobId) {
     const actions=[row('Open full briefing',()=>openText(run.text),'Local text'),
-      row('Preview in Agent draft…',()=>attach(run.text,p.id))];
+      row('Inspect generation and delivery',()=>openText(runInfo(run)),deliveryLabel(run))];
+    if(jobId&&canDeliver(run))actions.push(row(run.delivery?'Retry draft handoff…':'Preview in Agent draft…',
+      ()=>handoff(p,jobId,run),'Manual review','Uses the saved result without regenerating it.'));
+    else if(jobId)actions.push(row('Review existing Agent draft',async()=>{
+      if(project()?.id!==p.id||draftTarget(p.id)?.id!==run.delivery.conversation)
+        throw new Error('Select the original conversation before reviewing this delivery.');
+      await openChat();
+    },'No automatic retry'));
     const sources=[];
     for(const source of run.refs){
       if(source.kind==='alert'){
@@ -265,18 +325,21 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const options=[
       row('Run now',async()=>{
         const result=await store.update(s=>makeRun(lookup(s.jobs,job.id),getProject(p.id),s,activity.list(),Date.now(),true));
-        await viewBriefing(p,result);
+        await viewBriefing(p,result,job.id);
       },'One extra briefing','The next scheduled time stays unchanged.'),
       row('Inspect schedule',()=>openText([display(p),p.path,scheduleLabel(job),
         'Host · This editor workspace on this computer',
         'Local time · '+Intl.DateTimeFormat().resolvedOptions().timeZone,
         job.paused?'Paused':'Next · '+localTime(job.next),
-        'Inputs · Unread alerts, reminders and saved local notes',
+        'Inputs · '+inputLabel(job),
+        'Instructions · '+(job.instructions||'None'),
         'Processing · Local summary without a model',
         'Delivery · Assistant → Schedules, up to eight recent results',
         'When closed · One catch-up on next open',
-        'Last result · '+(job.history.length?localTime(job.history[0].at):'No runs yet')].join('\n'))),
-      row('Edit time and frequency…',()=>editSchedule(p.id,job)),
+        'Scheduler status · '+(lastError?'Last update failed. '+lastError:job.paused?'Paused':'Watching while open'),
+        'Last result · '+(job.history.length?localTime(job.history[0].at):'No runs yet'),
+        ...job.history.map(run=>'\n'+runInfo(run))].join('\n'))),
+      row('Edit schedule and sources…',()=>editSchedule(p.id,job)),
       row(job.paused?'Resume':'Pause',()=>store.update(s=>{
         const target=lookup(s.jobs,job.id);
         target.paused=!job.paused;
@@ -291,9 +354,12 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     ];
     if(job.history.length)options.push(section('Saved briefings'));
     for(const run of job.history)options.push(row(localTime(run.at),async()=>{
-      await store.update(s=>{lookup(lookup(s.jobs,job.id).history,run.id).read=true;});
-      await viewBriefing(p,run);
-    },run.due?'Scheduled '+localTime(run.due):'Manual',run.refs.length+' sources'));
+      const current=await store.update(s=>{
+        const record=lookup(lookup(s.jobs,job.id).history,run.id);
+        record.read=true;return record;
+      });
+      await viewBriefing(p,current,job.id);
+    },run.due?'Scheduled '+localTime(run.due):'Manual',deliveryLabel(run)+' · '+run.refs.length+' source items'));
     const choice=await choose(display(p)+' · '+scheduleLabel(job),options,'Local time · This workspace only');
     if(choice)await choice.action();
   }
@@ -349,8 +415,10 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const options=[];
     if(kind==='job'){
       options.push(row('Schedule a local briefing…',()=>editSchedule(p.id)),
-        row('Preview a briefing now',()=>viewBriefing(p,briefing(p,store.read(),activity.list(),Date.now())),
-          'No model','Unread activity, due reminders, next actions and recent notes'));
+        row('Preview a briefing now',async()=>{
+          const inputs=await configure();
+          if(inputs)await viewBriefing(p,briefing(p,store.read(),activity.list(),Date.now(),inputs));
+        },'No model','Choose sources and instructions for an unsaved preview'));
       options.push(...data.jobs.filter(j=>j.projectId===limit).map(scheduleRow));
     }else{
       const task=kind==='task';
@@ -395,8 +463,8 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       }
       items.push(...tasks.filter(i=>isDue(i,now)).sort((a,b)=>effectiveDue(a)-effectiveDue(b)).map(itemRow));
       for(const job of jobs){
-        const run=job.history[0];
-        if(run?.due&&!run.read)items.push(row('Briefing ready',()=>scheduleMenu(job),localTime(run.at)));
+        const unread=job.history.filter(r=>r.due&&!r.read);
+        if(unread.length)items.push(row('Briefing ready',()=>scheduleMenu(job),unread.length+' unread · '+localTime(unread[0].at)));
       }
       const recent=new Set();
       for(const e of events.filter(e=>e.projectId===owner.id&&e.state!=='log')){
