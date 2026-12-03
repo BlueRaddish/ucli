@@ -346,7 +346,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     web.html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
       '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+web.cspSource+'; script-src \'nonce-'+nonce+'\'">'+
       '<link rel="stylesheet" href="'+asset('workbench.css')+'"><link rel="stylesheet" href="'+asset('workflows.css')+'"></head>'+
-      '<body><main id="board"></main><script nonce="'+nonce+'" src="'+asset('workflows.js')+'"></script></body></html>';
+      '<body data-view="workflows"><main id="board"></main><script nonce="'+nonce+'" src="'+asset('workflows.js')+'"></script></body></html>';
     timer=setInterval(update,1800);
     panel.onDidDispose(()=>{clearInterval(timer);panel=undefined;previous='';});
     panel.onDidChangeViewState(()=>render());

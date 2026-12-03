@@ -13,6 +13,8 @@ const {createWorkflows}=require('./workflows');
 const {createAssistant}=require('./assistant');
 const {createPublish}=require('./publish');
 const {createWatch}=require('./assistant-watch');
+const {createDevices}=require('./devices');
+const {createBrowser}=require('./browser');
 const {createVoice}=require('./voice');
 const {createPreview}=require('./preview');
 const {createRemote}=require('./remote');
@@ -37,7 +39,7 @@ class Items {
 }
 
 async function activate(context){
-  let panel,inspector,paneManager,layouts,inbox,tracker,assistant,models,notice='',selectedAgent='',selectedEvent='';
+  let isolated,panel,inspector,paneManager,layouts,inbox,tracker,assistant,models,notice='',selectedAgent='',selectedEvent='';
   const chatIDs=new Map();
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
   const browsers=new Map(), remembered=new Map(), books=new Map();
@@ -76,7 +78,7 @@ async function activate(context){
     const conversationId=current()?.id||book().scratchID;
     return {model:{label,detail,enabled,busy},attempts:conversationId?models?.messages(conversationId)||[]:[],
       workspace:displayProject(),projectId:project()?.id,conversation:current()||null,
-    messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:false};}
+    messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:!!enabled};}
   function sendInspector(){
     if(!inspector)return;
     const events=activity.list().filter(e=>e.projectId===project()?.id);
@@ -169,9 +171,9 @@ async function activate(context){
     }));
   function html(webview,kind='chat'){
     const nonce=crypto.randomBytes(18).toString('base64'),base=path.join(context.extensionPath,'media');
-    const css=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workbench.css'))),script=webview.asWebviewUri(vscode.Uri.file(path.join(base,kind==='workspace'?'workspace.js':'chat.js')));
+    const css=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workbench.css'))),script=webview.asWebviewUri(vscode.Uri.file(path.join(base,kind==='browser'?'browser.js':kind==='workspace'?'workspace.js':'chat.js')));
     const paneCss=webview.asWebviewUri(vscode.Uri.file(path.join(base,'workspace.css')));
-    return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${paneCss}"></head><body data-view="${kind}"><main id="app"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    return `<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${paneCss}"></head><body data-view="${kind}"><main id="app"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
   // WebviewPanel.reveal returns before native focus changes. Keep subsequent
   // layout and navigation steps behind the actual editor selection.
@@ -395,7 +397,7 @@ async function activate(context){
     };
   }
   function inventory(){
-    const panes=[];
+    const panes=isolated?.list()||[];
     for(const [id,s] of sessions)if(terminals.has(id)&&s.owned)panes.push({id,kind:'cli',projectId:s.projectId,name:s.name,status:s.status});
     for(const [id,b] of browsers)panes.push({id,kind:'web',projectId:b.projectId});
     if(panel)for(const [projectId,id] of chatIDs)panes.push({id,kind:'agent',projectId});
@@ -407,14 +409,15 @@ async function activate(context){
     const tab=vscode.window.tabGroups.activeTabGroup.activeTab;
     const activePane=tab?.input instanceof vscode.TabInputWebview&&tab.input.viewType.endsWith('ucli.chat')?chatIDs.get(project()?.id):
       tab?.input instanceof vscode.TabInputTerminal?[...terminals].find(([,t])=>t===vscode.window.activeTerminal)?.[0]:
-      [...browsers].find(([,b])=>b.tab===tab)?.[0];
+      isolated?.active()||[...browsers].find(([,b])=>b.tab===tab)?.[0];
     return {...inventory(),activePane:activePane||null};
   }
-  async function controlAction({action,id,kind,projectId,text,requestId},valid=()=>true){
+  async function controlAction({action,id,kind,projectId,text,requestId,token,index},valid=()=>true){
     if(layouts?.busy()&&['create','focus'].includes(action))throw new Error('Wait for layout recovery to finish.');
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
     if(action==='list')return list;
+    if(['page','click','fill','navigate'].includes(action))return isolated.control({action,id,text,token,index},valid);
     if(action==='create'){
       if(projectId)await projects.select(projectId);
       folder();
@@ -461,7 +464,10 @@ async function activate(context){
     if(action==='inspect')return target;
     if(action!=='focus')throw new Error('Unsupported control action.');
     if(!target.kind)await projects.select(id);
-    else if(target.kind==='cli')await showSession(id);
+    else if(target.kind==='browser'){
+      if(project()?.id!==target.projectId)await projects.select(target.projectId);
+      await isolated.control({action,id},valid);
+    }else if(target.kind==='cli')await showSession(id);
     else if(target.kind==='agent'){
       if(project()?.id!==target.projectId)await projects.select(target.projectId);
       if(!panel||id!==chatIDs.get(target.projectId))throw new Error('This Agent pane closed.');
@@ -477,7 +483,7 @@ async function activate(context){
   const output=vscode.window.createOutputChannel('UCLI local control');
   context.subscriptions.push(output);
   async function startControl(){
-    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states. Draft changes and tracked output each need separate confirmation.'},'Enable for this window');
+    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states. Draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
     if(answer!=='Enable for this window')return;
     const info=await control.start();
     output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');
@@ -504,14 +510,16 @@ async function activate(context){
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
   assistant=createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,refresh});
-  const voice=createVoice(context,{project,projects,appendDraft,models});
+  const voice=createVoice(context,{project,projects,appendDraft,models,activity});
+  isolated=createBrowser(context,{project,appendDraft,html,snapshot});
+  const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot});
   const publish=createPublish(context,{project});
   const watch=createWatch(context,{project,projects,refresh:refreshActivity});
   const preview=createPreview(context,{project,appendDraft});
   const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft});
   async function tools(){
     const rows=[];
-    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.workflows","ucli.worktrees","ucli.handoff","ucli.pickElement","ucli.voice","ucli.stopVoice"]],["Other devices",["ucli.remote","ucli.transfer"]]]){
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
       rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
       for(const id of ids){
         const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
@@ -523,6 +531,15 @@ async function activate(context){
   }
   const commands={
     'ucli.tools':tools,
+    'ucli.resumeModel':()=>models.resume(),
+    'ucli.browser':()=>isolated.open(),
+    'ucli.voiceHotkeys':()=>voice.hotkeys(),
+    'ucli.importVoice':()=>voice.importAudio(),
+    'ucli.devices':()=>devices.home(),
+    'ucli.pairDevice':()=>devices.pair(),
+    'ucli.deviceInbox':()=>devices.review(),
+    'ucli.revokeDevice':()=>devices.revoke(),
+    'ucli.stopDevices':()=>devices.stop(),
     'ucli.assistant':()=>assistant.home(),
     'ucli.reminders':()=>assistant.reminders(),
     'ucli.quiet':()=>assistant.quiet(),

@@ -47,3 +47,20 @@ summary{cursor:pointer;width:fit-content}
 .model-reply .reply-meta{flex-wrap:wrap}
 .stop{border-color:var(--vscode-inputValidation-warningBorder)}
 @media(max-width:480px){.send-tools button,.choices button{font-size:11px;padding:6px 7px}.composer-bar{gap:4px}.choices{gap:4px}.send-tools{margin-left:0;justify-content:flex-start}footer{padding-bottom:8px}.thread{padding-block:12px}}
+
+body[data-view=chat] header{padding:12px clamp(12px,3vw,28px)}
+body[data-view=chat] nav{flex-wrap:wrap;gap:2px}
+body[data-view=chat] nav button{padding:6px 8px;font-size:12px}
+.empty{max-width:680px;margin:clamp(18px,9vh,92px) auto 20px}
+.empty h1{margin:10px 0;font-weight:550;letter-spacing:-.02em}
+.empty .hints{margin-top:18px}
+.empty .suggestion{padding:8px 10px;font-size:12px}
+.bottomline{font-size:11px;gap:5px 14px}
+.bottomline #status{margin-right:auto}
+.bottomline button,.context-note{font-size:11px}
+.model-choice{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.composer-bar,.send-tools,.choices{min-width:0}
+.model-choice,.save-prompt{color:var(--vscode-foreground)}
+#request[hidden],#stop-model[hidden]{display:none}
+@media(max-width:600px){.empty h1{font-size:23px}.empty{margin-top:12px}.thread{padding-inline:14px}.empty .hints{gap:5px}.bottomline{gap:5px 10px}.context-note{font-size:10px}.bottomline button{padding:3px 0}textarea{min-height:68px;max-height:18vh;padding:12px}}
+@media(max-height:540px){body[data-view=chat] #app{min-height:420px}body[data-view=chat] footer{overflow:auto;max-height:54vh}}

@@ -29,7 +29,7 @@ function prose(text){
 function send(){if(!state||saving)return;const input=document.getElementById('prompt').value;if(input.trim()){saving=true;document.getElementById('send').disabled=true;post({type:'send',input});}}
 function buildChat(){
   const header=el('header');const title=el('div','heading');title.append(el('span','wordmark','UCLI'),el('span','workspace',''));
-  const tools=el('nav');tools.setAttribute('aria-label','Conversation actions');tools.append(action('New chat','new'),action('Agent work','inspect'),action('Checklist','roadmap'));
+  const tools=el('nav');tools.setAttribute('aria-label','Conversation actions');tools.append(action('New chat','new'),action('Agent work','inspect'),action('Tools','tools'));
   header.append(title,tools);
   const thread=el('section','thread');thread.id='thread';thread.setAttribute('aria-label','Conversation');
   const footer=el('footer');const notice=el('div','notice');notice.id='notice';notice.setAttribute('role','status');
@@ -48,7 +48,8 @@ function buildChat(){
   buttons.append(action('Add selection','context'),sendButton,request,stop);
   const bar=el('div','composer-bar');bar.append(choices,buttons);composer.append(textarea,bar);
   const bottom=el('div','bottomline');const status=el('span');status.id='status';status.setAttribute('aria-live','polite');
-  bottom.append(status,el('span','','Shift+Enter for a new line'),action('Workspace','workspace'),action('Agent terminal','agent'),action('Source changes','changes'),action('Voice','voice'),action('Tools','tools'));
+  bottom.append(status,action('Workspace','workspace'),action('Agent terminal','agent'),action('Voice','voice'),action('Checklist','roadmap'));
+  textarea.title='Enter saves locally · Shift+Enter inserts a new line';
   const context=el('div','context-note','No model connected · Enter saves locally.');context.id='route-info';
   footer.append(notice,composer,bottom,context);app.append(header,thread,footer);
 }
@@ -57,7 +58,7 @@ function render(next){
   saving=false;document.getElementById('send').disabled=false;
   const prompt=document.getElementById('prompt'),newKey=next.projectId+' / '+(next.conversation?.id||'new');
   if(taskKey!==newKey)pendingDraft=undefined;
-  if(!pendingDraft&&(document.activeElement!==prompt||taskKey!==newKey||(!next.draft&&prompt.value)))prompt.value=next.draft;
+  if(!pendingDraft&&prompt.value!==next.draft)prompt.value=next.draft;
   taskKey=newKey;
   if(!pendingDraft)document.getElementById('status').textContent=next.status;
   document.getElementById('notice').textContent=next.notice||'';
@@ -65,14 +66,16 @@ function render(next){
   const model=document.getElementById('model'),request=document.getElementById('request');
   model.textContent=route.label||'Choose model…';model.title=route.detail||'';
   model.disabled=!!route.busy;
-  request.hidden=!!route.busy;request.disabled=!route.enabled;
+  request.hidden=!!route.busy||!route.enabled;request.disabled=!route.enabled;
   document.getElementById('stop-model').hidden=!route.busy;
-  document.getElementById('route-info').textContent=(route.enabled||route.busy?route.detail:'No model connected · '+(route.detail||'Choose a local model.'))+' · Enter saves locally.';
-  const signature=JSON.stringify([next.messages,next.attempts]);if(signature===rendered)return;rendered=signature;
+  document.getElementById('route-info').textContent=(route.enabled||route.busy?route.detail:'No model connected')+' · Enter saves locally · Shift+Enter for a new line';
+  const signature=JSON.stringify([newKey,next.messages,next.attempts]);if(signature===rendered)return;rendered=signature;
   const thread=document.getElementById('thread'),atBottom=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-90,previous=thread.scrollTop;
+  const expanded=new Set([...thread.querySelectorAll('details[open]')].map(n=>n.dataset.id));
+  const focused=document.activeElement?.closest('details')?.dataset.id;
   thread.replaceChildren();
   if(!next.messages.length&&!next.attempts?.length){
-    const empty=el('div','empty');empty.append(el('div','eyebrow','YOUR PROJECT, IN CONTEXT'),el('h1','','What are we building?'),el('p','','Keep code beside a conversation. Prepare a prompt, add a source selection, or open a native agent terminal.'));
+    const empty=el('div','empty');empty.append(el('div','eyebrow','UCLI AGENT'),el('h1','','What are we building?'),el('p','','Start a draft or add code from your editor. Choose a model when you’re ready to send.'));
     const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();storeDraft(text);});hints.append(b);}empty.append(hints);thread.append(empty);
   }
   for(const message of next.messages){
@@ -81,12 +84,14 @@ function render(next){
   }
   for(const run of next.attempts||[]){
     const block=el('article','message model-reply'),request=el('details','model-request');
+    request.dataset.id=run.id;request.open=expanded.has(run.id);
     request.append(el('summary','','Request · '+run.prompt.slice(0,72)),prose(run.prompt));
     const meta=el('div','reply-meta');
     meta.append(el('span','role',run.model),el('span','state',run.state));
     block.append(request,meta);
     if(run.answer)block.append(prose(run.answer));
     thread.append(block);
+    if(focused===run.id)request.querySelector('summary').focus({preventScroll:true});
   }
   thread.scrollTop=atBottom?thread.scrollHeight:previous;
 }

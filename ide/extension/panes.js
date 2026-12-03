@@ -223,7 +223,7 @@ function createPanes(context,{folder,openChat,openAgent,html,recordTerminal,clos
         else if(message.type==='addProject')await addProject();
         else if(message.type==='nextUnread')await nextUnread();
         else if(message.projectId!==project()?.id)throw new Error('The active project changed. Please try again.');
-        else if(['layouts','resumeLayout','saveLayout','projectCommands','pickPane','searchPrompts','assistant','workflows','tools','voice','notes','history','model','remote'].includes(message.type))
+        else if(['layouts','resumeLayout','saveLayout','projectCommands','pickPane','searchPrompts','assistant','workflows','tools','voice','notes','history','model','remote','browser'].includes(message.type))
           await vscode.commands.executeCommand('ucli.'+message.type);
         else if(message.type==='cli')await openCLI();
         else if(message.type==='agentView')await openChat();
