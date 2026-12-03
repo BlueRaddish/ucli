@@ -129,14 +129,16 @@ does not imply an idle process.
 
 ## Combined verification pass
 
-Run \`node --test ide/tests/assistant.test.js\` for synthetic deadlines, quiet
+Run `node --test ide/tests/assistant.test.js` for synthetic deadlines, quiet
 hours, overlapping ticks, failed writes and interrupted draft handoffs.
-Use disposable folders and synthetic activity for the editor pass. Try an overnight quiet period,
+Use disposable folders and synthetic activity for the editor pass.
+Try an overnight quiet period,
 snooze and restart, and an expired alert while a second question arrives.
 Check project switching with same-name roots, note and source capture, and
 review a Markdown excerpt before appending it. Inspect the briefing after a
 missed occurrence and confirm a manual run leaves the schedule unchanged.
 In an isolated workspace, explicitly start and stop a disposable watch,
 change a deadline, close and reopen, verify the matching receipt, and check
-that another project cannot claim the result. Check a closed terminal's resource row and an unavailable PowerShell sample.
+that another project cannot claim the result. Check a closed
+terminal's resource row and an unavailable PowerShell sample.
 These scenarios are pending the combined editor test pass.
