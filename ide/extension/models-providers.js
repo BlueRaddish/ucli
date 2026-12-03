@@ -1,0 +1,200 @@
+'use strict';
+
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const vscode = require('vscode');
+const {identify,hash,samePath} = require('./models-process');
+const codex = require('./models-codex');
+const claude = require('./models-claude');
+const api = require('./models-paid');
+const labels = {codex:'Codex',claude:'Claude Code',anthropic:'Anthropic API'};
+const ui = vscode.window;
+const native = provider => provider === 'codex' || provider === 'claude';
+const pinned = route => Object.hasOwn(labels,route?.provider);
+const accountTag = route => route.profile.label + ' · ' + route.digest.slice(0,10);
+const display = route => labels[route?.provider] || 'Ollama';
+const permission = route => route.provider === 'codex' ?
+  'Codex read-only · no approvals · shell disabled' :
+  route.provider === 'claude' ? 'Restricted · no tools' : 'Text only · direct API billing';
+
+function assertBinding(route,info) {
+  if (route.digest !== info.account || route.version !== info.version)
+    throw new Error('The account or provider version changed. Select and review a new account pin.');
+  const model = info.items.find(m=>m.name === route.name);
+  if (route.provider === 'claude') {
+    if (!claude.validModel(route.name) || (route.effort != null && !claude.efforts.includes(route.effort)))
+      throw new Error('Choose a supported Claude model and effort.');
+  } else if (!model || (route.effort != null && !model.efforts.includes(route.effort)))
+    throw new Error('Model or effort is no longer available. Choose another route explicitly.');
+}
+
+function createProviders(context,{ensure,project,refresh}) {
+  const keys = new Map();
+  context.subscriptions.push({dispose(){ keys.clear(); }});
+  const roots = () => (vscode.workspace.workspaceFolders || []).map(f=>f.uri.fsPath);
+  function usable(id,route) {
+    return route?.provider !== 'anthropic' || keys.get(id)?.fingerprint === route.digest;
+  }
+  async function directory(id,profile) {
+    ensure(id);
+    const folder = path.join(context.globalStorageUri.fsPath,'inference',
+      hash(JSON.stringify([project().path,id,profile.provider,profile.home])).slice(0,32));
+    await fs.mkdir(folder,{recursive:true,mode:0o700});
+    if (!samePath(folder,await fs.realpath(folder))) throw new Error('Unexpected model working directory link.');
+    return folder;
+  }
+  async function withProfile(id,profile,handler,turn=false,signal=AbortSignal.timeout(60000)) {
+    ensure(id);
+    if (profile.provider === 'anthropic') {
+      const key = keys.get(id)?.value;
+      if (!key) throw new Error('Enter your API key in this window first.');
+      const info = await api.check(key);
+      ensure(id);
+      return handler(info,{key});
+    }
+    const check = await identify(profile.provider,profile.exe,profile.home,roots());
+    if (profile.signature !== check.signature || !samePath(check.exe,profile.exe) || !samePath(check.home,profile.home))
+      throw new Error('Native application changed. Select the binary and profile again.');
+    const cwd = await directory(id,profile);
+    ensure(id);
+    if (profile.provider === 'codex') return codex.withCodex(profile,cwd,signal,
+      (info,rpc)=>handler(info,{cwd,rpc}),turn);
+    return handler(await claude.check(profile,cwd,signal),{cwd});
+  }
+
+  async function approveCheck(id,profile) {
+    ensure(id);
+    const paid = profile.provider === 'anthropic';
+    const details = paid ?
+      'Send the API key to api.anthropic.com to list available models. Text generation is separately billed and always requires confirmation.' :
+      [profile.exe,profile.home,'Executable SHA-256 · ' + profile.signature,
+        'Run the selected native client for account, version and available capability checks. It can contact its provider and use its own stored login. No prompt is sent. Only proceed if you trust the application and profile.'].join('\n\n');
+    if (await ui.showWarningMessage('Check ' + labels[profile.provider] + '?',{modal:true,detail:details},'Check connection') !== 'Check connection') return;
+    return withProfile(id,profile,info=>info);
+  }
+
+  async function chooseProfile(id,provider,existing) {
+    ensure(id);
+    if (existing) return existing;
+    const label = (await ui.showInputBox({title:'Label this ' + labels[provider] + ' connection',
+      placeHolder:'Personal or Work · avoid email addresses or credentials',
+      validateInput:v=>/^[\p{L}\p{N} _.-]{1,48}$/u.test(v.trim()) ? undefined : 'Enter a short label with letters or numbers.'}))?.trim();
+    if (!label) return;
+    if (provider === 'anthropic') {
+      const key = await ui.showInputBox({title:'Anthropic API · separate paid account',password:true,
+        prompt:'Stored only in this window until cleared or closed. No automatic fallback.',
+        validateInput:v=>/^sk-ant-[\w-]{10,400}$/.test(v) ? undefined : 'Enter an Anthropic API key.'});
+      if (!key) return;
+      ensure(id);
+      keys.set(id,{value:key,fingerprint:hash(key)});
+      return {provider,label};
+    }
+    const files = await ui.showOpenDialog({title:'Choose trusted ' + provider + ' executable · no shell scripts',
+      canSelectMany:false,canSelectFiles:true,canSelectFolders:false,openLabel:'Select application'});
+    if (files?.[0]?.scheme !== 'file') return;
+    const home = path.join(os.homedir(),'.' + provider);
+    const option = await ui.showQuickPick([
+      {label:'Default profile',description:home,home},
+      {label:'Choose a separate profile folder…',description:provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'}
+    ],{title:'Use an existing signed-in profile · ' + label});
+    if (!option) return;
+    let folder = option.home;
+    if (!folder) {
+      const picked = await ui.showOpenDialog({title:'Choose existing ' + labels[provider] + ' profile',
+        canSelectFolders:true,canSelectFiles:false,canSelectMany:false});
+      if (picked?.[0]?.scheme !== 'file') return;
+      folder = picked[0].fsPath;
+    }
+    ensure(id);
+    return {label,...await identify(provider,files[0].fsPath,folder,roots())};
+  }
+
+  async function choose(id,provider,previous,reuse=false) {
+    const profile = await chooseProfile(id,provider,reuse ? previous.profile : undefined);
+    if (!profile) return;
+    const info = await approveCheck(id,profile);
+    if (!info) return;
+    ensure(id);
+    const sameProvider = previous?.provider === provider;
+    const title = labels[provider] + ' · ' + profile.label + ' · ' + info.plan + ' · ' + info.account.slice(0,10);
+    let item;
+    if (provider === 'claude') {
+      const name = await ui.showInputBox({title,
+        prompt:'Exact Claude model ID. This client has no verified catalog. Availability is checked by the provider on request.',
+        value:sameProvider ? previous.name : '',placeHolder:'claude-…',
+        validateInput:v=>claude.validModel(v) ? undefined : 'Use an exact lowercase model ID beginning with claude-.'});
+      if (!name) return;
+      item = {name,efforts:claude.efforts};
+    } else {
+      const sorted = info.items.slice().sort((a,b)=>Number(b.name === previous?.name)-Number(a.name === previous?.name));
+      const choice = await ui.showQuickPick(sorted.map(m=>({label:m.name,item:m,
+        description:m.name === previous?.name ? 'Prior selection' : '',
+        detail:m.efforts.length ? 'Effort · ' + m.efforts.join(', ') : 'Provider default effort'})),
+        {title,placeHolder:'Choose a model · ' + info.usage.replace(/\n/g,' · ')});
+      if (!choice) return;
+      item = choice.item;
+    }
+    let effort = null;
+    if (item.efforts.length) {
+      const prior = previous?.effort;
+      const choices = [null,...item.efforts].map(e=>({label:e ?? 'Provider default',effort:e,
+        description:e === prior ? 'Previous effort' : ''}));
+      choices.sort((a,b)=>Number(b.effort === prior)-Number(a.effort === prior));
+      const choice = await ui.showQuickPick(choices,{title:'Effort · ' + item.name,
+        placeHolder:provider === 'claude' ? 'Support depends on the model and subscription.' : 'Choose a reported effort level'});
+      if (!choice) return;
+      effort = choice.effort;
+    }
+    ensure(id);
+    return {provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
+      version:info.version,usage:info.usage,plan:info.plan,checkedAt:Date.now(),source:'manual'};
+  }
+
+  function review(route) {
+    const apiRoute = route.provider === 'anthropic';
+    return [
+      display(route) + ' · ' + accountTag(route) + ' · ' + route.plan,
+      apiRoute ? 'api.anthropic.com · paid API · token charges apply' :
+        [route.profile.exe,route.profile.home,'Read-only request in a separate UCLI working folder. The native client can apply its own instructions, retain session data and consume your subscription or overage allowance.'].join('\n'),
+      permission(route) + ' · no fallback',
+      'Last check · ' + new Date(route.checkedAt).toLocaleString() + ' · ' + route.usage,
+      'The account and route will be checked again before submission.'
+    ];
+  }
+
+  async function verify(id,route) {
+    if (route.profile?.provider !== route.provider) throw new Error('Connection identity mismatch.');
+    const result = await approveCheck(id,route.profile);
+    if (!result) throw new Error('Connection check cancelled.');
+    ensure(id);
+    assertBinding(route,result);
+    return result;
+  }
+
+  async function send(id,route,options) {
+    if (route.profile?.provider !== route.provider) throw new Error('Connection identity mismatch.');
+    return withProfile(id,route.profile,async (info,{rpc,cwd,key})=>{
+      assertBinding(route,info);
+      if (info.blocked) throw new Error('Codex reported a usage limit. Wait for reset or choose another profile.');
+      options.checkActive();
+      const input = {...options,cwd,route};
+      if (route.provider === 'codex') return codex.send(rpc,input);
+      if (route.provider === 'claude') return claude.send(route.profile,input);
+      return api.send(key,input);
+    },true,options.signal);
+  }
+  async function inspect(id,route) {
+    const result = await verify(id,route);
+    await ui.showInformationMessage(display(route) + ' · ' + route.profile.label, {modal:true,detail:[
+      'Profile ' + result.account.slice(0,10) + ' · ' + result.plan + ' · ' + result.version,
+      permission(route), result.usage, result.items.length ? result.items.length + ' model IDs reported' :
+        'Exact model support is unverified.', 'Checked ' + new Date().toLocaleString()
+    ].join('\n\n')});
+    return result;
+  }
+
+  return {choose,review,verify,send,inspect,usable,hasKey:id=>keys.has(id),clearKey:id=>{keys.delete(id);refresh();}};
+}
+
+module.exports = {createProviders,labels,native,pinned,accountTag,display,permission,assertBinding};

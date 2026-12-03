@@ -2,20 +2,24 @@
 
 const vscode = require('vscode');
 const ollama = require('./models-ollama');
+const {createProviders,pinned,native,display,accountTag,permission} = require('./models-providers');
 const ui = vscode.window;
 const limits = [512, 2048, 4096, 8192];
 const effortName = value => value == null ? 'model default' :
   typeof value === 'boolean' ? (value ? 'on' : 'off') : value;
 const size = item => (item.size / 1024 ** 3).toFixed(2) + ' GiB';
-const describe = route => route.name + ' · effort ' + effortName(route.effort) + ' · ' + route.limit + ' tokens max';
+const describe = route => route.name + ' · effort ' + effortName(route.effort) +
+  (native(route.provider) ? ' · ' + route.profile.label : ' · ' + route.limit + ' tokens max');
 const compatible = (item, effort) => effort == null || item.efforts.includes(effort);
 const valid = route => route && typeof route.name === 'string' &&
+  (!route.provider || (pinned(route) && route.profile?.provider === route.provider && typeof route.profile.label === 'string')) &&
   typeof route.digest === 'string' && limits.includes(route.limit) &&
   (route.effort == null || ['boolean','string'].includes(typeof route.effort));
 const pin = (item, effort, limit, source) =>
   ({name:item.name, digest:item.digest, effort:effort ?? null, limit, source});
 
 function createRoutes(context, {project, refresh, ensure}) {
+  const providers = createProviders(context,{project,refresh,ensure});
   const key = id => 'ucli.ide.models.routes.v1.' + id;
   const cache = new Map();
   let lastCheck, picking = false;
@@ -51,7 +55,8 @@ function createRoutes(context, {project, refresh, ensure}) {
     }
   }
   async function verify(id, route) {
-    if (!valid(route)) throw new Error('Choose a local model first.');
+    if (!valid(route)) throw new Error('Choose a model first.');
+    if (pinned(route)) return providers.verify(id,route);
     const {items,version} = await check(id);
     const item = items.find(i => i.name === route.name && i.digest === route.digest);
     if (!item) throw new Error('The pinned model is missing or changed. Choose it again to review the new digest.');
@@ -62,7 +67,9 @@ function createRoutes(context, {project, refresh, ensure}) {
   }
   function detail(id) {
     const route = current(id);
-    if (!route) return 'Select an installed local Ollama model. No tools or paid fallback.';
+    if (!route) return 'Choose a native subscription, local model or direct API.';
+    if (pinned(route)) return !providers.usable(id,route) ? 'Enter the API key again for this window.' :
+      [accountTag(route),effortName(route.effort),permission(route),route.source].join(' · ');
     const cached = lastCheck?.items?.some(i => i.name === route.name && i.digest === route.digest);
     const status = !lastCheck ? 'unverified since restart' :
       lastCheck.error ? 'connection check failed' : cached ? 'catalog checked ' +
@@ -125,21 +132,37 @@ function createRoutes(context, {project, refresh, ensure}) {
   async function edit(id) {
     const {route,presets} = state(id);
     const rows = [
-      {label:'Choose installed model…', description:route?.name || 'No selection', action:'select'},
+      {label:'Codex · ChatGPT account…',description:'Select trusted executable and profile',provider:'codex'},
+      {label:'Claude Code · subscription…',description:'Select trusted executable and profile',provider:'claude'},
+      {label:'Ollama · installed models…', description:'Local inference', action:'select'},
+      {label:'Anthropic API…',description:'Separate API key · paid',provider:'anthropic'},
       {label:'Recommend a local model…',description:'Compare sizes and effort · review before pinning',action:'recommend'}
     ];
-    if (route) rows.push(
-      {label:'Change effort…',description:effortName(route.effort),action:'effort'},
-      {label:'Change response limit…',description:route.limit + ' tokens',action:'limit'},
-      {label:'Save as project preset…',description:describe(route),action:'save'});
+    if (pinned(route)) rows.unshift(
+      {label:'Change model or effort…',description:describe(route),provider:route.provider,reuse:true},
+      {label:'Check account and usage…',description:accountTag(route),action:'inspect'});
+    else if (route) rows.unshift({label:'Change effort…',description:effortName(route.effort),action:'effort'});
+    if (route && !native(route.provider)) rows.push({label:'Change response limit…',description:route.limit + ' tokens',action:'limit'});
+    if (route) rows.push({label:'Save as project preset…',description:describe(route),action:'save'});
+    if (providers.hasKey(id)) rows.push({label:'Forget API key for this project',action:'forget'});
     for (const preset of presets) rows.push({label:'Use ' + preset.title, description:describe(preset.route),preset,action:'apply'});
     if (presets.length) rows.push({label:'Delete a preset…',action:'delete'});
     if (route) rows.push({label:'Clear selection',description:'Leave attempts and presets intact',action:'clear'});
-    const selected = await ui.showQuickPick(rows,{title:'Local model · ' + project().name,
-      placeHolder:'Ollama · this machine · text only · no account, tools or billing'});
+    const selected = await ui.showQuickPick(rows,{title:'Model · ' + project().name,
+      placeHolder:route ? display(route) + ' · ' + describe(route) : 'Choose a provider. Nothing sends a prompt until you confirm.'});
     if (!selected) return;
     ensure(id);
+    if (selected.provider) {
+      const chosen = await providers.choose(id,selected.provider,route,selected.reuse);
+      if (chosen) await save(id,{route:chosen});
+      return;
+    }
     switch (selected.action) {
+      case 'forget': return providers.clearKey(id);
+      case 'inspect': {
+        const info = await providers.inspect(id,route);
+        return save(id,{route:{...route,usage:info.usage,checkedAt:Date.now()}});
+      }
       case 'select': case 'recommend': return selectModel(id, route, selected.action === 'recommend');
       case 'effort': {
         const info = await verify(id,{...route,effort:null});
@@ -188,6 +211,23 @@ function createRoutes(context, {project, refresh, ensure}) {
   async function connections() {
     const id = project()?.id;
     ensure(id);
+    const route = current(id);
+    const options = [
+      {label:'Select or connect a model…',description:'Codex, Claude Code, Ollama or paid Anthropic API',action:'choose'},
+      {label:'Check Ollama',description:ollama.endpoint,action:'ollama'},
+      {label:'Check native launcher availability…',description:'File metadata only',action:'files'}
+    ];
+    if (pinned(route)) options.unshift({label:'Check ' + display(route) + ' account and usage…',description:accountTag(route),action:'inspect'});
+    const selected = await ui.showQuickPick(options,{title:'Model connections · ' + project().name});
+    if (!selected) return;
+    ensure(id);
+    if (selected.action === 'choose') return pick();
+    if (selected.action === 'files') return vscode.commands.executeCommand('ucli.nativeConnections');
+    if (selected.action === 'inspect') {
+      const info = await providers.inspect(id,route);
+      if (route === current(id)) await save(id,{route:{...route,usage:info.usage,checkedAt:Date.now()}});
+      return;
+    }
     const lines = [ollama.endpoint, 'Local Ollama · no account used · no tools or cloud fallback'];
     try {
       const result = await check(id);
@@ -197,15 +237,14 @@ function createRoutes(context, {project, refresh, ensure}) {
         'Resource capacity unknown. One active request per editor window.');
     } catch (e) { lines.push(e.message); }
     ensure(id);
-    lines.push('Checked ' + new Date(lastCheck.checkedAt).toLocaleString(),
-      'Native subscriptions and direct paid APIs are unavailable in this selector.');
+    lines.push('Checked ' + new Date(lastCheck.checkedAt).toLocaleString());
     refresh();
     if (await ui.showInformationMessage('Model connections', {modal:true,detail:lines.join('\n\n')}, 'Choose model…')) {
       ensure(id);
       await pick();
     }
   }
-  return {pick, connections, current, detail, verify};
+  return {pick, connections, current, detail, verify, providers};
 }
 
 module.exports = {createRoutes, describe};
