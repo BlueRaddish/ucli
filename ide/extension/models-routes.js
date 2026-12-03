@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const ollama = require('./models-ollama');
+const {compare,observed,pool} = require('./models-routing');
 const {createProviders,pinned,native,display,accountTag,permission} = require('./models-providers');
 const ui = vscode.window;
 const limits = [512, 2048, 4096, 8192];
@@ -37,6 +38,10 @@ function createRoutes(context, {project, refresh, ensure}) {
   async function save(id, changes) {
     ensure(id);
     const next = {...state(id), ...changes};
+    // Keep the latest account reading on its presets after switching away.
+    const keyId = pool(next.route);
+    if (keyId) next.presets = next.presets.map(p=>pool(p.route) === keyId &&
+      next.route.checkedAt > (p.route.checkedAt || 0) ? {...p,route:observed(p.route,next.route)} : p);
     await context.workspaceState.update(key(id), next);
     cache.set(id,next);
     refresh();
@@ -129,6 +134,38 @@ function createRoutes(context, {project, refresh, ensure}) {
     await save(id, {route:pin(item,chosen,route?.limit || 2048,source)});
   }
 
+  async function preview(id) {
+    const original = state(id);
+    const rows = compare(original).map(item=>({
+      label:(item.eligible ? 'Review · ' : '') + item.title + ' · ' + display(item.route) + ' · ' + item.route.name,
+      description:[pinned(item.route) ? accountTag(item.route) : 'local',effortName(item.route.effort)].join(' · '),
+      detail:item.detail,item
+    }));
+    const eligible = rows.some(row=>row.item.eligible);
+    const selected = await ui.showQuickPick(rows,{title:'Compare saved quotas · ' + project().name,
+      placeHolder:eligible ? 'Review a percentage-ranked alternative · cached only · no requests' :
+        'No eligible alternative · refresh usage or save another matching account'});
+    const item = selected?.item;
+    if (!item?.eligible) return;
+    ensure(id);
+    const current = original.route;
+    const route = item.route;
+    const detail = [
+      current ? 'Current Codex account · ' + accountTag(current) : 'No current selection',
+      'New Codex account · ' + accountTag(route) + ' · ' + route.plan,
+      route.profile.exe,route.profile.home,
+      'Preset · ' + item.title + ' · ' + describe(route),item.detail,
+      'Based on the lowest remaining percentage across reported account windows. Other usage may have changed it. Subscription overages may apply.',
+      'Only the project selection changes. Sending requires a separate review and account check.'
+    ].join('\n\n');
+    if (await ui.showWarningMessage('Pin this Codex account?',{modal:true,detail},'Pin account') !== 'Pin account') return;
+    ensure(id);
+    if (state(id) !== original || !compare(original).some(r=>r.route === route && r.eligible))
+      throw new Error('Selection or quota changed. Compare saved quotas again.');
+    await save(id,{route:{...observed(route,item.latest),limit:current?.limit ?? route.limit,
+      source:'quota comparison · ' + item.title}});
+  }
+
   async function edit(id) {
     const {route,presets} = state(id);
     const rows = [
@@ -142,6 +179,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       {label:'Change model or effort…',description:describe(route),provider:route.provider,reuse:true},
       {label:'Check account and usage…',description:accountTag(route),action:'inspect'});
     else if (route) rows.unshift({label:'Change effort…',description:effortName(route.effort),action:'effort'});
+    if (route || presets.length) rows.unshift({label:'Compare saved quotas…',description:'Offline · keep model and effort',action:'compare'});
     if (route && !native(route.provider)) rows.push({label:'Change response limit…',description:route.limit + ' tokens',action:'limit'});
     if (route) rows.push({label:'Save as project preset…',description:describe(route),action:'save'});
     if (providers.hasKey(id)) rows.push({label:'Forget API key for this project',action:'forget'});
@@ -158,10 +196,12 @@ function createRoutes(context, {project, refresh, ensure}) {
       return;
     }
     switch (selected.action) {
+      case 'compare': return preview(id);
       case 'forget': return providers.clearKey(id);
       case 'inspect': {
         const info = await providers.inspect(id,route);
-        return save(id,{route:{...route,usage:info.usage,checkedAt:Date.now()}});
+        if (route === current(id)) return save(id,{route:observed(route,info)});
+        return;
       }
       case 'select': case 'recommend': return selectModel(id, route, selected.action === 'recommend');
       case 'effort': {
@@ -186,9 +226,12 @@ function createRoutes(context, {project, refresh, ensure}) {
         await save(id,{presets:[{title,route},...kept]});
         break;
       }
-      case 'apply':
-        await verify(id,selected.preset.route);
-        return save(id,{route:{...selected.preset.route,source:'preset · ' + selected.preset.title}});
+      case 'apply': {
+        const preset = selected.preset;
+        const info = await verify(id,preset.route);
+        const verified = pinned(preset.route) ? observed(preset.route,info) : preset.route;
+        return save(id,{route:{...verified,source:'preset · ' + preset.title}});
+      }
       case 'delete': {
         const choice = await ui.showQuickPick(presets.map(p => ({label:p.title,description:describe(p.route),p})), {title:'Delete preset · active pin stays unchanged'});
         if (choice && await ui.showWarningMessage('Delete “' + choice.label + '”?',{modal:true},'Delete'))
@@ -225,7 +268,7 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (selected.action === 'files') return vscode.commands.executeCommand('ucli.nativeConnections');
     if (selected.action === 'inspect') {
       const info = await providers.inspect(id,route);
-      if (route === current(id)) await save(id,{route:{...route,usage:info.usage,checkedAt:Date.now()}});
+      if (route === current(id)) await save(id,{route:observed(route,info)});
       return;
     }
     const lines = [ollama.endpoint, 'Local Ollama · no account used · no tools or cloud fallback'];

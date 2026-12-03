@@ -58,8 +58,13 @@ function account(value) {
 
 function limits(result) {
   const rate = result?.rateLimits;
-  const windows = [rate?.primary,rate?.secondary].filter(w=>Number.isFinite(w?.usedPercent));
-  return {blocked:rate?.spendControlReached === true || windows.some(w=>w.usedPercent >= 100),
+  const reported = [rate?.primary,rate?.secondary].filter(w=>w != null);
+  const windows = reported.filter(w=>Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100);
+  const blocked = rate?.spendControlReached === true || reported.some(w=>Number.isFinite(w.usedPercent) && w.usedPercent >= 100);
+  const quota = {blocked,windows:windows.length === reported.length ? windows.map(w=>({
+    usedPercent:w.usedPercent,resetsAt:Number.isSafeInteger(w.resetsAt) ? w.resetsAt : null
+  })) : []};
+  return {blocked,quota,
     usage:windows.map(w=>{
       const reset = Number.isSafeInteger(w.resetsAt) ? ' · reset ' + new Date(w.resetsAt * 1000).toLocaleString() : '';
       return (w.windowDurationMins || '?') + ' min · ' + Math.max(0,100 - w.usedPercent) + '% left' + reset;
@@ -82,6 +87,7 @@ async function check(rpc) {
     throw new Error('Use a dedicated Codex profile without active MCP servers, plugins, notifications or custom endpoints.');
   const identity = account(await rpc.call('account/read',{refreshToken:false}));
   let usage;
+  const checkedAt = Date.now();
   try { usage = await rpc.call('account/rateLimits/read',{}); }
   catch (error) { if (!error.message.includes('rejected account/rateLimits/read')) throw error; }
   const page = await rpc.call('model/list',{modelProvider:'openai',includeHidden:false,limit:100});
@@ -91,7 +97,7 @@ async function check(rpc) {
         .filter(value=>typeof value === 'string' && /^[a-z]{1,15}$/.test(value))
     }));
   if (!items.length) throw new Error('Codex returned no available text models.');
-  return {...identity,version,items,...limits(usage)};
+  return {...identity,version,items,...limits(usage),checkedAt};
 }
 
 function assertThread(result,route,cwd,parent) {

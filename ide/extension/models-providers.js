@@ -8,6 +8,7 @@ const {identify,hash,samePath} = require('./models-process');
 const codex = require('./models-codex');
 const claude = require('./models-claude');
 const api = require('./models-paid');
+const {observed} = require('./models-routing');
 const labels = {codex:'Codex',claude:'Claude Code',anthropic:'Anthropic API'};
 const ui = vscode.window;
 const native = provider => provider === 'codex' || provider === 'claude';
@@ -147,8 +148,8 @@ function createProviders(context,{ensure,project,refresh}) {
       effort = choice.effort;
     }
     ensure(id);
-    return {provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
-      version:info.version,usage:info.usage,plan:info.plan,checkedAt:Date.now(),source:'manual'};
+    return observed({provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
+      version:info.version,plan:info.plan,source:'manual'},info);
   }
 
   function review(route) {

@@ -17,6 +17,16 @@ For native routes, select the executable itself (on Windows, `codex.exe` or `cla
 
 Confirming a connection runs the selected application and may contact its provider. UCLI verifies the executable digest again before launch. Re-select it after upgrading. Labels, profile paths, fingerprints, model choices and attempt text are retained locally. Native credentials remain with the client. Account fingerprints are derived from reported login details and plan, including workspace name or organization where available. They are change detectors, not cryptographic proof of account identity. The clients can also maintain independent logs or sessions. Use a dedicated profile without unrelated integrations. A trusted native program and its managed configuration retain normal host privileges.
 
+### Compare saved quotas
+
+Save a preset for each account, then choose **Compare saved quotas** in the model picker. The comparison uses only the current project's saved observations. It never starts a client, contacts a provider or submits a prompt. For a fresh reading, explicitly select the desired preset and approve its connection check, or use **Check account and usage** on the current account.
+
+Codex alternatives appear in order of remaining percentage in their most restrictive reported window. The picker shows when usage was checked and the reported reset time. Presets with the same account fingerprint share one reading across models and profiles. UCLI uses the newest observation and lists at most one eligible preset per account. Percentages do not predict comparable message counts across plans. Activity since a check may have used more quota.
+
+Readings expire after five minutes or when a reported reset passes. A reset requires a new check. Unknown readings, missing reset times, reached limits, Claude Code, local capacity and separately billed API keys stay visible but cannot be recommended. Older presets need a new check to supply structured quota data.
+
+Choose a **Review** row to inspect the account, profile and settings. **Pin account** changes only the project selection. A current pin requires the same provider, model and effort and keeps its token limit. Use the regular model picker to change those settings. Sending still requires separate confirmation and a new account check. Subscription overages can apply.
+
 ### Codex
 
 The [Codex app server](https://developers.openai.com/codex/app-server/) runs over private stdio. UCLI requests a separate working directory per project and profile, read-only sandboxing, no shell or web search, and no approvals. It declines server requests for tool access and rejects detected active MCP servers, enabled plugins and endpoint overrides. It sends no automatic repository attachments. Confirm that the profile's own instructions are appropriate for the task. The [protocol definitions](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2) determine the supported model, usage, thread and account fields.
@@ -64,7 +74,7 @@ A match is a candidate. The check never executes a file, reads a launcher body, 
 
 ## Offline verification
 
-Run `node --test ide/tests/models*.test.js` for synthetic protocol, usage, identity, exact resume, SSE, startup and cancellation checks. The native binaries, live account bindings, working directories, provider-side permissions, billing, model availability and real response support require separate checks against authorized installations.
+Run `node --test ide/tests/models*.test.js` for synthetic protocol, usage, quota comparison, account switching, identity, exact resume, SSE, startup and cancellation checks. The native binaries, live account bindings, working directories, provider-side permissions, billing, model availability and real response support require separate checks against authorized installations.
 
 ## Combined validation still due
 
