@@ -109,11 +109,18 @@ async function activate(context){
     if(!panel?.visible&&!inspector?.visible)vscode.window.showWarningMessage(notice);
   }
   function setDraft(text,b=book()){if(current(b))current(b).draft=text;else b.scratch=text;}
-  async function appendDraft(text,projectId){
+  async function appendDraft(text,projectId,receipt){
     if(!projectId||project()?.id!==projectId||typeof text!=='string'||!text.trim())throw new Error('Open the intended project and review the draft again.');
     const b=book(),value=[current(b)?.draft??b.scratch,text].filter(Boolean).join('\n\n');
     if(Buffer.byteLength(value)>128*1024)throw new Error('Keep the combined draft below 128 KiB.');
-    setDraft(value,b);await persist(projectId);
+    if(receipt&&b.imports?.includes(receipt))throw new Error('This transfer already reached this project.');
+    const previous=current(b)?.draft??b.scratch,imports=b.imports;
+    if(receipt)b.imports=[receipt,...(imports||[])].slice(0,256);
+    setDraft(value,b);
+    try{await persist(projectId);}catch(error){
+      if((current(b)?.draft??b.scratch)===value){setDraft(previous,b);b.imports=imports;}
+      throw error;
+    }
     if(project()?.id===projectId){await openChat();refresh();}
   }
   async function savePrompt(input){
@@ -259,7 +266,11 @@ async function activate(context){
     const candidates=vscode.window.visibleTextEditors.filter(e=>!e.selection.isEmpty);
     const editor=vscode.window.activeTextEditor|| (candidates.length===1?candidates[0]:undefined);if(!editor||editor.selection.isEmpty)throw new Error('Select source text in one visible editor first.');
     const text=editor.document.getText(editor.selection);if(Buffer.byteLength(text)>64000)throw new Error('Select less than 64 KiB of source context.');
-    const name=vscode.workspace.asRelativePath(editor.document.uri,vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath!==project()?.path),draft=current()?current().draft:book().scratch;
+    const owner=project(),uri=editor.document.uri;
+    if(!owner||uri.scheme!=='file'||vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath!==owner.path)
+      throw new Error('Select source text from the active project before attaching it.');
+    const name=vscode.workspace.asRelativePath(uri,false),draft=current()?current().draft:book().scratch;
+    if(Buffer.byteLength(text+draft+name+editor.document.languageId)+25>128*1024)throw new Error('Keep the combined draft below 128 KiB.');
     setDraft(draft+`\n\nFile: ${name}\n\`\`\`${editor.document.languageId}\n${text}\n\`\`\`\n`);await persist();await openChat();refresh();
   }
   function recordTerminal(terminal,name,owned,id=crypto.randomUUID(),p=project()){
@@ -508,15 +519,15 @@ async function activate(context){
   const history=createHistory(context,{project,projects,appendDraft,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
   const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
-  assistant=createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
-  const workflows=createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,refresh});
+  assistant=createAssistant(context,{project,projects,activity,snapshot,openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
+  const workflows=createWorkflows(context,{project,projects,recordTerminal,showSession,appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
   const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot});
   const publish=createPublish(context,{project});
   const watch=createWatch(context,{project,projects,refresh:refreshActivity});
   const preview=createPreview(context,{project,appendDraft});
-  const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft});
+  const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id)});
   async function tools(){
     const rows=[];
     for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){

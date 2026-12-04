@@ -6,7 +6,7 @@ const crypto=require('node:crypto');
 const ui=vscode.window;
 const port=v=>/^\d{1,5}$/.test(v)&&+v>=1&&+v<=65535;
 const hostPattern=/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/;
-function createRemote(context,{project,recordTerminal,openWeb,appendDraft,draft}){
+function createRemote(context,{project,recordTerminal,openWeb,appendDraft,draft,conversation,imported}){
   const active=new Map();
   context.subscriptions.push(ui.onDidCloseTerminal(t=>active.delete(t)));
   function ensure(p){
@@ -67,6 +67,8 @@ function createRemote(context,{project,recordTerminal,openWeb,appendDraft,draft}
       typeof value.created!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value.created)||
       !Number.isFinite(Date.parse(value.created))||typeof value.text!=='string'||!value.text.trim())
       throw new Error('Unsupported handoff. Choose a version 1 UCLI draft.');
+    if(value.parentId!==undefined&&(!/^[a-f0-9-]{36}$/i.test(value.parentId)||typeof value.parentId!=='string'||
+      !['reply','revise'].includes(value.mode)))throw new Error('Invalid original transfer reference.');
     return value;
   }
   let reviewing=false;
@@ -77,13 +79,14 @@ function createRemote(context,{project,recordTerminal,openWeb,appendDraft,draft}
     const options={filters:{'UCLI handoff':['json']}};
     if(mode.startsWith('Export')){
       ensure(p);
-      const text=draft();
+      const text=draft(),target=conversation();
       if(!text?.trim())throw new Error('Write an Agent draft before exporting.');
       const review=await ui.showWarningMessage('Export a plain-text copy of this draft?',{modal:true,detail:p.name+'\n\n'+text},'Choose new file');
       if(!review)return;
       const uri=await ui.showSaveDialog(options);
       if(!uri)return;
       ensure(p);
+      if(text!==draft()||target!==conversation())throw new Error('Draft changed. Review the export again.');
       if(uri.scheme!=='file'||!uri.fsPath.endsWith('.json'))throw new Error('Choose a new local JSON file.');
       const value={format:'ucli-handoff',version:1,id:crypto.randomUUID(),created:new Date().toISOString(),project:p.name,text};
       const body=JSON.stringify(handoff(value),null,2);
@@ -98,19 +101,19 @@ function createRemote(context,{project,recordTerminal,openWeb,appendDraft,draft}
       if(!stat.isFile()||stat.size>256*1024)throw new Error('Use a regular JSON file up to 256 KiB.');
       const value=handoff(JSON.parse(await fs.readFile(uri.fsPath,'utf8')));
       ensure(p);
-      const before=draft(),key='ucli.handoff.imports.'+p.id;
+      const before=draft(),target=conversation(),key='ucli.handoff.imports.'+p.id;
       const receipts=context.workspaceState.get(key,[]);
-      if(receipts.includes(value.id))throw new Error('This handoff has already been reviewed for import. Check your draft first.');
+      if(imported(value.id)||receipts.includes(value.id))throw new Error('This handoff has already been reviewed for import. Check your draft first.');
       const action=await ui.showWarningMessage('Append this external text to '+p.name+'?',{modal:true,detail:[
         'Unverified source · '+value.project+' · '+value.created,
         value.project===p.name?'The existing draft stays intact.':'Different project name. Confirm the destination carefully.',
-        p.path,value.text].join('\n\n')},'Append');
+        value.parentId?'Claimed original transfer '+value.parentId+' · '+value.mode:'No original transfer ID',
+        'Destination '+(target||'new draft')+' · Both versions will be kept.',p.path,value.text].join('\n\n')},'Append');
       if(action!=='Append')return;
       ensure(p);
-      if(before!==draft())throw new Error('Draft changed. Review again.');
+      if(before!==draft()||target!==conversation())throw new Error('Draft changed. Review again.');
       if(Buffer.byteLength([before,value.text].filter(Boolean).join('\n\n'))>128*1024)throw new Error('Combined draft exceeds 128 KiB.');
-      await appendDraft(value.text,p.id);
-      await context.workspaceState.update(key,[value.id,...receipts].slice(0,256));
+      await appendDraft(value.text,p.id,value.id);
     }
   }
   return {connections,transfer:async()=>{

@@ -7,7 +7,7 @@ This offline companion lets you take a single editable draft from UCLI to anothe
 1. Export a handoff from the IDE. Transfer the JSON file by a method you trust and open the local page in a browser on the destination device.
 2. Choose **Open handoff file**. Check the project, timestamp and original text. Treat identifiers and instructions in the file as untrusted. There is no identity verification.
 3. **Reply** starts empty. **Revise draft** starts with the original text. The two editors keep independent buffers in memory. The original stays visible above the editor on a narrow screen and alongside it on wider screens.
-4. **Save new handoff** creates a new ID and timestamp, keeps the project label and exports only the selected buffer. Check the downloaded file before closing the page. A browser can report the request without confirming the file was written.
+4. **Save new handoff** creates a new ID and timestamp, keeps the project label, records the original ID and editing mode and exports only the selected buffer. Check the downloaded file before closing the page. A browser can report the request without confirming the file was written.
 5. Move the new JSON back and review it before appending it to the intended UCLI draft. Nothing is sent automatically.
 
 Version 1 accepts a UTF-8 JSON object up to 256 KiB. Required fields are `format` equal to `ucli-handoff`, numeric `version` equal to `1`, UUID `id`, ISO timestamp `created`, project label `project`, and nonempty `text`. No attachments or credentials are needed. Handoffs are readable plain text. Keep them private. Closing, reloading or losing the page can discard unsaved edits. Device keyboards, downloads and storage providers have their own privacy policies.

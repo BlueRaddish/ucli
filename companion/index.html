@@ -116,7 +116,7 @@ function parse(bytes){
   return data;
 }
 function envelope(id,created){
-  return JSON.stringify({format:'ucli-handoff',version:1,id,created,project:active.project,text:buffers[which]},null,2);
+  return JSON.stringify({format:'ucli-handoff',version:1,id,created,parentId:active.id,mode:which,project:active.project,text:buffers[which]},null,2);
 }
 function update(){
   if(active){

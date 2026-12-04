@@ -35,6 +35,7 @@ function decode(source,stat){
       if(row.type==='session_meta'){
         const sid=p.id||p.session_id;
         if(id&&id!==sid)throw new Error('Mixed session identifiers.');
+        if(id&&folder!==p.cwd)throw new Error('Transcript spans multiple folders.');
         id=sid;folder=p.cwd;
       }else if(p.type==='message')add(p.role,p.content,row.timestamp);
     }else if(['assistant','user'].includes(row.type)&&row.sessionId){
