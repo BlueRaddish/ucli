@@ -44,3 +44,4 @@ button.primary{padding-inline:14px}
 .attempt-row{border-top:1px solid var(--vscode-panel-border);padding:10px 0}
 .attempt-row p{margin:6px 0}
 @media(max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.detail{padding:16px 0;border:0;border-top:1px solid var(--vscode-panel-border)}}
+.terminal-name{display:block;margin-top:8px}

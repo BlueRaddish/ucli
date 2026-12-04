@@ -5,10 +5,18 @@ The goal is to split a change into independent tasks, see what is blocked, then 
 ## Start a run
 
 1. Open Workflows in a trusted local project. Start with the review plan, or name a workflow and add steps. Use **Copy as new run** to keep the plan and start with empty attempts.
-2. Choose a manual check, an Agent draft or a specific revision of a saved project command. Select required outputs. Independent steps have no prerequisites. Give each step a concrete evidence requirement. A changed command needs to be rebound using **Edit step**.
-3. **Start ready commands** lets you select independent commands within the available limit. Approve each exact shell command and folder separately. Confirmations are sequential and accepted jobs can run concurrently. Declining a command skips later starts in that batch. Earlier starts stay active.
+2. Choose a manual check, a review terminal, an Agent draft or a specific revision of a saved project command. Select required outputs. Independent steps have no prerequisites. Give each step a concrete evidence requirement. A changed command needs to be rebound using **Edit step**.
+3. **Start ready tasks** lets you select independent commands and review terminals within the available limit. Approve each exact shell command and folder separately. Confirmations are sequential and accepted jobs can run concurrently. Declining a command skips later starts in that batch. Earlier starts stay active.
 4. An Agent draft shows the task and prerequisite evidence for review. A standalone handoff can include a selection of up to 6,000 characters from the current project. Review the full text before appending it. Choose the destination model and send separately in Agent.
 5. Inspect the result, then **Record evidence** or **Mark failed**. Evidence is your own verification note. Use a commit ID, test receipt or artifact path. A successful shell exit alone cannot satisfy a step. Only verified outputs unblock dependents.
+
+## Independent agent reviews
+
+Choose the parallel agent review template. Behavior and regression reviews can run together. Compare review findings becomes ready when both reviews have evidence. Copy the plan to reuse its assignments and checks with fresh attempts.
+
+For each review, choose the current project or a linked Git worktree open in the same workspace. Verify the displayed folder and commit. Choose an installed native executable outside the project and checkout, or use a manual shell for wrappers and custom launchers. Approve each terminal separately. The plan stays with its original project. Each terminal is recorded under its chosen checkout.
+
+Use **Show terminal** to return to the exact session. Enter your assignment there yourself. Independent terminals use their own CLI permissions. The board neither creates a provider team nor reads its progress. An open terminal indicates only that UCLI still sees the terminal. Inspect the result before returning to the board to review and enter evidence. After a restart or terminal closure, check that work has stopped before resolving an unknown result.
 
 ## Recovery
 
@@ -24,6 +32,8 @@ Use **Worktrees → New task worktree** in a trusted local Git root. Choose the 
 
 Review committed differences from the common ancestor in a diff editor. Merge using your usual Git tools. Cleanup is available only for a tracked UCLI checkout whose directory identity and branch still match. Git must report it merged into the active HEAD with no changes, untracked or ignored files. Close other windows using the checkout first. Removal uses Git without force and keeps the branch.
 
-## Coverage awaiting the combined test pass
+## Verification
+
+Run `node --test ide/tests/workflows.test.js` for graph, evidence, interruption and approval checks with simulated terminals and checkouts.
 
 Exercise two independent commands and a dependent handoff, edit one command between selection and confirmation, restart with one missing result, and verify a retry keeps the other output. Check keyboard use, narrow views, themes, conflicts, dirty worktrees and interrupted operations on disposable data. No native team coordination, automated merging, unattended dispatch or cross-account transfer is provided by this board.

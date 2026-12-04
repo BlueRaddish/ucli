@@ -33,12 +33,12 @@ function choose(s){
 function number(step){return model.plan.steps.indexOf(step)+1;}
 function named(s){return number(s)+' · '+s.name;}
 function resolve(id){return model.plan.steps.find(s=>s.id===id);}
-function state(s){return el('span','state '+s.status,words[s.status]);}
+function state(s){return el('span','state '+s.status,s.native&&s.status==='running'?'Terminal open':words[s.status]);}
 function summary(plan){
   const total=plan.steps.length;
   const count=status=>plan.steps.filter(s=>s.status===status).length;
   return [count('verified')+' of '+total+' verified',count('ready')+' ready',
-    count('running')+' running',count('review')+' to review',plan.paused?'Paused':plan.slots+' open slots'].join('  ·  ');
+    count('running')+' active',count('review')+' to review',plan.paused?'Paused':plan.slots+' open slots'].join('  ·  ');
 }
 function entry(step){
   const b=button('','step-'+step.id,()=>choose(step),'step');
@@ -74,6 +74,7 @@ function details(plan,s){
   const aside=el('section','detail');
   const title=el('h2','',named(s));title.tabIndex=-1;title.dataset.key='detail';
   aside.append(state(s),title,el('div','muted',s.kind+(s.command?' · '+s.command:'')));
+  if(s.native)aside.append(el('p','muted','Independent local terminal. You choose the launcher and checkout before each start. Enter your own prompt. Native team membership and agent progress are unverified.'));
   if(s.after.length){
     aside.append(el('h3','','Required outputs'));
     for(const id of s.after){
@@ -90,7 +91,7 @@ function details(plan,s){
     if(!s.retry)controls.append(el('p','','Five attempts used. Copy the workflow to start a new run.'));
     else if(plan.paused)controls.append(el('p','','Resume the workflow to start this step.'));
     else if(!plan.slots)controls.append(el('p','','Wait for a running command or resolve an uncertain attempt first.'));
-    else primary(s.status==='failed'?'Retry step…':s.command?'Review command…':s.kind==='Agent draft'?'Prepare handoff…':'Start check','run');
+    else primary(s.status==='failed'?'Retry step…':s.command?'Review command…':s.native?'Open review terminal…':s.kind==='Agent draft'?'Prepare handoff…':'Start check','run');
   }
   if(s.status==='blocked')controls.append(el('p','','Verify the required outputs first.'));
   if(s.status==='review'){
@@ -98,9 +99,10 @@ function details(plan,s){
     controls.append(act('Mark failed…','fail',s.id));
   }
   if(['starting','running','unknown'].includes(s.status)){
-    controls.append(el('p','','Review the original terminal before resolving a missing outcome.'));
-    controls.append(act('Resolve manually…','resolve',s.id));
+    if(!s.native)controls.append(el('p','','Review the original terminal before resolving a missing outcome.'));
+    controls.append(act(s.native?'Review outcome…':'Resolve manually…','resolve',s.id));
   }
+  if(s.live)controls.prepend(act('Show terminal','terminal',s.id));
   if(last?.event)controls.append(act('Open result','event',s.id));
   if(!last||s.status==='failed')controls.append(act('Edit step…','edit',s.id));
   if(!last&&!plan.steps.some(other=>other.after.includes(s.id)))controls.append(act('Remove…','remove',s.id,'quiet'));
@@ -108,7 +110,8 @@ function details(plan,s){
   if(last)aside.append(el('h3','','Attempts'));
   for(const [i,a] of [...s.attempts].reverse().entries()){
     const box=el('div','attempt-row');
-    box.append(el('strong','',String(s.attempts.length-i)+' · '+words[a.state]),el('div','muted',new Date(a.time).toLocaleString()));
+    box.append(el('strong','',String(s.attempts.length-i)+' · '+(a.terminalName&&a.state==='running'?'Terminal open':words[a.state])),el('div','muted',new Date(a.time).toLocaleString()));
+    if(a.terminalName)box.append(el('strong','terminal-name',a.terminalName),el('div','muted',a.folder),el('div','muted',a.head?'Launch HEAD · '+a.head:'No pinned Git commit'));
     if(a.assignment&&(a.assignment!==s.name||a.requirement!==s.check))
       box.append(el('p','',a.assignment+' · '+a.requirement));
     if(a.note)box.append(el('p','',a.note));
@@ -128,14 +131,17 @@ function render(focus){
   owner.append(el('span','eyebrow','UCLI  /  WORKFLOWS'),el('div','muted',model.path));
   const global=el('div','actions');
   global.append(act('Worktrees…','worktrees'),act('New workflow…','new'));
+  if(plan)global.append(act('Parallel review…','reviews'));
   heading.append(owner,global);root.append(heading);
   const status=el('div',model.notice?'warning':'muted',model.notice||(model.busy?'Working…':''));
   status.setAttribute('role','status');root.append(status);
   if(!plan){
     const intro=el('section','intro');
-    intro.append(el('h1','','Plan parallel work'),el('p','','Connect a project command, an editable Agent draft or a manual check. Record evidence before dependent steps can start.'),
-      act('Start from a review plan…','sample',undefined,'primary'),
-      el('p','muted','Commands require confirmation. Drafts stay local until you send them. Keep credentials out of saved evidence.'));
+    intro.append(el('h1','','Plan parallel work'),el('p','','Start two independent reviews, verify their findings and compare the results. Or create a workflow from a blank plan.'),
+      act('Parallel agent review…','reviews',undefined,'primary'),
+      el('p','muted','Choose each checkout and launcher separately. You enter the prompts in the native terminals. UCLI tracks your evidence locally.'),
+      act('Start from a review plan…','sample'),
+      el('p','muted','Use editable drafts and manual checks for a change and its release notes.'));
     root.append(intro);return;
   }
   const label=el('label','plan-select','Workflow');
@@ -155,8 +161,8 @@ function render(focus){
   summaryBox.append(el('strong','',summary(plan)));
   const actions=el('div','actions');
   actions.append(act('Add step…','add',undefined,'primary'));
-  if(plan.steps.some(s=>s.command&&s.status==='ready')&&!plan.paused&&plan.slots)
-    actions.append(act('Start ready commands…','batch'));
+  if(plan.steps.some(s=>(s.command||s.native)&&s.status==='ready')&&!plan.paused&&plan.slots)
+    actions.append(act('Start ready tasks…','batch'));
   actions.append(act('Limit · '+plan.limit,'limit'),act(plan.paused?'Resume':'Pause','pause'));
   summaryBox.append(actions);
   if(plan.paused)summaryBox.append(el('p','','New starts paused. Existing jobs keep running.'));
