@@ -186,7 +186,7 @@ el('export').addEventListener('click',()=>{
   try{
     const id=uuid(),json=envelope(id,new Date().toISOString());
     if(bridge)return bridge.save(json);
-    const link=el('a');
+    const link=document.createElement('a');
     link.download='ucli-'+which+'-'+id+'.json';
     link.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
     document.body.append(link);link.click();link.remove();
