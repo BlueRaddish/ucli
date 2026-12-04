@@ -507,6 +507,6 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       'Search work or choose an action · Local to this editor workspace');
     if(choice)await choice.action();
   }
-  return {home,reminders,quiet,notes,schedules,status:()=>summary(),visible};
+  return {home,reminders,quiet,notes,schedules,status:summary,visible};
 }
 module.exports={createAssistant};

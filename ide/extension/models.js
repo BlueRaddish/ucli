@@ -359,7 +359,15 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     } finally { editingHistory = false; }
   }
 
-  return {pick:routes.pick, connections:routes.connections, attempts, resume:()=>attempts(true), send, stop, status, messages:conversationMessages};
+  function overview(){
+    const id=project()?.id;
+    ensure(id);
+    const route=routes.current(id);
+    return {provider:route?display(route):null,busy:active?.projectId===id,
+      canReview:status().enabled,
+      attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
+  }
+  return {overview,pick:routes.pick, connections:routes.connections, attempts, resume:()=>attempts(true), send, stop, status, messages:conversationMessages};
 }
 
 module.exports = {createModels};

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 'use strict';
 
-const {request, usage} = require('./control');
+const {request, usage, operations} = require('./control');
 const args = process.argv.slice(2);
-if (args.length === 1 && ['--help','-h'].includes(args[0])) {
-  console.log(usage + '\nUse UCLI_IDE_SESSION instead of --session to target the same window repeatedly.');
+if(args[0]==='complete' && args.length<=2){
+  for(const name of operations)if(name.startsWith(args[1]||''))console.log(name);
+} else if (args.length === 1 && ['--help','-h'].includes(args[0])) {
+  console.log(usage + '\nUse UCLI_IDE_SESSION instead of --session to target the same window repeatedly. Use complete [prefix] to list commands without connecting.');
 } else {
   const file = args[0] === '--session' ? args.splice(0, 2)[1] : process.env.UCLI_IDE_SESSION;
   async function run() {

@@ -225,9 +225,10 @@ async function run(){
         assert(result,'confirmed shell result '+JSON.stringify(api.activity.list().filter(e=>e.paneId===pane)));
         assert.match(api.tracker.get(result.turnId).output,/347/);
         assert(!JSON.stringify(api.activity.list()).includes('Write-Output'));
-        await api.activity.markRead(result.id);t.dispose();
+        await api.activity.markRead(result.id);
       }else if(action.command==='stopBridge'){
         await api.control.stop();
+        vscode.window.terminals.find(t=>t.name==='QA live output')?.dispose();
         const [primary,other]=api.projects.list();
         await api.activity.record({id:'persisted',state:'waiting',source:'QA',title:'Pending after restart',paneId:action.pane,projectId:other.id});
         await api.projects.select(primary.id);await api.openChat();
@@ -317,6 +318,7 @@ async function run(){
         assert.equal(result.projectId,api.projects.current().id);
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
+      }else if(action.command==='endBrowserBridge'){await api.control.stop();
       }else if(action.command==='tool'){
         assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','voice','browser','chat'].includes(action.name));
         void vscode.commands.executeCommand('ucli.'+action.name);

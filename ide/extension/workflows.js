@@ -288,6 +288,10 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
   }
   context.subscriptions.push(projects.onChange(()=>{if(last!==project()?.id){last=project()?.id;notice='';render();}}),
     {dispose(){clearInterval(timer);panel?.dispose();}});
-  return {home,worktrees:()=>runLocked(trees),handoff:()=>runLocked(p=>draft(p))};
+  function overview(){
+    return load(project()).plans.map(plan=>({id:plan.id,paused:!!plan.paused,limit:plan.limit,
+      steps:plan.steps.map(s=>({id:s.id,kind:s.kind,after:s.after,state:status(plan,s)}))}));
+  }
+  return {overview,home,worktrees:()=>runLocked(trees),handoff:()=>runLocked(p=>draft(p))};
 }
 module.exports={createWorkflows};

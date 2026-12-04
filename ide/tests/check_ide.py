@@ -429,8 +429,31 @@ def main():
                 return
             assert result.returncode==0,(args,result.stderr)
             return json.loads(result.stdout)
+        def approved_operation(label,scope,*args):
+            child=subprocess.Popen(['node',bridge['cli'],'--session',bridge['descriptor'],*args],
+                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+                                   encoding='utf8',creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                dialog=native.locator('.monaco-dialog-box')
+                dialog.wait_for()
+                assert scope in dialog.inner_text(),dialog.inner_text()
+                native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==='+json.dumps(label)+').click()')
+                result,error=child.communicate(timeout=25)
+                assert child.returncode==0,error
+                return json.loads(result)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
         inventory=cli('list')
         primary,secondary=inventory['projects']
+        capability=cli('capabilities')
+        check(capability['api']==1 and 'overview' in capability['operations'] and 'send' in capability['disabled'],'Local control reports version, operations and disabled tools')
+        overview=cli('overview',inventory['current'])
+        check(overview['projectId']==inventory['current'] and not overview['model']['attempts'] and
+              'Unsent follow-up' not in json.dumps(overview) and 'Review this code' not in json.dumps(overview),
+              'Project status excludes drafts, prompt text and account identity')
+        cli('overview',next(p['id'] for p in inventory['projects'] if p['id']!=inventory['current']),fail=True)
         check(primary['id']!=secondary['id'] and primary['name']==secondary['name'] and secondary['branch']=='review' and secondary['pr']=='sample/checkout#31','Same-named projects have distinct IDs and local Git branch and PR context')
         check(int(web_url.split(':')[-1].strip('/')) in primary['ports'],'Recent localhost preview belongs to the original project')
         check('Unsent follow-up' not in json.dumps(inventory),'Control inventory contains no prompt or draft content')
@@ -447,6 +470,13 @@ def main():
         check(second.locator('#prompt').input_value()=='','Second project starts with its own empty composer')
         second.locator('#prompt').fill('Other project draft')
         check(action('state')['draft']=='Other project draft','Separate second-project draft is saved')
+        request=['draft',chat['id'],'qa_review_once_01','Reviewed local addition']
+        result=approved_operation('Append',request[-1],*request)
+        cli(*request,fail=True)
+        check(result['appended'] and not result['submitted'] and wait_for_prompt(second,'Other project draft\n\nReviewed local addition'),
+              'An approved local draft request appends once, never submits, and rejects replay')
+        second.locator('#prompt').fill('Other project draft')
+        check(action('state')['draft']=='Other project draft','Reviewed text can be edited before submission')
         shell=cli('create','cli',secondary['id'])
         action('rememberShell')
         snapshot=action('trackHooks',pane=shell['id'])
@@ -478,6 +508,11 @@ def main():
         check(not any(x['id']==shell['id'] for x in cli('list')['panes']),'Closed targets show history and reject stale focus without creating a replacement')
         action('liveCommand')
         check(True,'Tracked PowerShell execution streams real output, verifies its exit code and keeps command text out of history')
+        tracked=next(p for p in cli('list')['panes'] if p.get('name')=='QA live output')
+        evidence=approved_operation('Share once','347','output',tracked['id'])
+        changes=cli('events',tracked['id'])
+        check('347' in evidence['output'] and any(e['state']=='result' for e in changes['events']),
+              'One approved CLI output snapshot and a matching result event belong to the owned pane')
         action('stopBridge',pane=shell['id'])
         cli('list',fail=True)
         check(not Path(bridge['descriptor']).exists(),'Disabling local control invalidates the CLI and removes its session file')
@@ -576,12 +611,46 @@ def main():
             isolated.get_by_role('button',name='Add to draft').click()
             preview_and_cancel('Element',[web_url,'UCLI web pane'])
             check(action('state')['draft']=='Unsent follow-up survives restart','Declined element leaves the original draft untouched')
+            bridge=action('startBridge')
+            browser_id=next(row['id'] for row in cli('list')['panes'] if row['kind']=='browser')
+            capture=approved_operation('Share once',web_url,'page',browser_id)
+            check(capture['url']==web_url and capture['image'] and len(capture['elements'])==3,
+                  'One approval shares only the displayed browser capture')
+            link=next(i for i,node in enumerate(capture['elements']) if node['tag']=='a')
+            click=['click',browser_id,capture['id'],str(link)]
+            result=approved_operation('Allow once',web_url,*click)
+            check(result['outcome']=='dispatched' and 'Next page reached' in isolated.locator('body').inner_text(),
+                  'Approved browser click reaches the expected local destination')
+            cli(*click,fail=True)
+            check('Next page reached' in isolated.locator('body').inner_text(),'Consumed browser snapshot cannot be replayed')
+            isolated.get_by_role('button',name='Add to draft').click()
+            dialog=native.locator('.monaco-dialog-box')
+            dialog.wait_for()
+            assert 'Next page reached' in dialog.inner_text()
+            native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Append to draft").click()')
+            end=time.monotonic()+6
+            while time.monotonic()<end and 'Next page reached' not in action('state')['draft']:time.sleep(.1)
+            page,editor=find_frame()
+            check('Next page reached' in editor.locator('#prompt').input_value() and web_url+'next' in action('state')['draft'],
+                  'Chosen element reaches an editable draft with its original URL')
+            editor.locator('#prompt').fill('Unsent follow-up survives restart')
+            check(action('state')['draft']=='Unsent follow-up survives restart','Edited draft keeps only approved content')
+            cli('focus',browser_id)
+            page,isolated=find_frame('browser')
+            action('endBrowserBridge')
             isolated.get_by_role('button',name='Close profile').click()
             time.sleep(.5)
         action('tool',name='workflows')
         page,board=find_frame('workflows')
         board.get_by_role('heading',name='Plan parallel work').wait_for()
         check(board.get_by_role('button',name='New workflow').count()==1,'Workflow editor opens without launching a command')
+        board.get_by_role('button',name='Parallel agent review').click()
+        picker('Create workflow').press('Enter')
+        board.get_by_role('button',name='Pause',exact=True).wait_for()
+        check('2 ready' in board.locator('body').inner_text(),'Independent review lanes are ready with the final decision blocked')
+        board.get_by_role('button',name='Pause',exact=True).click()
+        board.get_by_role('button',name='Resume',exact=True).wait_for()
+        check('New starts paused' in board.locator('body').inner_text(),'Paused workflow prevents new starts')
         page.screenshot(path=str(PROOF/'workflows.png'))
         action('tool',name='voice')
         page,voice=find_frame('voice')

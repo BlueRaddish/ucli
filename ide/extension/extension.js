@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const crypto=require('node:crypto');
 const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
-const {createControl}=require('./control');
+const {createControl,operations}=require('./control');
 const {createHistory}=require('./history');
 const {createModels}=require('./models');
 const {nativeConnections}=require('./models-native');
@@ -428,6 +428,13 @@ async function activate(context){
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
     if(action==='list')return list;
+    if(action==='capabilities')return {api:1,operations,requiresReview:['draft','output','page','click','fill','navigate'],
+      disabled:{send:'Review and send from Agent',shellInput:'Use the project command preview',approvals:'Review requests in the original terminal'}};
+    if(action==='overview'){
+      if(!id||project()?.id!==id)throw Error('Select this project in the IDE before inspecting its status.');
+      const {label,due,detail}=assistant.status(id);
+      return {api:1,projectId:id,attention:{label,due,detail},model:models.overview(),workflows:workflows.overview()};
+    }
     if(['page','click','fill','navigate'].includes(action))return isolated.control({action,id,text,token,index},valid);
     if(action==='create'){
       if(projectId)await projects.select(projectId);
@@ -494,7 +501,7 @@ async function activate(context){
   const output=vscode.window.createOutputChannel('UCLI local control');
   context.subscriptions.push(output);
   async function startControl(){
-    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states. Draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
+    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states, provider names, attempt states, workflow dependencies and attention counts. Draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
     if(answer!=='Enable for this window')return;
     const info=await control.start();
     output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');
