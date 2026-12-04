@@ -59,6 +59,9 @@ async function start(folder,initial,onExit=()=>{}){
     for(const req of waiting.values())req.reject(Error('Browser closed. Check the page before retrying.'));
     waiting.clear();onExit();
   }
+  const exited=new Promise(resolve=>{
+    child.once('close',()=>{ended();resolve();});
+  });
   child.on('error',ended);child.on('exit',ended);
   child.stdio[3].on('error',ended);child.stdio[4].on('error',ended);
   const send=(method,params={},session=sessionId)=>new Promise((resolve,reject)=>{
@@ -98,11 +101,12 @@ async function start(folder,initial,onExit=()=>{}){
     }
   });
   function close(){
-    if(stopping)return;
+    if(stopping)return exited;
     stopping=true;current=undefined;
     if(!closed)send('Browser.close',{},null).catch(()=>{});
-    const timer=setTimeout(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();},1500);
+    const timer=setTimeout(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();},8000);
     timer.unref();
+    return exited;
   }
   async function frame(){return (await send('Page.getFrameTree')).frameTree.frame;}
   async function navigate(to){
@@ -158,6 +162,6 @@ async function start(folder,initial,onExit=()=>{}){
     await send('Emulation.setDeviceMetricsOverride',{width:1152,height:720,deviceScaleFactor:1,mobile:false});
     await navigate(url);
     return {capture,apply,close,origin,pid:child.pid};
-  }catch(error){close();throw error;}
+  }catch(error){await close();throw error;}
 }
 module.exports={start,address,installed};

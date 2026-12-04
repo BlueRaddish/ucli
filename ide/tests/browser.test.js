@@ -8,7 +8,7 @@ test('browser target rejects credentials, cross-origin destinations and arbitrar
     assert.throws(()=>address(url,'https://example.org'));
   assert.throws(()=>parse(['evaluate','pane','run()']));
 });
-test('two fresh browser profiles, bounded capture and single-use element review',{skip:!installed(),timeout:55000},async t=>{
+test('two fresh browser profiles, bounded capture and single-use element review',{skip:!installed(),timeout:95000},async t=>{
   const server=http.createServer((req,res)=>{
     res.writeHead(200,{'content-type':'text/html'});
     res.end('<title>Fixture</title><h1>Start</h1><input placeholder="Query"><button onclick="document.cookie=\'a=b\';document.querySelector(\'h1\').textContent=document.querySelector(\'input\').value">Apply</button><input type="password" value="secret"><script>console.error("demo");if(document.cookie)document.title="Cookie"</script>');
@@ -16,21 +16,18 @@ test('two fresh browser profiles, bounded capture and single-use element review'
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'ucli-browser-')),url='http://127.0.0.1:'+server.address().port;
-  const engines=[],exits=[];
+  const engines=[];
   t.after(async()=>{
-    for(const engine of engines)engine.close();
-    await Promise.race([Promise.all(exits),new Promise(r=>setTimeout(r,2500).unref())]);
+    await Promise.all(engines.map(engine=>engine.close()));
     assert.equal(path.dirname(root),path.resolve(os.tmpdir()));
     for(let retry=0;;retry++){
       await new Promise(r=>setTimeout(r,500));
       try{await fs.promises.rm(root,{recursive:true,force:true});break;}
-      catch(e){if(retry>=10||!['EPERM','EBUSY','ENOTEMPTY'].includes(e.code))throw e;}
+      catch(e){if(retry>=32||!['EPERM','EBUSY','ENOTEMPTY'].includes(e.code))throw e;}
     }
   });
   async function open(name){
-    let exit;
-    exits.push(new Promise(r=>{exit=r;}));
-    const engine=await start(path.join(root,name),url,exit);
+    const engine=await start(path.join(root,name),url);
     engines.push(engine);return engine;
   }
   const first=await open('work');

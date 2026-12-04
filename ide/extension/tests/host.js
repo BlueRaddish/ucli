@@ -317,6 +317,9 @@ async function run(){
         assert.equal(result.projectId,api.projects.current().id);
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
+      }else if(action.command==='tool'){
+        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','voice','browser','chat'].includes(action.name));
+        void vscode.commands.executeCommand('ucli.'+action.name);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
         fs.writeFileSync(path.join(proof,'host.json'),JSON.stringify({checks,snapshot},null,2));
