@@ -115,3 +115,13 @@ test('parallel terminals have distinct names, exact handles and linked workspace
   state.close(state.shown);assert.throws(()=>native.focus(p,left.description),/unavailable/);
   assert.ok(native.live(p,right.description));
 });
+test('copied launcher limits reject incompatible providers and unknown tools',async()=>{
+  const {plan,native,data,state,steps:[a]}=harness();
+  a.launcher='unrecognized';
+  assert.throws(()=>validate(data,p),/Unsupported/);
+  a.launcher='claude';
+  const copied=copySteps(plan)[0];
+  assert.equal(copied.launcher,'claude');
+  assert.equal(await native.prepare(p,plan,copied),undefined);
+  assert.equal(state.opened.length,0);
+});

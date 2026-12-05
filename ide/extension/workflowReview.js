@@ -6,7 +6,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {promisify}=require('node:util');
 const run=promisify(require('node:child_process').execFile);
-const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity',shell:'Manual project shell'};
+const {reviewLaunchers:names}=require('./workflowCore');
 const clean=text=>text.replaceAll('$(','\\$(');
 const same=(a,b)=>path.relative(a,b)==='';
 async function inspectFolder(p){
@@ -71,12 +71,12 @@ function reviews({ui,workspace,env,location,projects,ensure,recordTerminal,conte
     if(!target)return;
     const {owner,folder}=target;
     check(p,owner);
-    const choice=await ui.showQuickPick(Object.entries(names).map(([id,label])=>({
+    const choice=await ui.showQuickPick(Object.entries(names).filter(([id])=>!step.launcher||step.launcher===id).map(([id,label])=>({
       id,label,description:id==='shell'?'Launch your CLI manually':'Choose an installed executable'
     })),{title:'Review terminal · '+step.name,placeHolder:'Independent local sessions. No native team coordinator or automatic prompt.'});
     if(!choice)return;
     const provider=choice.id;
-    if(!Object.hasOwn(names,provider))throw new Error('Unsupported review launcher.');
+    if(!Object.hasOwn(names,provider)||(step.launcher&&provider!==step.launcher))throw new Error('Unsupported review launcher.');
     let selected;
     if(provider!=='shell'){
       const [uri]=await ui.showOpenDialog({title:'Select a trusted '+names[provider]+' binary',openLabel:'Review executable',

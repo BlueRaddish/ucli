@@ -2,7 +2,7 @@
 const vscode=acquireVsCodeApi(),root=document.getElementById('board');
 let model,local=vscode.getState()||{},pending=false;
 const words={ready:'Ready',blocked:'Blocked',starting:'Starting',running:'Running',unknown:'Check outcome',
-  review:'Needs review',verified:'Verified',failed:'Failed'};
+  review:'Needs review',skipped:'Skipped',verified:'Verified',failed:'Failed'};
 function el(tag,cls,text){
   const node=document.createElement(tag);
   if(cls)node.className=cls;
@@ -44,7 +44,7 @@ function entry(step){
   const b=button('','step-'+step.id,()=>choose(step),'step');
   b.setAttribute('aria-pressed',local.selected===step.id?'true':'false');
   const main=el('span','name');
-  main.append(el('strong','',named(step)),el('span','muted',step.command||step.kind));
+  main.append(el('strong','',named(step)),el('span','muted',step.command||step.launcher||step.kind));
   b.append(main,state(step));
   if(step.after.length)b.append(el('span','inputs','After '+step.after.map(id=>number(resolve(id))).join(' + ')));
   return b;
@@ -74,6 +74,8 @@ function details(plan,s){
   const aside=el('section','detail');
   const title=el('h2','',named(s));title.tabIndex=-1;title.dataset.key='detail';
   aside.append(state(s),title,el('div','muted',s.kind+(s.command?' · '+s.command:'')));
+  if(s.kind==='Agent draft')aside.append(el('p','muted','Add saved files, committed worktree patches or questions. Preview the text before appending to Agent. Nothing is sent.'));
+  if(s.launcher)aside.append(el('p','','Launcher · '+s.launcher));
   if(s.native)aside.append(el('p','muted','Independent local terminal. You choose the launcher and checkout before each start. Enter your own prompt. Native team membership and agent progress are unverified.'));
   if(s.after.length){
     aside.append(el('h3','','Required outputs'));
@@ -87,16 +89,17 @@ function details(plan,s){
   aside.append(el('h3','','Evidence required'),el('div','requirement',s.check));
   const controls=el('div','actions'),last=s.attempts.at(-1);
   function primary(label,action){controls.append(act(label,action,s.id,'primary'));}
-  if(['ready','failed'].includes(s.status)){
+  if(['ready','failed','skipped'].includes(s.status)){
     if(!s.retry)controls.append(el('p','','Five attempts used. Copy the workflow to start a new run.'));
     else if(plan.paused)controls.append(el('p','','Resume the workflow to start this step.'));
     else if(!plan.slots)controls.append(el('p','','Wait for a running command or resolve an uncertain attempt first.'));
-    else primary(s.status==='failed'?'Retry step…':s.command?'Review command…':s.native?'Open review terminal…':s.kind==='Agent draft'?'Prepare handoff…':'Start check','run');
+    else primary(['failed','skipped'].includes(s.status)?'Retry step…':s.command?'Review command…':s.native?'Open review terminal…':s.kind==='Agent draft'?'Prepare handoff…':'Start check','run');
   }
+  if(s.status==='skipped')controls.append(el('p','','Skipped checks block dependent steps until a retry is verified.'));
   if(s.status==='blocked')controls.append(el('p','','Verify the required outputs first.'));
   if(s.status==='review'){
     primary('Record evidence…','accept');
-    controls.append(act('Mark failed…','fail',s.id));
+    controls.append(act('Verify file…','artifact',s.id),act('Mark failed…','fail',s.id),act('Skip check…','skip',s.id));
   }
   if(['starting','running','unknown'].includes(s.status)){
     if(!s.native)controls.append(el('p','','Review the original terminal before resolving a missing outcome.'));
@@ -104,7 +107,7 @@ function details(plan,s){
   }
   if(s.live)controls.prepend(act('Show terminal','terminal',s.id));
   if(last?.event)controls.append(act('Open result','event',s.id));
-  if(!last||s.status==='failed')controls.append(act('Edit step…','edit',s.id));
+  if(!last||['failed','skipped'].includes(s.status))controls.append(act('Edit step…','edit',s.id));
   if(!last&&!plan.steps.some(other=>other.after.includes(s.id)))controls.append(act('Remove…','remove',s.id,'quiet'));
   aside.append(controls);
   if(last)aside.append(el('h3','','Attempts'));
@@ -131,6 +134,7 @@ function render(focus){
   owner.append(el('span','eyebrow','UCLI  /  WORKFLOWS'),el('div','muted',model.path));
   const global=el('div','actions');
   global.append(act('Worktrees…','worktrees'),act('New workflow…','new'));
+  global.append(act('Patch review…','patches'));
   if(plan)global.append(act('Parallel review…','reviews'));
   heading.append(owner,global);root.append(heading);
   const status=el('div',model.notice?'warning':'muted',model.notice||(model.busy?'Working…':''));

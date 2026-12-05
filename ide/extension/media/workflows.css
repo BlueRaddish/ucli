@@ -33,7 +33,7 @@ button.primary{padding-inline:14px}
 .state::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
 .verified{color:var(--vscode-testing-iconPassed,var(--vscode-editor-foreground))}
 .failed{color:var(--vscode-errorForeground)}
-.review,.unknown{color:var(--vscode-editorWarning-foreground)}
+.review,.unknown,.skipped{color:var(--vscode-editorWarning-foreground)}
 .ready,.running{color:var(--vscode-textLink-foreground)}
 .detail{border-inline-start:1px solid var(--vscode-panel-border);padding-inline-start:24px;align-self:start}
 .detail h2{margin:8px 0 2px}

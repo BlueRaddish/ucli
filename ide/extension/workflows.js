@@ -1,24 +1,24 @@
 'use strict';
-const vscode=require('vscode');
 const {randomUUID,randomBytes}=require('node:crypto');
 const {createTrees}=require('./workflowTrees');
-const ui=vscode.window;
+const {createHandoff}=require('./workflowHandoff');
 const {reviews}=require('./workflowReview');
 const literal=v=>v.replaceAll('$(','\\$(');
-const {kinds,MAX_STEPS,MAX_PLANS,MAX_TRIES,execution,key,item,latest,layers,validate,status,available,newStep,template,reviewTemplate,copySteps,recordEvidence,reconcile}=require('./workflowCore');
-async function ask(title,prompt,value='',max=120){
-  const answer=await ui.showInputBox({title,prompt,value,ignoreFocusOut:true,
-    validateInput:v=>!v.trim()||v.length>max||/[\p{Cc}\p{Cf}]/u.test(v)?'Use 1–'+max+' visible characters.':undefined});
-  return answer?.trim();
-}
-function createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,recordTerminal}){
+const {kinds,reviewLaunchers,MAX_STEPS,MAX_PLANS,MAX_TRIES,execution,key,item,latest,layers,validate,status,available,newStep,template,reviewTemplate,patchTemplate,copySteps,recordEvidence,reconcile}=require('./workflowCore');
+function createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,recordTerminal,draft,conversation,imported,vscode=require('vscode')}){
+  const ui=vscode.window;
+  async function ask(title,prompt,value='',max=120){
+    const answer=await ui.showInputBox({title,prompt,value,ignoreFocusOut:true,
+      validateInput:v=>!v.trim()||v.length>max||/[\p{Cc}\p{Cf}]/u.test(v)?'Use 1–'+max+' visible characters.':undefined});
+    return answer?.trim();
+  }
   let panel,busy=false,last='',timer,previous='',notice='';
   const state=context.workspaceState;
   const ensure=p=>{
     if(!p||!p.id||project()?.id!==p.id||project().path!==p.path)throw new Error('Select the original project and try again.');
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before working with workflows.');
   };
-  const trees=createTrees(context,ensure);
+  const trees=createTrees(context,ensure,vscode);
   const native=reviews({ui,workspace:vscode.workspace,env:vscode.env,projects,ensure,context,recordTerminal,
     location:{viewColumn:vscode.ViewColumn.Beside,preserveFocus:true}});
   function load(p){
@@ -42,7 +42,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     const levels=layers(plan);
     result.plan={id:plan.id,name:plan.name,limit:plan.limit,paused:plan.paused,slots:available(plan),
       steps:plan.steps.map(s=>({
-        id:s.id,name:s.name,kind:kinds[s.kind],check:s.check,command:s.commandName,
+        id:s.id,name:s.name,kind:kinds[s.kind],launcher:reviewLaunchers[s.launcher],check:s.check,command:s.commandName,
         native:s.kind==='native',live:s.kind==='native'&&native.live(p,latest(s)),
         after:s.after,level:levels.get(s.id),status:status(plan,s),attempts:s.attempts.map(a=>({
           state:a.state,time:a.at,note:a.note,proof:a.proof,event:!!a.eventId,assignment:a.assignment,requirement:a.requirement,
@@ -75,46 +75,13 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     const p=project();
     try{
       const data=load(p);
-      if(reconcile(data,activity.list(),a=>native.live(p,a)))await runLocked(()=>save(p,data));
+      if(reconcile(data,activity.list(),a=>native.live(p,a),imported))await runLocked(()=>save(p,data));
       else render();
     }catch{render();}
   }
-  async function draft(p,plan,s){
-    const parts=['Project · '+p.path];
-    if(s){
-      parts.push('Workflow · '+plan.name,'Task · '+s.name,'Verification · '+s.check);
-      for(const id of s.after){
-        const dep=item(plan,id);
-        parts.push(dep.name+' · '+latest(dep).proof);
-      }
-    }else{
-      const goal=await ask('Prepare a handoff','Describe the next action or question','',1000);
-      if(!goal)return false;
-      parts.push(goal);
-    }
-    const editor=ui.activeTextEditor;
-    if(editor&&!editor.selection.isEmpty&&editor.document.uri.scheme==='file'&&
-       vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath===p.path){
-      const selected=editor.document.getText(editor.selection);
-      if(selected.length<=6000){
-        const file=vscode.workspace.asRelativePath(editor.document.uri,false);
-        const include=await ui.showQuickPick(['Instructions only','Include selection from '+file],{title:'Handoff scope'});
-        if(!include)return false;
-        if(include!=='Instructions only')parts.push(file+'\n'+selected);
-      }
-    }
-    const text=parts.join('\n\n');
-    if(text.length>10000)throw new Error('Shorten the handoff before attaching it.');
-    ensure(p);
-    const ok=await ui.showInformationMessage('Append this handoff to the current Agent draft?',{
-      modal:true,detail:text+'\n\nReview the destination and model separately in Agent. Nothing will be sent.'},'Append to draft');
-    if(ok!=='Append to draft')return false;
-    ensure(p);
-    await appendDraft(text,p.id);
-    return true;
-  }
+  const handoff=createHandoff({vscode,ensure,appendDraft,draft,conversation,imported,ask});
   async function edit(p,data,plan,old){
-    if(old?.attempts.length&&status(plan,old)!=='failed')throw new Error('Use a new run to change a started step.');
+    if(old?.attempts.length&&!['failed','skipped'].includes(status(plan,old)))throw new Error('Use a new run to change a started step.');
     if(!old&&plan.steps.length>=MAX_STEPS)throw new Error('This plan already has 40 steps.');
     const title=(old?'Edit step':'Add step')+' · '+plan.name;
     const name=await ask(title,'Name the output or decision',old?.name);if(!name)return;
@@ -133,6 +100,13 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     const check=await ask(title,'What evidence is needed before the next step?',old?.check,400);
     if(!check)return;
     const step=newStep(name,type.kind,deps.map(x=>x.id),check);
+    if(type.kind==='native'){
+      const choices=[{label:'Choose at launch'},...Object.entries(reviewLaunchers).map(([id,label])=>({id,label}))];
+      const chosen=await ui.showQuickPick(choices.sort((a,b)=>Number(b.id===old?.launcher)-Number(a.id===old?.launcher)),
+        {title,placeHolder:'Limit the launcher for this task. Check the account in the CLI before sending.'});
+      if(!chosen)return;
+      if(chosen.id)step.launcher=chosen.id;
+    }
     if(type.kind==='command'){
       ensure(p);
       const {items,warning}=await launchers.list();
@@ -149,13 +123,13 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
   }
   async function start(p,data,plan,s){
     ensure(p);
-    if(plan.paused||!['ready','failed'].includes(status(plan,s))||s.attempts.length>=MAX_TRIES||!available(plan))
+    if(plan.paused||!['ready','failed','skipped'].includes(status(plan,s))||s.attempts.length>=MAX_TRIES||!available(plan))
       throw new Error('This step is blocked, already started or out of attempts. Check the plan.');
     if(s.kind==='command'){
       const {items}=await launchers.list();
       if(!items.some(x=>x.id===s.commandId))throw new Error('Command changed. Edit this step to review the new definition.');
     }
-    if(status(plan,s)==='failed'){
+    if(['failed','skipped'].includes(status(plan,s))){
       const yes=await ui.showWarningMessage('Retry “'+s.name+'”?',{modal:true,
         detail:'Check earlier attempts for partial side effects. Only this step will be retried.'},'Retry step');
       if(yes!=='Retry step')return;
@@ -183,11 +157,12 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
         a.state='running';
         a.note='Local terminal opened. Enter the assignment yourself. Native session and task progress are unverified.';
       }else if(s.kind==='handoff'){
-        if(await draft(p,plan,s))Object.assign(a,{state:'review',note:'Draft prepared. Confirm the result before accepting.'});
+        if(await handoff.prepare(p,plan,s,a,()=>save(p,data)))Object.assign(a,{state:'review',note:a.reused?'Earlier draft receipt reused. No text was appended.':'Draft prepared. Confirm the result before accepting.'});
         else s.attempts.pop();
       }else a.state='review';
     }catch(error){
-      a.state='unknown';a.note='The action could not be confirmed. Check the original destination.';
+      if(s.kind==='handoff'&&!a.delivery)s.attempts.pop();
+      else {a.state='unknown';a.note='The action could not be confirmed. Check the original destination.';}
       await save(p,data);
       throw error;
     }
@@ -197,18 +172,18 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     const data=load(p),plan=current(data);
     if(m.projectId!==p.id||m.revision!==data.revision||m.planId!==plan?.id)
       throw new Error('Project or plan changed. Check the updated workflow.');
-    if(reconcile(data,activity.list(),a=>native.live(p,a))){
+    if(reconcile(data,activity.list(),a=>native.live(p,a),imported)){
       await save(p,data);
-      throw new Error('A command finished or changed state. Check the result before continuing.');
+      throw new Error('A task finished or changed state. Check the result before continuing.');
     }
     if(m.action==='worktrees')return trees(p);
-    if(['new','sample','copy','reviews'].includes(m.action)){
+    if(['new','sample','copy','reviews','patches'].includes(m.action)){
       if(data.plans.length>=MAX_PLANS)throw new Error('Remove an unused workflow before adding another.');
       const copy=m.action==='copy';
-      const name=await ask('Create workflow','Name this run',copy?plan.name.slice(0,115)+' copy':m.action==='sample'?'Parallel change and review':m.action==='reviews'?'Parallel agent review':'');
+      const name=await ask('Create workflow','Name this run',copy?plan.name.slice(0,115)+' copy':m.action==='patches'?'Patch review':m.action==='sample'?'Parallel change and review':m.action==='reviews'?'Parallel agent review':'');
       if(!name)return;
       if(data.plans.some(x=>x.name===name))throw new Error('Choose a unique name for this run.');
-      const steps=copy?copySteps(plan):m.action==='sample'?template():m.action==='reviews'?reviewTemplate():[];
+      const steps=copy?copySteps(plan):m.action==='patches'?patchTemplate():m.action==='sample'?template():m.action==='reviews'?reviewTemplate():[];
       data.current=randomUUID();
       data.plans.unshift({id:data.current,name,limit:copy?plan.limit:2,steps,paused:false});
     }else if(m.action==='switch'&&data.plans.some(x=>x.id===m.id))data.current=m.id;
@@ -220,7 +195,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       data.current=data.plans[0]?.id;
     }else if(m.action==='pause')plan.paused=!plan.paused;
     else if(m.action==='limit'){
-      const count=await ui.showQuickPick(['1','2','3','4','5','6'],{title:'Concurrent commands · '+plan.name,placeHolder:'Active jobs keep running when the limit drops'});
+      const count=await ui.showQuickPick(['1','2','3','4','5','6'],{title:'Concurrent tasks · '+plan.name,placeHolder:'Active jobs keep running when the limit drops'});
       if(!count)return;
       plan.limit=Number(count);
     }else if(m.action==='add')return edit(p,data,plan);
@@ -229,7 +204,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
         label:literal(s.name),description:literal(s.commandName||kinds[s.kind]),step:s}));
       const selected=await ui.showQuickPick(choices,{canPickMany:true,title:'Start ready tasks',placeHolder:'Select up to '+available(plan)+'. Each opens its own confirmation.'});
       if(!selected?.length)return;
-      if(selected.length>available(plan))throw new Error('Choose fewer commands or increase the limit.');
+      if(selected.length>available(plan))throw new Error('Choose fewer tasks or increase the limit.');
       for(const {step} of selected){
         await start(p,data,plan,step);
         if(status(plan,step)!=='running')break;
@@ -255,15 +230,16 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
           'Confirm that it is no longer running. UCLI cannot cancel this process or verify its outcome from here.';
         const choice=reviewer?'I checked the review':'I checked, it stopped';
         if(await ui.showWarningMessage('Have you checked the original job?',{modal:true,detail},choice)!==choice)return;
-        if(reconcile(data,activity.list(),a=>native.live(p,a))){
+        if(reconcile(data,activity.list(),a=>native.live(p,a),imported)){
           await save(p,data);
-          throw new Error('A command outcome arrived. Review the recorded result.');
+          throw new Error('A task outcome arrived. Review the recorded result.');
         }
         a.state='review';a.note='Owner checked the original job manually.';
-      }else if(mode==='review'&&['accept','fail'].includes(m.action)){
-        const proof=await ask(s.name,(m.action==='accept'?'Record evidence · ':'Reason for failure · ')+s.check,'',800);
+      }else if(mode==='review'&&['accept','fail','skip','artifact'].includes(m.action)){
+        const prompt={accept:'Record evidence · ',fail:'Reason for failure · ',skip:'Reason to skip · '};
+        const proof=m.action==='artifact'?await handoff.evidence(p):await ask(s.name,prompt[m.action]+s.check,'',800);
         if(!proof)return;
-        recordEvidence(plan,s,m.action==='accept',proof);
+        recordEvidence(plan,s,m.action==='skip'?'skipped':m.action!=='fail',proof);
       }else throw new Error('Edit dependent steps first, or check the current step status.');
     }
     ensure(p);
@@ -276,7 +252,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[media]});
     const web=panel.webview,nonce=randomBytes(18).toString('base64');
     const asset=name=>web.asWebviewUri(vscode.Uri.joinPath(media,name));
-    web.onDidReceiveMessage(m=>{if(m.action==='ready')render(true);else runLocked(p=>action(p,m));});
+    web.onDidReceiveMessage(m=>m.action==='ready'?render(true):runLocked(p=>action(p,m)));
     web.html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
       '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+web.cspSource+'; script-src \'nonce-'+nonce+'\'">'+
       '<link rel="stylesheet" href="'+asset('workbench.css')+'"><link rel="stylesheet" href="'+asset('workflows.css')+'"></head>'+
@@ -292,6 +268,6 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     return load(project()).plans.map(plan=>({id:plan.id,paused:!!plan.paused,limit:plan.limit,
       steps:plan.steps.map(s=>({id:s.id,kind:s.kind,after:s.after,state:status(plan,s)}))}));
   }
-  return {overview,home,worktrees:()=>runLocked(trees),handoff:()=>runLocked(p=>draft(p))};
+  return {overview,home,worktrees:()=>runLocked(trees),handoff:()=>runLocked(p=>handoff.prepare(p))};
 }
 module.exports={createWorkflows};

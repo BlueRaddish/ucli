@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const kinds={manual:'Manual check',command:'Project command',handoff:'Agent draft',native:'Review terminal'};
+const reviewLaunchers={codex:'Codex',claude:'Claude Code',agy:'Antigravity',shell:'Manual project shell'};
 const MAX_STEPS=40, MAX_PLANS=24, MAX_TRIES=5;
 const execution=randomUUID();
 const key=p=>'ucli.workflows.v1.'+p.id;
@@ -36,8 +37,9 @@ function validate(data,p){
     for(const s of plan.steps){
       unique(s.id);
       if(!Object.hasOwn(kinds,s.kind)||!Array.isArray(s.after)||!Array.isArray(s.attempts)||
-         s.attempts.length>MAX_TRIES||(s.kind==='command'&&!/^[a-f0-9]{64}$/.test(s.commandId))||
-         s.attempts.some(a=>!['starting','running','review','unknown','failed','verified'].includes(a.state)))
+         s.attempts.length>MAX_TRIES||(s.launcher!==undefined&&(s.kind!=='native'||!Object.hasOwn(reviewLaunchers,s.launcher)))||
+         (s.kind==='command'&&!/^[a-f0-9]{64}$/.test(s.commandId))||
+         s.attempts.some(a=>!['starting','running','review','unknown','failed','skipped','verified'].includes(a.state)))
         throw new Error('Unsupported workflow step. The saved plan has been kept.');
     }
     layers(plan);
@@ -51,9 +53,9 @@ function validate(data,p){
 }
 function status(plan,s){
   const a=latest(s);
-  if(a&&a.state!=='failed')return a.state;
+  if(a&&!['failed','skipped'].includes(a.state))return a.state;
   if(s.after.some(id=>latest(item(plan,id))?.state!=='verified'))return 'blocked';
-  if(a)return 'failed';
+  if(a)return a.state;
   return 'ready';
 }
 function available(plan){
@@ -77,23 +79,38 @@ function reviewTemplate(){
     'Verify both reviewers inspected the intended change. Record the release decision and follow-up actions.');
   return [logic,tests,decision];
 }
+function patchTemplate(){
+  const goal=newStep('Define the change','manual',[],'Record the shared base commit, scope and acceptance criteria.');
+  const code=newStep('Implementation patch','native',[goal.id],'Record the implementation branch, commit and checks.');
+  const tests=newStep('Test patch','native',[goal.id],'Record the independent test branch, commit and results.');
+  const reviewer=newStep('Review both patches','handoff',[code.id,tests.id],'Attach the two committed patches and record reviewer findings and open questions.');
+  const release=newStep('Verify the combined change','manual',[reviewer.id],'Record the combined test result and release decision.');
+  const delivery=newStep('Prepare delivery','handoff',[release.id],'Verify the final draft and record the delivery receipt separately.');
+  return [goal,code,tests,reviewer,release,delivery];
+}
 function copySteps(plan){
   const ids=new Map(plan.steps.map(s=>[s.id,randomUUID()]));
   return plan.steps.map(s=>({...s,id:ids.get(s.id),after:s.after.map(id=>ids.get(id)),attempts:[]}));
 }
 function recordEvidence(plan,s,success,proof){
+  if(![true,false,'skipped'].includes(success))throw new Error('Choose a verified, failed or skipped result.');
   const a=latest(s);
   if(item(plan,s.id)!==s||a?.state!=='review'||s.after.some(id=>latest(item(plan,id))?.state!=='verified'))
     throw new Error('Check prerequisite evidence and the current attempt first.');
   if(typeof proof!=='string'||!proof.trim()||proof.length>800||/[\p{Cc}\p{Cf}]/u.test(proof))
     throw new Error('Use 1–800 visible characters for evidence.');
-  a.state=success?'verified':'failed';a.proof=proof.trim();
+  a.state=success==='skipped'?'skipped':success?'verified':'failed';a.proof=proof.trim();
 }
-function reconcile(data,events,live=()=>true){
+function reconcile(data,events,live=()=>true,imported=()=>false){
   let changed=false;
   for(const plan of data.plans)for(const step of plan.steps){
     const a=latest(step);
     if(!a||!['starting','running','unknown'].includes(a.state))continue;
+    if(step.kind==='handoff'&&a.delivery&&imported(a.delivery)){
+      a.state='review';a.appended=true;a.note='A local draft receipt was recovered. Check the result before accepting.';
+      changed=true;
+      continue;
+    }
     if(step.kind==='native'&&a.state==='running'&&!live(a)){
       a.state='unknown';a.note='The original terminal is unavailable. Check the result before retrying.';
       changed=true;
@@ -111,4 +128,4 @@ function reconcile(data,events,live=()=>true){
   }
   return changed;
 }
-module.exports={kinds,MAX_STEPS,MAX_PLANS,MAX_TRIES,execution,key,item,latest,layers,validate,status,available,newStep,template,reviewTemplate,copySteps,recordEvidence,reconcile};
+module.exports={kinds,reviewLaunchers,MAX_STEPS,MAX_PLANS,MAX_TRIES,execution,key,item,latest,layers,validate,status,available,newStep,template,reviewTemplate,patchTemplate,copySteps,recordEvidence,reconcile};
