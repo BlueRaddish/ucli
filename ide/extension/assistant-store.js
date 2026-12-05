@@ -105,8 +105,9 @@ function createStore(storage, changed) {
       const result = mutate(draft);
       if(clockOnly && draft.snoozes.length===data.snoozes.length &&
           draft.jobs.every((j,i)=>j.history===data.jobs[i].history&&j.next===data.jobs[i].next) &&
-          ['held','delivered'].every(k=>draft[k].length===data[k].length &&
-            draft[k].every((v,i)=>v===data[k][i])))return result;
+          draft.localLog===data.localLog&&
+          ['held','delivered','logged'].every(k=>(draft[k]||[]).length===(data[k]||[]).length &&
+            (draft[k]||[]).every((v,i)=>v===data[k][i])))return result;
       if (draft.items.length>400 || draft.jobs.length>12)
         throw new Error('Keep up to 400 notes and reminders and 12 schedules. Remove a saved item first.');
       if (Buffer.byteLength(JSON.stringify(draft))>6*1024*1024)
@@ -146,17 +147,28 @@ function advance(state,projects,events,now) {
     if (item.kind==='task'&&open.has(item.projectId)&&isDue(item,now))
       messages.push({id:'task/'+item.id+'/'+effectiveDue(item),kind:'task'});
   }
-  const eligible = messages.filter(m=>state.notify.includes(m.kind)).map(m=>m.id);
-  const seen = new Set(state.delivered);
-  const newIds = eligible.filter(id=>!seen.has(id));
-  const pending = new Set([...state.held,...newIds]);
-  const catchup = state.held.length>0;
-  state.delivered = eligible;
-  state.held = eligible.filter(id=>pending.has(id));
-  if (quietAt(state.quiet,now)||!state.held.length) return;
-  const count = state.held.length;
-  state.held = [];
-  return {count,catchup};
+  // The optional log records counts only. Never copy titles, prompts, note
+  // bodies or terminal output into receipts. Preserve no-op timer writes.
+  const logged=new Set(state.logged||[]),counts=new Map();
+  const loggable=messages.filter(m=>state.logTypes?.includes(m.kind));
+  for(const m of loggable){
+    if(!logged.has(m.id))counts.set(m.kind,(counts.get(m.kind)||0)+1);
+  }
+  state.logged=loggable.map(m=>m.id);
+  if(counts.size){
+    const receipts=Array.from(counts,([kind,count])=>({kind,count,at:now}));
+    state.localLog=[...receipts,...(state.localLog||[])].slice(0,100);
+  }
+  const eligible=messages.filter(m=>state.notify.includes(m.kind));
+  const seen=new Set(state.delivered),held=new Set(state.held);
+  const pending=eligible.filter(m=>held.has(m.id)||!seen.has(m.id));
+  const quiet=quietAt(state.quiet,now);
+  const defer=m=>quiet&&!state.interrupt?.includes(m.kind);
+  const ready=pending.filter(m=>!defer(m));
+  state.delivered=eligible.map(m=>m.id);
+  state.held=pending.filter(defer).map(m=>m.id);
+  if(!ready.length)return;
+  return {count:ready.length,catchup:!quiet&&ready.some(m=>held.has(m.id))};
 }
 function watchItems(storage,projectId) {
   const items=storage.get(KEY,{items:[]}).items;

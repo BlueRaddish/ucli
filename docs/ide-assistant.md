@@ -5,6 +5,15 @@ to search by project, activity, or item text. The first view groups unread
 questions, failed runs, results, reminders and briefings by project. Choose
 **Only this project** to narrow the list. Rows for running tasks reflect the
 last received event. Open the original terminal to check its current state.
+Upcoming actions, schedules and recent ordinary notes appear under their
+own project headings. **Return to code** reopens a project file from your
+open tabs. With no matching tab, **Open code file** opens workspace search.
+
+**Work map** groups tracked activity by project, along with open terminals,
+checklists and schedules. Search by agent or status and select an entry for
+its original actions. **Show compact list** keeps those actions and project
+names in a shorter view. Earlier unread events stay available for inspection
+even after a newer turn starts in the same pane.
 
 ## Review a question
 
@@ -13,8 +22,11 @@ originating terminal or shows its saved activity if the terminal has closed.
 Check the account, tool, arguments and permissions in the native agent.
 Assistant has no approval or automatic reply channel. A private reply note
 keeps the original project, pane, session, turn and alert reference. Opening
-an expired reference fails instead of selecting a newer question. Private
-reply notes stay out of local briefings.
+an expired reference fails. Assistant checks for a newer turn in the same
+pane before navigating, including after a project switch. **Review private
+reply** in Notes displays the saved text and its source identifiers, even
+after expiry. Private reply notes stay out of home previews, local briefings,
+linked checklist creation and Agent drafts. They use plain workspace storage.
 
 Choose **Dismiss alert** to mark one item read. **Snooze** hides an alert
 until its chosen time. Under **Quiet hours and notifications**, choose which
@@ -23,11 +35,26 @@ and local briefings. Quiet hours use local time, can cross midnight and end
 with a single summary of items still needing attention. These preferences
 apply to Assistant messages. System and native agent settings stay unchanged.
 
+**Allow through quiet hours** selects which enabled notification types may
+interrupt silence. The default is none. **Choose local log types** separately
+enables a count log, including during quiet hours. **View delivery log** lists
+up to 100 time, type and count entries in this workspace. Counts reflect
+newly eligible items and do not confirm anyone saw a message. **Clear
+delivery log** preserves the preferences. These options use editor messages
+and local records. They do not enable sounds or operating-system alerts.
+
 ## Keep actions and notes
 
 * In **Reminders**, enter an action and optional local deadline using
   `YYYY-MM-DD HH:mm`. A blank deadline creates an ordinary checklist entry.
   Complete, reopen, snooze or edit the entry from the same list.
+* Submitting the reminder title saves an unfinished change locally. If you
+  close the date prompt, use **Resume unfinished reminder** or **Discard
+  unfinished reminder** under Reminders. The existing deadline and old text
+  stay in effect until you finish. Up to 12 unfinished changes can be kept.
+  If the original note or alert disappears, **Recover without missing
+  source** lets you keep the action without linking to a different item.
+  Keystrokes before pressing Enter and unfinished dates are not saved.
 * In **Notes**, save a short note or capture up to 500 selected characters
   from a project file. Capture stores the relative file path and starting line.
   Turn a note into a linked action with **Make a linked checklist item**.
@@ -55,7 +82,8 @@ Each section lists up to eight entries. **Inspect schedule** shows the
 current inputs, instructions, editor host, local time zone and saved run
 history. Each saved run records the selections used at generation time.
 Select a result to read the saved briefing, inspect its delivery status
-or open the current version of a source. **Run now** adds an extra briefing
+or open the current version of a source. Missing links are marked **Source
+unavailable** and open the saved briefing. **Run now** adds an extra briefing
 without changing the next occurrence or hiding unread scheduled results.
 
 ### Hand off a saved briefing
@@ -129,8 +157,10 @@ does not imply an idle process.
 
 ## Combined verification pass
 
-Run `node --test ide/tests/assistant.test.js` for synthetic deadlines, quiet
-hours, overlapping ticks, failed writes and interrupted draft handoffs.
+Run `node --test --test-concurrency=1 ide/tests/assistant*.test.js` for synthetic
+deadlines, quiet hours, overlapping ticks, failed writes and interrupted
+draft handoffs. The picker fixtures use real Assistant and activity modules
+with in-memory workspace storage to check recovery, stale targets and filters.
 Use disposable folders and synthetic activity for the editor pass.
 Try an overnight quiet period,
 snooze and restart, and an expired alert while a second question arrives.

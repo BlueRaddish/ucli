@@ -1,0 +1,279 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const Module=require('node:module');
+const {createActivity}=require('../extension/activity');
+const {briefing,parseTime,localTime}=require('../extension/assistant-store');
+
+const first={id:'p1',path:'/one/app',name:'app',branch:'main'};
+const second={id:'p2',path:'/two/app',name:'app',branch:'topic'};
+const question={id:'q1',projectId:'p1',paneId:'agent1',sessionId:'s1',turnId:'t1',
+  state:'waiting',title:'First question',source:'Agent A',detail:'Review request'};
+const later={...question,id:'q2',title:'Second question',turnId:'t2'};
+
+// Exercise the real activity queue, Assistant state, timers and picker callbacks.
+// Fixtures substitute only the editor boundary and user gestures.
+async function fixture(t,disk=new Map()){
+  const context={subscriptions:[],workspaceState:{
+    get:(key,otherwise)=>structuredClone(disk.get(key)??otherwise),
+    update:async(key,value)=>{disk.set(key,structuredClone(value));}
+  }};
+  let owner=first;
+  const steps=[],opened=[],shown=[],messages=[],inputs=[],sessions=new Map(),terminals=new Map();
+  const projects={list:()=>[first,second],select:async id=>{owner=projects.list().find(p=>p.id===id);}};
+  const activity=createActivity(context);
+  const next=async input=>{
+    assert(steps.length,'Unexpected prompt '+input.title);
+    const step=steps.shift();
+    return typeof step==='function'?step(input):step;
+  };
+  const editor={
+    QuickPickItemKind:{Separator:-1},
+    workspace:{openTextDocument:async doc=>doc},
+    window:{
+      showInformationMessage:async title=>{messages.push(title);},
+      showWarningMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title});},
+      showTextDocument:async doc=>{shown.push(doc.content||doc.fsPath);},
+      async showQuickPick(items,options){
+        const choice=await next({...options,items});
+        if(choice===undefined)return;
+        const find=label=>{
+          const item=items.find(i=>i.label===label);
+          assert(item,options.title+' missing '+label+' in '+items.map(i=>i.label).join(', '));
+          return item;
+        };
+        return options.canPickMany?choice.map(find):find(choice);
+      },
+      async showInputBox(options){
+        inputs.push(options);
+        const value=await next(options);
+        if(value!==undefined)assert.equal(options.validateInput?.(value),undefined);
+        return value;
+      }
+    }
+  };
+  let createAssistant;
+  const load=Module._load,key=require.resolve('../extension/assistant');
+  try{
+    Module._load=function(name,...args){return name==='vscode'?editor:load.call(this,name,...args);};
+    delete require.cache[key];
+    ({createAssistant}=require(key));
+    require('../extension/assistant-watch');
+  }finally{Module._load=load;delete require.cache[key];}
+  const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,
+    openAlert:async id=>{opened.push(id);await activity.markRead(id);},
+    showSession:async id=>opened.push(id),appendDraft:()=>assert.fail('Unrequested Agent append')});
+  const close=()=>{for(const d of context.subscriptions.splice(0))d.dispose();};
+  t.after(()=>{close();assert.equal(steps.length,0,'Unused UI actions');});
+  await new Promise(resolve=>setImmediate(resolve));
+  return {assistant,activity,projects,editor,sessions,terminals,disk,opened,shown,messages,inputs,close,
+    data:()=>structuredClone(disk.get('ucli.assistant.v1')),
+    run:async(command,...actions)=>{
+      steps.push(...actions);
+      await assistant[command]();
+      assert.equal(steps.length,0,'Not all picker actions were handled');
+    }};
+}
+
+test('interrupted linked reminder survives restart, completion, reopening and staged changes',async t=>{
+  const app=await fixture(t);
+  await app.run('notes','New local note…','Decide heading');
+  const note=app.data().items[0];
+  await app.run('notes','Decide heading','Make a linked checklist item…','Write heading',undefined);
+  assert.equal(app.data().items.length,1);
+  assert.equal(app.data().edits[0].source.id,note.id);
+  app.close();
+  const reopened=await fixture(t,app.disk);
+  await reopened.run('reminders','Resume unfinished reminder…',o=>{
+    assert.equal(o.value,'Write heading');return o.value;
+  },'2099-04-14 12:30');
+  const task=reopened.data().items[0];
+  assert.equal(task.source.id,note.id);
+  assert.equal(task.due,parseTime('2099-04-14 12:30'));
+  assert.equal(reopened.data().edits.length,0);
+  await reopened.run('reminders',task.text,'Complete reminder');
+  assert.equal(reopened.data().items[0].done,true);
+  await reopened.run('reminders',task.text,'Reopen reminder');
+  assert.equal(reopened.data().items[0].done,false);
+  await reopened.run('reminders',task.text,'Edit…','Rewrite heading',undefined);
+  assert.equal(reopened.data().items[0].text,task.text);
+  await reopened.run('reminders','Resume unfinished reminder…','Rewrite heading',o=>{
+    assert.equal(o.value,'2099-04-14 12:30');return o.value;
+  });
+  assert.equal(reopened.data().items[0].id,task.id);
+  assert.equal(reopened.data().items[0].text,'Rewrite heading');
+  await reopened.run('reminders','Rewrite heading','Open original source',o=>{
+    assert.match(o.title,/Decide heading/);return undefined;
+  });
+});
+
+test('a private reply retains its origin, rejects a newer question and cannot be attached indirectly',async t=>{
+  const app=await fixture(t);
+  await app.activity.record(question);
+  await app.run('home',question.title,'Save a private reply note…',async()=>{
+    await app.activity.record(later);return 'Private response';
+  });
+  const reply=app.data().items[0];
+  assert.equal(reply.source.turnId,question.turnId);
+  assert.equal(reply.source.id,question.id);
+  assert.doesNotMatch(briefing(first,app.data(),app.activity.list(),Date.now()).text,/Private response/);
+  await app.run('notes',reply.text,o=>{
+    assert(!o.items.some(i=>/linked checklist|Agent draft/.test(i.label)));
+    return 'Review private reply';
+  });
+  assert.match(app.shown[0],/First question[\s\S]*Turn t1[\s\S]*Private response/);
+  await assert.rejects(app.run('notes',reply.text,'Open original source'),/superseded/);
+  assert.deepEqual(app.opened,[]);
+  await app.run('home',later.title,'Review original prompt');
+  assert.deepEqual(app.opened,[later.id]);
+  assert.equal(app.activity.unread('p1'),1);
+});
+
+test('an event arriving during project switch cannot redirect an older prompt',async t=>{
+  const app=await fixture(t);
+  await app.activity.record(question);
+  await app.projects.select(second.id);
+  const select=app.projects.select;
+  app.projects.select=async id=>{await select(id);await app.activity.record(later);};
+  await assert.rejects(app.run('home',question.title,'Review original prompt'),/superseded/);
+  assert.deepEqual(app.opened,[]);
+  assert.equal(app.activity.unread('p1'),2);
+});
+
+test('snooze hides only one exact event after restart, and dismissal preserves other unread work',async t=>{
+  const app=await fixture(t);
+  await app.activity.record(question);
+  await app.run('home',question.title,'Snooze in Assistant…','15 minutes');
+  assert.equal(app.assistant.visible(app.activity.list()[0]),false);
+  app.close();
+  const restarted=await fixture(t,app.disk);
+  await restarted.activity.record({...later,paneId:'agent2'});
+  const [recent,old]=restarted.activity.list();
+  assert(restarted.assistant.visible(recent));
+  assert(!restarted.assistant.visible(old));
+  assert.match(restarted.assistant.status().detail,/1 waiting/);
+  await restarted.run('home',recent.title,'Dismiss alert');
+  assert.equal(restarted.activity.unread('p1'),1);
+  await restarted.run('home',old.title,'End snooze');
+  assert(restarted.assistant.visible(old));
+});
+
+
+test('the project map and compact view share actions and reject replaced terminals',async t=>{
+  const app=await fixture(t);
+  await app.activity.record(question);
+  await app.activity.record({...later,projectId:second.id,state:'failed',title:'Interrupted build'});
+  app.sessions.set('term',{id:'term',projectId:second.id,name:'Release shell'});
+  app.terminals.set('term',{});
+  await app.run('home','Work map',o=>{
+    const groups=o.items.filter(i=>i.kind===-1);
+    assert(groups.some(i=>i.label.includes('/one/app')));
+    assert(groups.some(i=>i.label.includes('/two/app')));
+    assert.match(o.items.find(i=>i.label==='Interrupted build').description,/Blocked/);
+    return 'Show compact list';
+  },'Release shell');
+  assert.deepEqual(app.opened,['term']);
+  await assert.rejects(app.run('home','Work map',()=>{
+    app.terminals.set('term',{});return 'Release shell';
+  }),/no longer available/);
+  assert.deepEqual(app.opened,['term']);
+  await app.run('home','Only this project','Work map',o=>{
+    assert(o.items.some(i=>i.label===question.title));
+    assert(!o.items.some(i=>i.label==='Release shell'||i.label==='Interrupted build'));
+    return question.title;
+  },'Review original prompt');
+  assert.deepEqual(app.opened,['term',question.id]);
+  assert.equal(app.activity.unread(second.id),1);
+});
+
+test('return to code prefers files belonging to the selected project',async t=>{
+  const app=await fixture(t);
+  const openFile=p=>({document:{uri:{scheme:'file',fsPath:p.path+'/main.js',owner:p}}});
+  app.editor.workspace.getWorkspaceFolder=uri=>({uri:{fsPath:uri.owner.path}});
+  app.editor.window.activeTextEditor=openFile(second);
+  app.editor.window.visibleTextEditors=[openFile(second),openFile(first)];
+  await app.run('home','Return to code');
+  assert.deepEqual(app.shown,[first.path+'/main.js']);
+});
+
+test('quiet delivery allows specific interruptions, logs private counts and catches up once',async t=>{
+  const app=await fixture(t);
+  const time=delta=>localTime(Date.now()+delta*60000).slice(-5);
+  await app.run('quiet','Set quiet hours…',time(-90),time(90));
+  await app.run('quiet','Choose notification types…',['Questions and permission requests','Failures']);
+  await app.run('quiet','Allow through quiet hours…',['Questions and permission requests']);
+  await app.run('quiet','Choose local log types…',['Failures']);
+  await app.activity.record(question);
+  await app.activity.record({...later,state:'failed',title:'Sensitive failure'});
+  await app.run('home',undefined);
+  assert.deepEqual(app.messages,['1 item needs attention in UCLI.']);
+  assert.equal(app.data().held.length,1);
+  assert.equal(app.data().localLog.length,1);
+  assert.equal(app.data().localLog[0].kind,'failed');
+  await app.run('quiet','View delivery log');
+  assert.match(app.shown[0],/Failures · 1/);
+  assert.doesNotMatch(app.shown[0],/Sensitive|First question|Review request/);
+  app.close();
+  const restarted=await fixture(t,app.disk);
+  await restarted.run('quiet','Turn off quiet hours');
+  await restarted.run('home',undefined);
+  assert.deepEqual(restarted.messages,['Quiet hours ended. 1 item needs attention in UCLI.']);
+  assert.equal(restarted.data().localLog.length,1);
+  await restarted.run('quiet','Choose notification types…',[]);
+  assert.deepEqual(restarted.data().interrupt,[]);
+});
+
+test('quiet log entries respect their retention limit and stay independent of notifications',async t=>{
+  const app=await fixture(t);
+  await app.run('quiet','Choose notification types…',[]);
+  await app.run('quiet','Choose local log types…',['Questions and permission requests']);
+  for(let i=0;i<103;i++){
+    await app.activity.record({...question,id:'new'+i});
+    await app.run('home',undefined);
+  }
+  assert.equal(app.data().localLog.length,100);
+  assert(app.data().localLog.every(row=>row.count===1));
+  assert.deepEqual(app.messages,[]);
+});
+
+test('a failed deadline commit preserves the submitted title for retry without a duplicate',async t=>{
+  const disk=new Map();
+  const app=await fixture(t,disk);
+  await assert.rejects(app.run('reminders','New reminder or checklist item…','File report',()=>{
+    disk.set=()=>{delete disk.set;throw new Error('Synthetic write failure');};
+    return '2099-07-11 12:00';
+  }),/Synthetic write failure/);
+  assert.equal(app.data().edits[0].text,'File report');
+  assert.deepEqual(app.data().items,[]);
+  app.close();
+  const restarted=await fixture(t,disk);
+  await restarted.run('reminders','Resume unfinished reminder…','File report','2099-07-11 12:00');
+  assert.equal(restarted.data().items.length,1);
+  assert.equal(restarted.data().edits.length,0);
+});
+
+test('a removed source offers explicit unlinked recovery, never a same-title replacement',async t=>{
+  const app=await fixture(t);
+  await app.run('notes','New local note…','Source note');
+  await app.run('notes','Source note','Make a linked checklist item…','Implement',undefined);
+  await app.run('notes','Source note','Delete…','Delete');
+  await app.run('notes','New local note…','Source note');
+  await app.run('reminders','Recover without missing source…','Implement','');
+  assert.equal(app.data().items[0].source,undefined);
+  assert.equal(app.data().items[0].text,'Implement');
+  assert.equal(app.data().edits.length,0);
+});
+
+test('the home overview includes other project checklists and notes until scoped',async t=>{
+  const app=await fixture(t);
+  await app.projects.select(second.id);
+  await app.run('notes','New local note…','Topic draft');
+  await app.run('reminders','New reminder or checklist item…','Topic task','');
+  await app.projects.select(first.id);
+  await app.run('home',o=>{
+    for(const label of ['Topic draft','Topic task'])assert.match(o.items.find(i=>i.label===label).detail,/two/);
+    return 'Only this project';
+  },o=>{
+    assert(!o.items.some(i=>i.label.startsWith('Topic ')));
+  });
+});

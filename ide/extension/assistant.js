@@ -27,7 +27,7 @@ const rules = {task:'Due reminders',waiting:'Questions and permission requests',
 const openText = async content => ui.showTextDocument(await vscode.workspace.openTextDocument({
   content,language:'plaintext'}),{preview:true});
 
-function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession}) {
+function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles}) {
   let stopped=false, ticking=false, lastError, lastQuiet;
   const store=createStore(context.workspaceState,()=>{
     refresh();
@@ -111,7 +111,12 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     return choice&&Date.now()+choice.minutes*MINUTE;
   }
   async function follow(ref){
-    if(ref.type==='note')return itemMenu(lookup(store.read().items,ref.id));
+    if(ref.type==='note'){
+      const note=lookup(store.read().items,ref.id);
+      if(note.kind!=='note'||(ref.projectId&&note.projectId!==ref.projectId)||note.source?.paneId)
+        throw new Error('This note is no longer available.');
+      return itemMenu(note);
+    }
     if(ref.type==='file'){
       const owner=getProject(ref.projectId);
       const uri=vscode.Uri.file(path.resolve(owner.path,ref.file));
@@ -125,7 +130,19 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       const line=Math.max(0,Math.min(ref.line,doc.lineCount-1));
       return ui.showTextDocument(doc,{selection:new vscode.Range(line,0,line,0)});
     }
-    return openAlert(alertFor(ref).id);
+    const check=()=>{
+      const e=alertFor(ref);
+      if(e.state==='waiting'){
+        const latest=activity.list().find(a=>a.projectId===e.projectId&&a.paneId===e.paneId&&a.state!=='log');
+        if(!sameEvent(latest,ref))
+          throw new Error('This prompt was superseded. Inspect its saved details or choose the current prompt.');
+      }
+      return e;
+    };
+    check();
+    if(project()?.id!==ref.projectId)await projects.select(ref.projectId);
+    if(project()?.id!==ref.projectId)throw new Error('The project changed. Reopen the original alert.');
+    return openAlert(check().id);
   }
   async function alertMenu(ref) {
     const e=alertFor(ref);
@@ -155,30 +172,75 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const action=await choose(e.title+' · '+display(getProject(e.projectId)),options,'Choose an action for this exact alert');
     if(action)await action.action();
   }
-  async function edit(kind,projectId,existing,source,seed='') {
+  // Stage only submitted titles. Interrupting the date prompt never updates the
+  // original item or creates a second live deadline.
+  function editActions(p,draft){
+    const resume=()=>{
+      const item=draft.itemId?lookup(store.read().items,draft.itemId):undefined;
+      if(item&&item.updated!==draft.revision)
+        throw new Error('The original reminder changed. Discard the unfinished edit and reopen the reminder.');
+      return edit('task',p.id,item,draft.source,draft.text,draft);
+    };
+    const source=draft.source;
+    const missing=source&&!draft.itemId&&(source.type==='note'?
+      !store.read().items.some(i=>i.id===source.id&&i.projectId===p.id):
+      !source.type&&!activity.list().some(e=>sameEvent(e,source)));
+    return [
+      missing?row('Recover without missing source…',()=>edit('task',p.id,undefined,undefined,draft.text,draft),
+        'Create an unlinked reminder',draft.text):
+        row('Resume unfinished reminder…',resume,localTime(draft.at),draft.text),
+      row('Discard unfinished reminder…',async()=>{
+        if(await ui.showWarningMessage('Discard this unfinished change?',{modal:true,detail:draft.text},'Discard')==='Discard')
+          await store.update(s=>{s.edits=s.edits.filter(e=>e.id!==draft.id);});
+      },'Keep the original',draft.text)
+    ];
+  }
+  async function edit(kind,projectId,existing,source,seed='',resuming) {
     const owner=getProject(projectId);
     const task=kind==='task';
     const title=(existing?'Edit ':'New ')+(task?'reminder':'note')+' · '+display(owner);
-    const text=await ask(title,task?'What needs doing?':'Saved locally in plain text. Leave secrets out.',
-      existing?.text||seed,validTitle);
+    const text=await ask(title,task?'What needs doing? Enter saves an unfinished title locally.':'Saved locally in plain text. Leave secrets out.',
+      resuming?.text||existing?.text||seed,validTitle);
     if(text===undefined)return;
-    let due=null;
+    let due=null,stage;
     if(task){
-      const when=await ask(title,'Local time YYYY-MM-DD HH:mm, or leave empty for an undated checklist item',
+      stage={id:randomUUID(),projectId,itemId:existing?.id,revision:existing?.updated,source,text:text.trim(),at:Date.now()};
+      await store.update(s=>{
+        getProject(projectId);
+        if(existing&&lookup(s.items,existing.id).updated!==existing.updated)
+          throw new Error('The reminder changed. Reopen it first.');
+        s.edits??=[];
+        if(resuming)lookup(s.edits,resuming.id);
+        s.edits=s.edits.filter(e=>e.id!==resuming?.id);
+        if(s.edits.length>=12)throw new Error('Resume or discard an unfinished reminder before adding another.');
+        if(existing&&s.edits.some(e=>e.itemId===existing.id))
+          throw new Error('Resume the unfinished change in Reminders first.');
+        s.edits.unshift(stage);
+      });
+      const when=await ask(title,'Local time YYYY-MM-DD HH:mm, or leave empty for an undated checklist item. Esc keeps the title.',
         existing?.due?localTime(existing.due):'',
         v=>v&&!parseTime(v)?'Enter a valid local date and time, e.g. '+localTime(Date.now()+3600000):undefined);
-      if(when===undefined)return;
+      if(when===undefined){message('Unfinished change saved in Reminders.');return;}
       due=when?parseTime(when):null;
     }
     await store.update(s=>{
       getProject(projectId);
+      if(stage){
+        lookup(s.edits,stage.id);
+        s.edits=s.edits.filter(e=>e.id!==stage.id);
+      }
       if(existing){
         const record=lookup(s.items,existing.id);
         if(record.updated!==existing.updated)throw new Error('The note or reminder changed. Reopen it first.');
         if(record.due!==due)record.snooze=null;
-        Object.assign(record,{text:text.trim(),updated:Date.now(),due});
+        Object.assign(record,{text:text.trim(),updated:Math.max(record.updated+1,Date.now()),due});
       }else{
         if(source&&!source.type)alertFor(source);
+        if(source?.type==='note'){
+          const note=lookup(s.items,source.id);
+          if(note.kind!=='note'||note.projectId!==projectId||note.source?.paneId)
+            throw new Error('The original note is unavailable.');
+        }
         s.items.unshift({kind,id:randomUUID(),projectId,text:text.trim(),updated:Date.now(),due,source,done:false});
       }
     });
@@ -191,7 +253,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       await store.update(s=>{
         const current=lookup(s.items,item.id);
         if(current.updated!==item.updated)throw new Error('This item changed. Reopen it first.');
-        Object.assign(current,patch,{updated:Date.now()});
+        Object.assign(current,patch,{updated:Math.max(current.updated+1,Date.now())});
       });await tick();
     };
     const actions=[row('Edit…',()=>edit(item.kind,p.id,item))];
@@ -201,16 +263,27 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         actions.push(row('Snooze…',async()=>{const until=await snoozeTime();if(until)await change({snooze:until});}));
         if(item.snooze)actions.push(row('Clear snooze',()=>change({snooze:null})));
       }
+    }else if(item.source?.paneId){
+      const ref=item.source;
+      actions.push(row('Review private reply',()=>openText([
+        'Local reply note · '+p.path,ref.source+' · '+localTime(ref.at),ref.title,
+        'Session '+(ref.sessionId||'unknown'),'Turn '+(ref.turnId||'unknown'),'',
+        item.text,'','Review the original prompt in the native client. Nothing has been sent.'
+      ].join('\n')),ref.source,'Private · Excluded from briefings and Agent drafts'));
     }else{
       actions.push(row('Make a linked checklist item…',
-        ()=>edit('task',p.id,undefined,{type:'note',id:item.id},item.text)));
+        ()=>edit('task',p.id,undefined,{type:'note',id:item.id,projectId:p.id},item.text)));
     }
     if(item.source)actions.push(row('Open original source',()=>follow(item.source),
       item.source.title||item.source.file||'Linked note'));
     if(!item.source?.paneId)actions.push(row('Preview in Agent draft…',()=>attach(item.text,p.id)));
     actions.push(row('Delete…',async()=>{
       if(await ui.showWarningMessage('Delete this item?',{modal:true,detail:item.text},'Delete')==='Delete'){
-        await store.update(s=>{s.items=s.items.filter(i=>i.id!==item.id);});await tick();
+        await store.update(s=>{
+          if(lookup(s.items,item.id).updated!==item.updated)throw new Error('The item changed. Reopen it first.');
+          s.items=s.items.filter(i=>i.id!==item.id);
+          if(s.edits)s.edits=s.edits.filter(e=>e.itemId!==item.id);
+        });await tick();
       }
     }));
     const answer=await choose(display(p)+' · '+oneLine(item.text),actions,item.text);
@@ -303,14 +376,18 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         throw new Error('Select the original conversation before reviewing this delivery.');
       await openChat();
     },'No automatic retry'));
-    const sources=[];
+    const sources=[],events=activity.list();
+    const missing=label=>row(label,()=>openText(run.text),'Source unavailable','View the saved briefing instead');
     for(const source of run.refs){
       if(source.kind==='alert'){
-        sources.push(row(source.ref.title,()=>alertMenu(source.ref),source.ref.source,
-          'Recorded '+localTime(source.ref.at)));
+        if(events.some(e=>e.projectId===p.id&&sameEvent(e,source.ref)))
+          sources.push(row(source.ref.title,()=>alertMenu(source.ref),source.ref.source,
+            'Recorded '+localTime(source.ref.at)));
+        else sources.push(missing(source.ref.title));
       }else{
         const item=store.read().items.find(i=>i.id===source.id&&i.projectId===p.id);
         if(item)sources.push(row(item.text,()=>itemMenu(item),item.kind,'Current version'));
+        else sources.push(missing('Removed note or reminder'));
       }
     }
     if(sources.length)actions.push(section('Sources'),...sources);
@@ -366,6 +443,16 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
 
   async function quiet() {
     const data=store.read();
+    const pickTypes=async(key,title,placeHolder)=>{
+      const choices=Object.entries(rules).filter(([type])=>key!=='interrupt'||data.notify.includes(type))
+        .map(([type,label])=>({label,key:type,picked:data[key]?.includes(type)}));
+      if(!choices.length){message('Enable at least one editor notification type first.');return;}
+      const picked=await ui.showQuickPick(choices,{title,canPickMany:true,placeHolder});
+      if(picked)await store.update(s=>{
+        s[key]=picked.map(i=>i.key);
+        if(key==='notify'&&s.interrupt)s.interrupt=s.interrupt.filter(type=>s.notify.includes(type));
+      });
+    };
     const options=[
       row('Set quiet hours…',async()=>{
         const read=(label,initial)=>ask('Quiet hours',label,initial,v=>clock(v)?undefined:'Use local time HH:mm.');
@@ -375,15 +462,26 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         if(!end)return;
         if(start===end)throw new Error('Use different start and end times.');
         await store.update(s=>{s.quiet={start,end};});
-      },data.quiet?data.quiet.start+'–'+data.quiet.end:'Off','Quiet hours suppress Assistant notifications only.'),
-      row('Choose notification types…',async()=>{
-        const picked=await ui.showQuickPick(Object.entries(rules).map(([key,label])=>({
-          label,key,picked:data.notify.includes(key)
-        })),{title:'Show editor notifications',canPickMany:true,
-          placeHolder:'Uncheck all for Assistant only. Existing agent Inbox items remain available.'});
-        if(picked)await store.update(s=>{s.notify=picked.map(i=>i.key);});
-      },data.notify.length+' enabled','One grouped catch-up after quiet hours')
+      },data.quiet?data.quiet.start+'–'+data.quiet.end:'Off','Applies to Assistant messages except allowed interruptions.'),
+      row('Choose notification types…',()=>pickTypes('notify','Show editor notifications',
+        'Uncheck all for Assistant only. Existing agent Inbox items remain available.'),
+        data.notify.length+' enabled','One grouped catch-up after quiet hours'),
+      row('Allow through quiet hours…',()=>pickTypes('interrupt','Allow interruptions',
+        'Selected editor notifications can interrupt quiet hours. Uncheck all for silence.'),
+        data.interrupt?.map(type=>rules[type]).join(', ')||'None',data.held.length+' currently deferred'),
+      row('Choose local log types…',()=>pickTypes('logTypes','Record activity counts',
+        'Keep up to 100 local entries with time, type and count only. Uncheck all to stop.'),
+        (data.logTypes?.length||0)+' enabled','Independent of notifications and quiet hours')
     ];
+    if(data.localLog?.length){
+      options.push(row('View delivery log',()=>openText(['Local activity counts · This workspace','',
+        ...data.localLog.map(r=>localTime(r.at)+' · '+rules[r.kind]+' · '+r.count)].join('\n')),
+        data.localLog.length+' entries','Counts newly eligible events, including quiet hours.'),
+        row('Clear delivery log…',async()=>{
+          if(await ui.showWarningMessage('Clear local activity counts?',{modal:true},'Clear')==='Clear')
+            await store.update(s=>{s.localLog=[];});
+        },'Keep delivery settings'));
+    }
     if(data.quiet)options.push(row('Turn off quiet hours',()=>store.update(s=>{s.quiet=null;})));
     const selected=await choose('Assistant delivery',options,'Applies in this workspace while the editor is open');
     if(selected){await selected.action();await tick();refresh();}
@@ -430,6 +528,8 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         capture.source.file,oneLine(capture.text)));
       const values=data.items.filter(i=>i.kind===kind&&i.projectId===limit);
       if(task){
+        const drafts=(data.edits||[]).filter(d=>d.projectId===p.id);
+        if(drafts.length)options.push(section('Unfinished changes'),...drafts.flatMap(d=>editActions(p,d)));
         const open=values.filter(i=>!i.done).sort((a,b)=>(effectiveDue(a)||Infinity)-(effectiveDue(b)||Infinity));
         const done=values.filter(i=>i.done).sort((a,b)=>b.updated-a.updated);
         if(open.length)options.push(section('Open'),...open.map(itemRow));
@@ -443,6 +543,61 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
   const notes=()=>collection('note'),reminders=()=>collection('task'),schedules=()=>collection('job');
 
 
+  function codeRow(p){
+    const uris=[ui.activeTextEditor?.document.uri,...(ui.visibleTextEditors||[]).map(e=>e.document.uri),
+      ...(ui.tabGroups?.all||[]).flatMap(g=>g.tabs.map(t=>t.input?.uri))];
+    const file=uris.find(uri=>uri?.scheme==='file'&&vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath===p.path);
+    if(!file)return row('Open code file…',()=>vscode.commands.executeCommand('workbench.action.quickOpen'),'Search workspace files');
+    return row('Return to code',async()=>{
+      const owner=getProject(p.id);
+      if(vscode.workspace.getWorkspaceFolder(file)?.uri.fsPath!==owner.path)
+        throw new Error('The file is outside the original project.');
+      return ui.showTextDocument(file,{preview:false});
+    },path.relative(p.path,file.fsPath));
+  }
+  async function workMap(scope,compact=false){
+    const all=projects.list(),events=activity.list(),data=store.read();
+    const options=[row(compact?'Group by project':'Show compact list',()=>workMap(scope,!compact))];
+    const labels={waiting:'Needs input',failed:'Blocked',running:'Last reported running',result:'Result',ended:'Finished'};
+    for(const p of all.filter(p=>!scope||p.id===scope)){
+      const entries=[],seen=new Set(),name=display(p);
+      const add=(text,action,status,detail,agent)=>{
+        entries.push(row(text,action,[name,agent,status].filter(Boolean).join(' · '),compact?undefined:detail));
+      };
+      for(const e of events.filter(e=>e.projectId===p.id&&e.state!=='log')){
+        // Include older unresolved events alongside the last known state of each pane.
+        if(seen.has(e.paneId)&&!e.unread)continue;
+        const latest=!seen.has(e.paneId),ref=binding(e);
+        seen.add(e.paneId);
+        const status=!visible(e)?'Snoozed':latest?labels[e.state]:'Earlier · '+labels[e.state];
+        add(e.title,()=>alertMenu(ref),status,localTime(e.at)+' · '+
+          (terminals?.has(e.paneId)?'Terminal open':'Saved activity'),e.source);
+      }
+      for(const [id,session] of sessions||[]){
+        const terminal=terminals?.get(id);
+        if(session.projectId!==p.id||seen.has(id)||!terminal)continue;
+        add(session.name,()=>{
+          getProject(p.id);
+          if(sessions.get(id)?.projectId!==p.id||terminals.get(id)!==terminal)
+            throw new Error('The original terminal is no longer available.');
+          return showSession(id);
+        },'Terminal open','No tracked activity · '+p.path);
+      }
+      const tasks=data.items.filter(i=>i.kind==='task'&&i.projectId===p.id&&!i.done)
+        .sort((a,b)=>(effectiveDue(a)||Infinity)-(effectiveDue(b)||Infinity));
+      for(const task of tasks)add(task.text,()=>itemMenu(task),itemRow(task).description,'Checklist · '+p.path);
+      for(const job of data.jobs.filter(j=>j.projectId===p.id))
+        add(scheduleLabel(job),()=>scheduleMenu(job),scheduleRow(job).description,'Briefing · '+p.path);
+      if(!compact)options.push(section(name+' · '+[p.branch,p.path].filter(Boolean).join(' · ')));
+      if(!entries.length)add('Open project',()=>projects.select(p.id),'No tracked work',p.path);
+      options.push(...entries);
+    }
+    options.push(section('Navigate'),codeRow(selected()),row('Back to Assistant',()=>home(scope)));
+    const choice=await choose(compact?'Compact work list':'Work map',options,
+      'Search by project, agent, status or title · Select work for its original actions');
+    if(choice)await choice.action();
+  }
+
   async function home(scope) {
     await tick();
     const p=selected(),data=store.read(),all=projects.list();
@@ -453,12 +608,12 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       const alerts=events.filter(e=>e.projectId===owner.id&&e.unread);
       const tasks=data.items.filter(i=>i.projectId===owner.id&&i.kind==='task'&&!i.done);
       const jobs=data.jobs.filter(j=>j.projectId===owner.id);
-      const notes=data.items.filter(i=>i.projectId===owner.id&&i.kind==='note');
+      const notes=data.items.filter(i=>i.projectId===owner.id&&i.kind==='note'&&!i.source?.paneId);
       const items=[];
       for(const kind of ['waiting','failed','result','ended']){
         for(const e of alerts.filter(e=>e.state===kind&&visible(e))){
           const next=kind==='waiting'?'Review prompt':kind==='failed'?'Inspect failure':'Review result';
-          items.push(row(e.title,()=>alertMenu(binding(e)),next,e.source+' · '+localTime(e.at)));
+          items.push(row(e.title,()=>alertMenu(binding(e)),next,display(owner)+' · '+e.source+' · '+localTime(e.at)));
         }
       }
       items.push(...tasks.filter(i=>isDue(i,now)).sort((a,b)=>effectiveDue(a)-effectiveDue(b)).map(itemRow));
@@ -477,10 +632,8 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         const e=alerts.find(e=>sameEvent(e,snooze.ref));
         if(e)items.push(row(e.title,()=>alertMenu(snooze.ref),'Snoozed to '+localTime(snooze.until)));
       }
-      if(items.length || owner.id===p.id){
+      if(items.length||tasks.length||jobs.some(j=>!j.paused)||notes.length||owner.id===p.id){
         options.push(section(display(owner)+' · '+(owner.branch||owner.path)),...items);
-      }
-      if(owner.id===p.id){
         options.push(...tasks.filter(i=>!isDue(i,now))
           .sort((a,b)=>(effectiveDue(a)||Infinity)-(effectiveDue(b)||Infinity)).slice(0,3).map(itemRow));
         options.push(...jobs.filter(j=>!j.paused).sort((a,b)=>a.next-b.next).slice(0,2).map(scheduleRow));
@@ -489,12 +642,15 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     }
     options.push(section('Manage · '+display(p)),
       row('New reminder…',()=>edit('task',p.id)),
-      row('Reminders and checklist',reminders,'Edit, snooze or complete'),
+      row('Work map',()=>workMap(filtered?p.id:undefined),'Projects, agents, reminders and results'),
+      codeRow(p),
+      row('Reminders and checklist',reminders,(data.edits||[]).some(d=>d.projectId===p.id)?
+        'Unfinished changes · Resume or discard':'Edit, snooze or complete'),
       row('Notes',notes,'Search or capture a selection'),
       row('Schedules',schedules,'Recurring local briefings'),
       row('Quiet hours and notifications',quiet,data.quiet?data.quiet.start+'–'+data.quiet.end:'No quiet hours'),
       row('Reminder watch…',()=>vscode.commands.executeCommand('ucli.watch'),'Optional 24-hour offline receipts'),
-      row('Computer usage',()=>require('./assistant-resources').resources({sessions,terminals,projects,showSession}),
+      row('Computer usage',()=>require('./assistant-resources').resources({sessions,terminals,projects,showSession,browserProfiles}),
         'One local sample'),
       row('Return to Agent',()=>openChat()));
     if(all.length>1){
