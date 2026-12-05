@@ -41,7 +41,7 @@ function createRoutes(context, {project, refresh, ensure}) {
     // Keep the latest account reading on its presets after switching away.
     const keyId = pool(next.route);
     if (keyId) next.presets = next.presets.map(p=>pool(p.route) === keyId &&
-      next.route.checkedAt > (p.route.checkedAt || 0) ? {...p,route:observed(p.route,next.route)} : p);
+      next.route.checkedAt >= (p.route.checkedAt || 0) ? {...p,route:observed(p.route,next.route)} : p);
     await context.workspaceState.update(key(id), next);
     cache.set(id,next);
     refresh();
@@ -58,6 +58,11 @@ function createRoutes(context, {project, refresh, ensure}) {
       lastCheck = {error:e.message, checkedAt:Date.now()};
       throw e;
     }
+  }
+  async function record(id,route,info) {
+    ensure(id);
+    if (current(id) !== route) throw new Error('Selection changed before updating usage.');
+    await save(id,{route:observed(route,info)});
   }
   async function verify(id, route) {
     if (!valid(route)) throw new Error('Choose a model first.');
@@ -287,7 +292,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       await pick();
     }
   }
-  return {pick, connections, current, detail, verify, providers};
+  return {pick,connections,current,detail,verify,providers,preview,record};
 }
 
 module.exports = {createRoutes, describe};

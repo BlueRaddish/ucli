@@ -177,6 +177,7 @@ function createProviders(context,{ensure,project,refresh}) {
     if (route.profile?.provider !== route.provider) throw new Error('Connection identity mismatch.');
     return withProfile(id,route.profile,async (info,{rpc,cwd,key})=>{
       assertBinding(route,info);
+      if (route.provider === 'codex') options.observe(info);
       if (info.blocked) throw new Error('Codex reported a usage limit. Wait for reset or choose another profile.');
       options.checkActive();
       const input = {...options,cwd,route};

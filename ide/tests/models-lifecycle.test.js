@@ -1,0 +1,352 @@
+'use strict';
+
+// Exercise the real picker, request, stream, persistence and recovery paths.
+// Only the editor, provider executables and the destination port are replaced.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const http = require('node:http');
+const path = require('node:path');
+const {EventEmitter,once} = require('node:events');
+const {PassThrough,Readable} = require('node:stream');
+const {setTimeout:delay} = require('node:timers/promises');
+
+const loader = Module._load, ui = {};
+const workspace = {isTrusted:true,workspaceFolders:[],registerTextDocumentContentProvider:()=>({}),onDidCloseTextDocument:()=>({})};
+const fixture = path.resolve('synthetic');
+const fakeFS = {mkdir:async()=>{},realpath:async p=>p,access:async()=>{},
+  stat:async()=>({isFile:()=>true,isDirectory:()=>true})};
+let createModels, port, mockSpawn;
+try {
+  Module._load = function(id,...args) {
+    if (id==='vscode') return {window:ui,workspace,env:{}};
+    if (id==='node:http') return {request:(opts,handler)=>{
+      assert.equal(opts.host,'127.0.0.1');
+      assert.equal(opts.port,11434);
+      assert(port);
+      return http.request({...opts,port},handler);
+    }};
+    if (id==='node:https') return {request:()=>assert.fail('No external API calls')};
+    if (id==='node:child_process') return {spawn:(...params)=>mockSpawn(...params)};
+    if (id==='node:fs/promises') return fakeFS;
+    if (id==='node:fs') return {promises:fakeFS,constants:{},createReadStream:()=>Readable.from(['fixture'])};
+    return loader.call(this,id,...args);
+  };
+  ({createModels}=require('../extension/models'));
+} finally { Module._load=loader; }
+
+const key='ucli.ide.models.attempts.v1.p', routeKey='ucli.ide.models.routes.v1.p';
+const request = text=>({text,projectId:'p',conversationId:'conversation'});
+async function waitFor(predicate) {
+  const limit=Date.now()+4000;
+  while (!predicate()) {
+    assert(Date.now()<limit,'Timed out waiting for model activity');
+    await delay(5);
+  }
+}
+function editor(data=new Map()) {
+  const p={id:'p',name:'Synthetic',path:fixture};
+  const choices=[],inputs=[],warnings=[],errors=[],snapshots=[],output=[];
+  const workspaceState={get:(k,d)=>structuredClone(data.get(k)??d),update:async(k,v)=>{
+    data.set(k,structuredClone(v));
+    if (k===key) snapshots.push(structuredClone(v[0]));
+  }};
+  ui.createOutputChannel=()=>({show(){},clear(){},append:s=>output.push(s),appendLine:s=>output.push(s)});
+  ui.showErrorMessage=async msg=>errors.push(msg);
+  ui.showInformationMessage=async()=>undefined;
+  ui.showWarningMessage=async (msg,options,button)=>{warnings.push({msg,options,button});return button;};
+  ui.showInputBox=async()=>inputs.shift();
+  ui.showQuickPick=async rows=>{
+    const match=choices.shift();
+    if (!match) return;
+    const row=rows.find(match);
+    assert(row,'No matching picker row in '+rows.map(r=>r.label));
+    return row;
+  };
+  const models=createModels({workspaceState,subscriptions:[],globalStorageUri:{fsPath:fixture}},
+    {project:()=>p,refresh(){}});
+  const result=()=>data.get(key)?.[0];
+  async function done(state='finished') {
+    await waitFor(()=>!models.status().busy);
+    assert.deepEqual(errors,[]);
+    assert.equal(result()?.state,state,result()?.note);
+    return result();
+  }
+  return {models,p,choices,inputs,warnings,snapshots,data,output,result,done};
+}
+
+async function service(t) {
+  const local = {disabled:true,digest:'a'.repeat(64),chat:[],efforts:['low','high'],requests:[]};
+  const server=http.createServer(async (req,res)=>{
+    let body='';
+    for await (const chunk of req) body+=chunk;
+    local.requests.push(req.url);
+    const model={name:'fixture:1',size:1024,digest:local.digest};
+    const endpoints={
+      '/api/version':{version:'1.2.3'},'/api/status':{cloud:{disabled:local.disabled}},
+      '/api/tags':{models:[model,{...model,name:'bad:cloud'},{...model,remote_host:'disabled'}]},
+      '/api/show':{capabilities:['completion'],thinking:{values:local.efforts},serving_context_length:8192}
+    };
+    if (req.url!=='/api/chat') return res.end(JSON.stringify(endpoints[req.url]));
+    local.chat.push(JSON.parse(body));
+    const row=(content,done=false)=>JSON.stringify({model:model.name,done,done_reason:'stop',
+      message:{role:'assistant',content,thinking:'hidden'},prompt_eval_count:12,eval_count:3});
+    res.write(row('partial')+'\n');
+    if (local.mode==='hang') return;
+    if (local.mode==='break') return res.end();
+    const bytes=Buffer.from(row(' ☕',true));
+    const split=bytes.indexOf(Buffer.from('☕'))+1;
+    res.write(bytes.subarray(0,split));
+    res.end(bytes.subarray(split));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  port=server.address().port;
+  t.after(async()=>{
+    port=undefined;
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+  });
+  return local;
+}
+async function selectLocal(view) {
+  view.choices.push(r=>r.action==='select',r=>r.candidate?.name==='fixture:1',r=>r.value==='low');
+  await view.models.pick();
+}
+test('local picker and streamed turn preserve effort, budget, confirmation, usage and one-pair follow-up',async t=>{
+  const local=await service(t);
+  const view=editor();
+  const {models,choices,data,warnings}=view;
+  await selectLocal(view);
+  choices.push(r=>r.action==='limit',r=>r.limit===512);
+  await models.pick();
+  choices.push(r=>r.action==='effort',r=>r.value==='high');
+  await models.pick();
+  const finished=[];
+  await models.send({...request('first'),onFinish:answer=>finished.push(answer)});
+  const run=await view.done();
+  assert.equal(local.chat.length,1);
+  assert.deepEqual(local.chat[0],{model:'fixture:1',messages:[{role:'user',content:'first'}],
+    options:{num_predict:512},think:'high',stream:true});
+  assert.equal(run.answer,'partial ☕');
+  assert.deepEqual(finished,[run.answer]);
+  assert.equal(run.metrics.output,3);
+  assert.equal(JSON.stringify([...data]).includes('hidden'),false);
+  assert.match(warnings.at(-1).options.detail,/first/);
+  const restored=editor(data);
+  assert.equal(restored.models.messages('conversation')[0].answer,run.answer);
+  restored.choices.push(r=>r.run?.id===run.id,r=>r.do==='follow');
+  restored.inputs.push('second');
+  await restored.models.attempts();
+  const child=await restored.done();
+  assert.equal(child.parentId,run.id);
+  assert.deepEqual(local.chat[1].messages,[...run.messages,{role:'assistant',content:run.answer},{role:'user',content:'second'}]);
+  assert.deepEqual(restored.models.messages('other'),[]);
+});
+
+test('cloud ambiguity, stale weights, project changes and effort loss cannot dispatch',async t=>{
+  const local=await service(t), view=editor();
+  local.disabled=undefined;
+  view.choices.push(r=>r.action==='select');
+  await assert.rejects(view.models.pick(),/cloud disabled/);
+  local.disabled=true;
+  await selectLocal(view);
+  local.efforts=[];
+  await assert.rejects(view.models.send(request('one')),/effort/);
+  local.efforts=['low'];
+  ui.showWarningMessage=async(_,options,button)=>{view.p.id='other';return button;};
+  await assert.rejects(view.models.send(request('two')),/intended/);
+  view.p.id='p';
+  ui.showWarningMessage=async(_,options,button)=>{local.digest='b'.repeat(64);return button;};
+  await view.models.send(request('three'));
+  assert.match((await view.done('not sent')).note,/digest/);
+  assert.deepEqual(local.chat,[]);
+});
+
+test('stop retains partial text, guards duplicates across restart and requires review plus fresh confirmation',async t=>{
+  const local=await service(t), view=editor();
+  await selectLocal(view);
+  local.mode='hang';
+  await view.models.send(request('one'));
+  await waitFor(()=>view.result()?.answer==='partial');
+  await assert.rejects(view.models.send(request('another')),/finish/);
+  await view.models.stop();
+  const interrupted=await view.done('unknown');
+  assert.match(interrupted.note,/unconfirmed/);
+  assert.equal(interrupted.answer,'partial');
+  const restored=editor(view.data);
+  await assert.rejects(restored.models.send(request('one')),/uncertain/);
+  restored.choices.push(r=>r.run?.id===interrupted.id,r=>r.do==='review');
+  await restored.models.attempts();
+  assert.equal(local.chat.length,1);
+  local.mode='break';
+  await restored.models.send(request('one'));
+  assert.equal(restored.warnings.at(-1).button,'Send again');
+  const broken=await restored.done('unknown');
+  assert.match(broken.note,/final response/);
+  assert.equal(local.chat.length,2);
+});
+
+test('an active picker excludes sending and another picker, and a pending request locks its selection',async t=>{
+  await service(t);
+  const view=editor();
+  await selectLocal(view);
+  let resolve;
+  ui.showQuickPick=()=>new Promise(done=>{resolve=done;});
+  const pending=view.models.pick();
+  assert.equal(view.models.status().enabled,false);
+  await assert.rejects(view.models.send(request('overlap')),/finish/);
+  await assert.rejects(view.models.connections(),/finish/);
+  resolve();
+  await pending;
+  ui.showWarningMessage=()=>new Promise(done=>{resolve=done;});
+  resolve=undefined;
+  const reviewing=view.models.send(request('review'));
+  await waitFor(()=>resolve);
+  await assert.rejects(view.models.pick(),/finish/);
+  resolve();
+  await reviewing;
+  assert.equal(view.models.status().enabled,true);
+});
+
+// These fake processes have real duplex stdio. The production code still has
+// to frame JSON lines, enforce account and sandbox checks, and close the pipes.
+function nativeClient(t,provider) {
+  const home=path.join(fixture,'profile');
+  const exe=path.join(fixture,provider+(process.platform==='win32'?'.exe':''));
+  const state={children:[],calls:[],turns:[],used:12,email:'synthetic@example.invalid'};
+  const name=provider==='claude'?'claude-fixture':'codex-fixture';
+  const open=new Set();
+  ui.showOpenDialog=async opts=>[{scheme:'file',fsPath:opts.canSelectFiles?exe:home}];
+  mockSpawn=(file,args,options)=>{
+    assert.equal(file,exe);
+    assert.equal(options.shell,false);
+    assert.equal(options.windowsHide,true);
+    assert.equal(options.env[provider==='claude'?'CLAUDE_CONFIG_DIR':'CODEX_HOME'],home);
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),
+      stderr:new PassThrough(),exitCode:null});
+    open.add(child);
+    state.children.push(args);
+    function exit(code) {
+      if (!open.delete(child)) return;
+      child.exitCode=code;
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close',code);
+    }
+    child.kill=()=>exit(1);
+    const emit=value=>child.stdout.write(JSON.stringify(value)+'\n');
+    if (provider==='claude') {
+      let input='';
+      child.stdin.on('data',chunk=>{input+=chunk;});
+      child.stdin.on('end',()=>{
+        if (args.includes('--version')) child.stdout.write('2.1.268 (Claude Code)\n');
+        else if (args.includes('auth')) emit({loggedIn:true,authMethod:'claude.ai',apiProvider:'firstParty',
+          email:state.email,configDirectory:home,subscriptionType:'max'});
+        else {
+          const session_id=args[args.indexOf('--session-id')+1];
+          state.turns.push({args,input});
+          emit({type:'system',subtype:'init',session_id,model:name,tools:[],mcp_servers:[],apiKeySource:'none'});
+          emit({type:'stream_event',session_id,event:{delta:{type:'text_delta',text:'first'}}});
+          emit({type:'stream_event',session_id,event:{delta:{type:'text_delta',text:' reply'}}});
+          emit({type:'result',session_id,subtype:'success',usage:{input_tokens:3,output_tokens:2}});
+        }
+        exit(0);
+      });
+    } else {
+      child.stdin.on('data',chunk=>{
+        const {id,method,params}=JSON.parse(chunk);
+        if (!id) return;
+        state.calls.push({method,params});
+        const threadId='thread-fixture';
+        const turnId='turn-'+(state.turns.length+1);
+        const cwd=options.cwd;
+        const thread={thread:{id:threadId,cwd,modelProvider:'openai',turns:state.turns.map((v,i)=>
+          ({id:'turn-'+(i+1),status:'completed'}))},cwd,model:name,modelProvider:'openai',
+          approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false}};
+        const responses={
+          initialize:{userAgent:'fixture/0.125.0'},'config/read':{config:{model_provider:'openai'}},
+          'account/read':{account:{type:'chatgpt',email:state.email,planType:'plus'}},
+          'account/rateLimits/read':{rateLimits:{primary:{usedPercent:state.used,
+            resetsAt:Math.floor(Date.now()/1000)+3600,windowDurationMins:300}}},
+          'model/list':{data:[{model:name,supportedReasoningEfforts:[{reasoningEffort:'high'}]}]},
+          'thread/start':thread,'thread/resume':thread,'turn/start':{turn:{id:turnId}}
+        };
+        if (method==='turn/start') {
+          state.turns.push(params);
+          emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:'first'}});
+        }
+        emit({id,result:responses[method]});
+        if (method==='turn/start' && !state.hang) {
+          emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:' reply'}});
+          emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+        }
+      });
+    }
+    return child;
+  };
+  t.after(()=>{
+    mockSpawn=undefined;
+    for (const child of open) child.kill();
+  });
+  return state;
+}
+async function selectNative(view,provider) {
+  view.inputs.push('Fixture');
+  view.choices.push(r=>r.provider===provider,r=>!r.home);
+  if (provider==='claude') view.inputs.push('claude-fixture');
+  else view.choices.push(r=>r.item?.name==='codex-fixture');
+  view.choices.push(r=>r.effort==='high');
+  await view.models.pick();
+  assert(view.models.status().enabled);
+}
+
+for (const provider of ['codex','claude']) test(provider+' verifies its account and saves a streamed reply through native stdio',async t=>{
+  const view=editor();
+  const client=nativeClient(t,provider);
+  await selectNative(view,provider);
+  assert.equal(client.turns.length,0);
+  await view.models.send(request('hello'));
+  const run=await view.done();
+  assert.equal(client.turns.length,1);
+  assert.equal(run.answer,'first reply');
+  assert(run.sessionId);
+  assert.equal(run.route.effort,'high');
+  assert(!JSON.stringify([...view.data]).includes(client.email));
+  if (provider==='codex') {
+    assert.equal(client.turns[0].input[0].text,'hello');
+    assert.deepEqual(client.turns[0].sandboxPolicy,{type:'readOnly',networkAccess:false});
+    assert.equal(client.turns[0].effort,'high');
+    view.choices.push(r=>r.run?.id===run.id);
+    view.inputs.push('continue');
+    await view.models.resume();
+    const resumed=await view.done();
+    assert.equal(resumed.parentId,run.id);
+    assert.equal(resumed.sessionId,run.sessionId);
+    assert.equal(client.calls.find(call=>call.method==='thread/resume').params.threadId,run.sessionId);
+    assert.equal(client.turns[1].input[0].text,'continue');
+  } else {
+    const {args,input}=client.turns[0];
+    assert.equal(input,'hello');
+    assert(!args.includes(input));
+    assert.equal(args[args.indexOf('--tools')+1],'');
+    assert.equal(args[args.indexOf('--effort')+1],'high');
+  }
+  const sent=client.turns.length;
+  client.email='changed@example.invalid';
+  await view.models.send(request('another'));
+  assert.match((await view.done('not sent')).note,/account/);
+  assert.equal(client.turns.length,sent);
+  assert(view.snapshots.some(r=>r.state==='running' && r.answer==='first'),'first text persisted');
+});
+
+test('a fresh Codex limit prevents dispatch and replaces the stale account observation',async t=>{
+  const view=editor();
+  const client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  client.used=100;
+  await view.models.send(request('wait'));
+  assert.match((await view.done('not sent')).note,/usage limit/);
+  assert.equal(client.turns.length,0);
+  assert.equal(view.data.get(routeKey).route.quota.blocked,true);
+});

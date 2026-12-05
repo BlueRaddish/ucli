@@ -27,6 +27,8 @@ Readings expire after five minutes or when a reported reset passes. A reset requ
 
 Choose a **Review** row to inspect the account, profile and settings. **Pin account** changes only the project selection. A current pin requires the same provider, model and effort and keeps its token limit. Use the regular model picker to change those settings. Sending still requires separate confirmation and a new account check. Subscription overages can apply.
 
+If Codex reports a limit before dispatch, UCLI keeps the draft, marks the attempt **not sent** and updates the saved quota reading. The warning shows the reported usage, including reset times when available. Wait and explicitly recheck the account or choose **Compare saved quotas**. No request is queued or replayed. Once a request leaves, its earlier reading no longer counts as spare capacity. Check usage again before recommending that account.
+
 ### Codex
 
 The [Codex app server](https://developers.openai.com/codex/app-server/) runs over private stdio. UCLI requests a separate working directory per project and profile, read-only sandboxing, no shell or web search, and no approvals. It declines server requests for tool access and rejects detected active MCP servers, enabled plugins and endpoint overrides. It sends no automatic repository attachments. Confirm that the profile's own instructions are appropriate for the task. The [protocol definitions](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2) determine the supported model, usage, thread and account fields.
@@ -57,7 +59,7 @@ Ollama must explicitly report `cloud.disabled` as true. This check relies on a t
 4. Review the draft. **Save prompt** is still local. An ordinary model send includes only the text currently submitted, including any attachments inserted as text. A long request opens a read-only review document before confirmation. Review the full content, destination and settings, then choose **Send once**. The extension rechecks version, local status, tag, digest and capabilities before dispatch. Changing weights requires selecting the model again.
 5. Read the reply in Agent or **Output → UCLI · Model output**. The [chat stream](https://docs.ollama.com/api/chat) accepts assistant text only. The extension omits separate thinking fields and never executes tool calls. Reported token counts appear in the retained attempt. The server can truncate input, and a length-limited response may be incomplete.
 
-Only one model action can be in progress per editor window. For a follow-up, open the project's attempts, select a finished answer, and choose **Follow up**. The review includes the selected attempt's final user message, its answer and your new question. The original model and digest must still match. Previous turns beyond that pair are omitted. Native Codex resume is a separate action.
+Only one model action can be in progress per editor window. Finish the picker before sending. The selection stays locked throughout request review and streaming. For a follow-up, open the project's attempts, select a finished answer, and choose **Follow up**. The review includes the selected attempt's final user message, its answer and your new question. The original model and digest must still match. Previous turns beyond that pair are omitted. Native Codex resume is a separate action.
 
 ## Retention, interruption and recovery
 
@@ -76,6 +78,8 @@ A match is a candidate. The check never executes a file, reads a launcher body, 
 
 Run `node --test ide/tests/models*.test.js` for synthetic protocol, usage, quota comparison, account switching, identity, exact resume, SSE, startup and cancellation checks. The native binaries, live account bindings, working directories, provider-side permissions, billing, model availability and real response support require separate checks against authorized installations.
 
+The lifecycle tests drive the extension entry point with a disposable HTTP server on an ephemeral loopback port, in-memory editor storage and simulated Codex and Claude child processes. They exercise confirmation, binding checks, streaming, first-text checkpoints, follow-up context, exact Codex resume, stopped streams, lost responses and review before resubmission. Recreating the model service exercises restoration from saved state. These checks never read live provider profiles.
+
 ## Combined validation still due
 
-Use disposable profiles, folders, synthetic prompts and a loopback fixture first. Check disabled, unavailable and ambiguous cloud state, stale digests, malformed chunks, unadvertised effort, task switches during confirmation, cancellation before dispatch and a lost response after dispatch. Verify that an interrupted request never replays on startup and that unreviewed duplicates stay blocked. Compare prompt text, partial output and per-conversation selection across editor restarts. Live Ollama inference needs its own authorized run. Automatic account rotation, inferred quotas, AI-assisted routing and proof of provider-side cancellation remain unavailable.
+Use disposable profiles, folders and synthetic prompts in a real editor. Compare prompt text, partial output and per-conversation selection across a full editor restart. Live Ollama inference needs its own authorized run. Automatic account rotation, inferred quotas, AI-assisted routing and proof of provider-side cancellation remain unavailable.

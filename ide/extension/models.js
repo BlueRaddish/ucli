@@ -18,7 +18,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
   const key = id => 'ucli.ide.models.attempts.v1.' + id;
   const history = new Map(), documents = new Map();
   const output = ui.createOutputChannel('UCLI · Model output');
-  let active, disposed = false, editingHistory = false;
+  let active, disposed = false, editingHistory = false, choosing = false;
 
   context.subscriptions.push(output, {
     dispose() { disposed = true; active?.controller.abort(); documents.clear(); }
@@ -34,6 +34,17 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (vscode.env.remoteName) throw new Error('Use a local editor window. Remote model hosts are disabled.');
   }
   const routes = createRoutes(context,{project,refresh,ensure});
+  function requireIdle() {
+    if (active || editingHistory || choosing) throw new Error('Wait for the current model action to finish.');
+  }
+  async function editRoute(action) {
+    requireIdle();
+    const id = project()?.id;
+    ensure(id);
+    choosing = true;
+    try { refresh(); await action(id); }
+    finally { choosing = false; if (!disposed) refresh(); }
+  }
 
   function rows(id) {
     if (!history.has(id)) {
@@ -93,11 +104,13 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const id = project()?.id;
     const route = routes.current(id), own = id && active?.projectId === id;
     const busy = !!own;
-    const enabled = !!route && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName && !active;
+    const enabled = !!route && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName &&
+      !active && !choosing && !editingHistory;
     const label = route ? display(route) + ' · ' + route.name : 'Choose model…';
     let detail = routes.detail(id);
     if (active) detail = own ? (active.run?.state || 'Reviewing request') + ' · ' + detail :
       'Another project is using the model slot.';
+    else if (choosing) detail = 'Finish choosing a model or connection to send.';
     else if (!vscode.workspace.isTrusted || vscode.env.remoteName) detail = 'Use a trusted local folder to enable requests.';
     let latest;
     if (id && vscode.workspace.isTrusted && !vscode.env.remoteName) {
@@ -183,8 +196,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       const onContent = async content => {
         if (controller.signal.aborted) throw new Error('Stop requested.');
         if (typeof content !== 'string') throw new Error('Unexpected model reply.');
-        const first = !run.acceptedAt;
-        if (first) {
+        const firstText = !bytes && content.length > 0;
+        if (!run.acceptedAt) {
           run.acceptedAt = iso();
           run.state = 'running';
         }
@@ -196,7 +209,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
           lastRender = Date.now();
           refreshStream();
         }
-        if (first || Date.now() - lastCheckpoint >= 1000) {
+        if (firstText || Date.now() - lastCheckpoint >= 1000) {
           await save();
           lastCheckpoint = Date.now();
         }
@@ -205,7 +218,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         run.metrics = await routes.providers.send(projectId,route,{
           signal:controller.signal,parent:task.parent,messages,
           text:messages.length === 1 ? messages[0].content : transcript(messages),
-          beforeSend,started,checkActive:()=>assertCurrent(task),onContent
+          beforeSend,started,checkActive:()=>assertCurrent(task),onContent,
+          observe:info=>{ task.observation=info; }
         });
       } else {
         const fresh = await routes.verify(projectId,route);
@@ -225,15 +239,26 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     }
     run.endedAt = iso();
     await save();
+    if (!disposed && route.provider === 'codex' && project()?.id === projectId) {
+      // A preflight reading stops being a capacity estimate once a turn leaves.
+      const observation = dispatched || !task.observation ?
+        {checkedAt:Date.now(),usage:'Quota unknown · check account usage again'} : task.observation;
+      try {
+        await routes.record(projectId,route,observation);
+        if (observation.blocked) task.limited = routes.current(projectId);
+      } catch {
+        void ui.showWarningMessage('UCLI could not update the cached usage. Check this account again.');
+      }
+    }
     if (!disposed) {
       if (dispatched) output.appendLine('\n\n' + run.state + ' · ' + run.note);
-      if (run.state !== 'finished') void ui.showWarningMessage('UCLI model · ' + run.state + '. ' + run.note);
+      if (run.state !== 'finished' && !task.limited) void ui.showWarningMessage('UCLI model · ' + run.state + '. ' + run.note);
     }
   }
 
   async function send({text, projectId, conversationId, onFinish}, parent, resumeThread=false) {
     ensure(projectId);
-    if (active || editingHistory) throw new Error('Wait for the current model action to finish.');
+    requireIdle();
     if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
     const route = routes.current(projectId);
     if (!route || !routes.providers.usable(projectId,route)) throw new Error('Reconnect or choose a model first.');
@@ -274,9 +299,22 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         }).finally(() => {
           if (active === task) active = undefined;
           if (!disposed) refresh();
+          if (task.limited && !disposed && project()?.id === projectId) void offerAlternatives(task);
         });
     } finally {
       if (!started && active === task) { active = undefined; if (!disposed) refresh(); }
+    }
+  }
+
+  async function offerAlternatives({projectId,limited}) {
+    const action = 'Compare saved quotas…';
+    try {
+      const choice = await ui.showWarningMessage('Codex limit reached. Prompt not sent. Wait and recheck usage or compare accounts. ' +
+        limited.usage.replace(/\n/g,' · '),action);
+      if (choice !== action || disposed || project()?.id !== projectId || routes.current(projectId) !== limited) return;
+      await editRoute(routes.preview);
+    } catch (error) {
+      if (!disposed) void ui.showWarningMessage(error.message);
     }
   }
 
@@ -341,7 +379,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       if (text) return send({text,projectId:id,conversationId:run.conversationId},run,exact);
       return;
     }
-    if (active || editingHistory || !rows(id).includes(run)) throw new Error('Wait for current work to finish, then reopen the attempt.');
+    requireIdle();
+    if (!rows(id).includes(run)) throw new Error('Reopen the attempt.');
     editingHistory = true;
     try {
       const review = choice.do === 'review';
@@ -356,7 +395,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       const next = review ? current.map(r => r === run ? {...r,reviewed:iso()} : r) : current.filter(r => r !== run);
       await persist(id,next);
       refresh();
-    } finally { editingHistory = false; }
+    } finally { editingHistory = false; if (!disposed) refresh(); }
   }
 
   function overview(){
@@ -367,7 +406,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       canReview:status().enabled,
       attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
   }
-  return {overview,pick:routes.pick, connections:routes.connections, attempts, resume:()=>attempts(true), send, stop, status, messages:conversationMessages};
+  return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),
+    attempts,resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }
 
 module.exports = {createModels};
