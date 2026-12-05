@@ -1,5 +1,46 @@
 # IDE verification
 
+## Windows development preview 0.6.0
+
+December 19, 2026. Run these separately in the prepared checkout.
+
+```powershell
+node --test --test-concurrency=1 ide/tests/*.test.js
+python tools/ide.py build
+python tools/ide.py check
+python companion/check_handoff.py
+python companion/build_android.py --debug
+```
+
+The Node suite passed 89 tests with no skips. The final Windows editor run
+passed 105 checks with unchanged sources at
+`.build/ide/qa-20261219T175258/receipt.json`. It used a private desktop and
+disposable projects, verified restart recovery, preserved the clipboard and
+checked that no QA window took foreground focus. Earlier runs timed out during
+startup and shutdown while cross-builds were active. The tests now give the
+editor more time to start and exit. An earlier concurrent Node run passed 63 of
+64 checks because Edge held a profile lock. Cleanup now waits for process exit.
+
+The Windows run used real local command execution and output, one-time draft
+approval and replay rejection, browser screenshots and clicks against a local
+page, cancellation and insertion of element context, the model picker, two
+review tasks, pause, and idle voice controls. Check the dark, light, narrow,
+browser-profile, workflows and voice images alongside the receipt. On hosts
+without a supported browser, isolated browser checks are omitted.
+
+The optional offline handoff check requires an existing Python Playwright
+installation with Chromium. It reproduced a broken browser download, then
+verified both reply and revision files, original IDs, invalid-file recovery
+and fit at 360 and 1024 pixels. The Android development package passed v2
+and v3 signature verification. Its build emits a deprecated API warning.
+
+**Acceptance still open.** Model protocols and switching use synthetic
+responses, including a disposable loopback streaming server. A paid API call,
+real native subscription, microphone, headset, global shortcut, SSH server,
+hosted worker, physical phone, release signature and device notification were
+outside this run. The Go CLI uses separate synthetic verification. A test
+count is independent of the ranked checklist.
+
 ## Recovery, launchers and keyboard navigation
 
 December 19, 2026. Extension `0.4.0`. Follow [the IDE guide](../ide/README.md)

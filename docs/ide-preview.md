@@ -1,6 +1,6 @@
-# UCLI 0.5.0 development preview
+# UCLI 0.6.0 development preview
 
-This build puts work from phases 2–10 in the editor. The Windows integration, provider and device checks are pending. The [roadmap](ide-roadmap.md) keeps those boxes open.
+This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
 ## Open the preview
 
@@ -23,7 +23,7 @@ Choose **External Sessions → Add session files**. Select up to 12 cly snapshot
 ## Work with the assistant, models and workflows
 
 - [Assistant](ide-assistant.md) groups reminders, questions, notes, briefings and tracked activity. **Background Reminder Watch** is an optional 24-hour desktop worker. It records deadlines for later review while the computer is awake. It starts only after review. There is no login startup or hosted scheduler.
-- [Choose Model and Preset](ide-models.md) uses a trusted local Ollama server that reports cloud access disabled. **Enter** and **Save prompt** save locally. **Review & send** requests confirmation. Agent renders the most recent six matching attempts. Open **Attempts** for follow-up, retained results and unknown outcomes. Native launcher detection cannot verify subscription access. The original Go model implementation stays separate.
+- [Choose Model and Preset](ide-models.md) offers Codex with ChatGPT, Claude Code, local Ollama and a separate paid Anthropic API route. **Enter** and **Save prompt** save locally. Choose **Review & send** to inspect the exact request. Check **Output → UCLI · Model output** for progress. **Attempts** shows retained responses and uncertain outcomes. Resume checks the exact last recorded Codex turn. A disconnected client may leave work running remotely. The original Go model implementation stays separate.
 - [Workflow Board](ide-workflows.md) supports independent tasks, prerequisites, worktrees, reviewed shell commands, evidence and manual handoffs. Use the original agent terminal for approvals.
 - **Publish Note to PARA** uses a local `~/bin/para-write` installation, its validator, Bash and a mounted vault. Choose an ordinary Assistant note and the owning project README. Review the prepared Markdown and unique Inbox destination before publishing. Reopening that note revision checks Drive without resubmission. If the outcome is uncertain, resolve the destination manually. Private reply notes are excluded. Avoid concurrent publication from separate windows.
 
@@ -31,9 +31,15 @@ Choose **External Sessions → Add session files**. Select up to 12 cly snapshot
 
 **Pick Element from HTML Snapshot** opens a static representation of a project HTML file up to 1 MiB. Click a node, inspect its structural selector and text, remove anything sensitive, then append it to the draft. Up to 3,500 nodes and 32 levels are rendered. Scripts, network loads and form values are disabled. A snapshot cannot access a signed-in browser, live styles, console or changing state.
 
-**Voice** uses Windows PowerShell and the installed Windows speech recognizer, default input and speaking voice. Click **Start dictation** or hold Space for at least 300 ms with the Voice page background focused. Double-tap Space for continuous capture and triple-tap Space to review saved takes. Escape cancels. A triple tap of Ctrl+Win while Agent has focus requests Voice if the system passes the chord through. The extension installs no global hook. Avoid conflicting desktop hotkeys. Hiding Voice or losing window focus stops recording. A maximum take lasts five minutes. Saved takes last until the tab closes. **Promptify** asks for a reviewed rewrite or clarifying questions from the selected local model. Compare, apply, revert or discard before appending. Model attempts retain any text submitted for rewriting.
+**Open Isolated Browser** opens a separate Work or Personal Edge or Chrome profile per project. Use a full HTTP(S) URL. UCLI leaves your regular browser data alone. The browser pane shows an inert image, up to 65 controls and headings, and recent console errors. Select **Add to draft** to preview and append an element. The normal Web tab remains the interactive browser. Use a test site first. Page text, console output, screenshots and URLs may contain secrets.
 
-**SSH and Port Forwarding** uses the system OpenSSH client with your existing SSH configuration. Review the command line and confirm keys in the terminal. A tunnel binds a local loopback port to remote loopback. Check the terminal before opening the preview. An open process cannot establish that the tunnel is healthy. **Disconnect** disposes only the selected terminal. Remote files, account pairing and remote workers are separate backlog items.
+The browser runs headlessly with a private debugging pipe. UCLI restricts document navigation to the original origin. The site may still make network requests or submit information. Closing the pane stops the owned browser and retains its local profile. Refresh after page changes. Actions consume the capture, expire after two minutes, and require individual confirmation. A dispatched action does not prove that a site accepted a change.
+
+[Voice](ide-voice.md) offers local whole-recording recognition, input selection, WAV import, vocabulary and optional Ctrl+Win gestures. Hold for 300 ms, double-tap for continuous recording or triple-tap to open Voice. In assistant mode a triple tap toggles capture. Global gestures require separate consent. Review the destination and any Promptify request before sending.
+
+[Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. Testing on a phone requires a separately secured forward. The offline APK uses file transfers.
+
+**SSH and Port Forwarding** uses the system OpenSSH client with your existing SSH configuration. Review the command line and confirm keys in the terminal. A tunnel binds a local loopback port to remote loopback. Check the terminal before opening the preview. An open process cannot establish that the tunnel is healthy. **Disconnect** disposes only the selected terminal. Remote file editing and independent hosted execution remain open.
 
 **Import or Export Draft** creates a new plain-text JSON file. Review each transfer. The offline browser and Android companion open one file at a time and export a new reply or revision. Inside the IDE, review the claimed source and target and append to the existing draft. Source identity is unverified. Recent import IDs are retained per project. The files are private and unencrypted. Keep sensitive material out of them.
 
@@ -42,11 +48,22 @@ Choose **External Sessions → Add session files**. Select up to 12 cly snapshot
 Enable local control in one trusted window first. Keep its session descriptor private. The endpoint is tied to that window. Replace IDs in these examples with values from `list`.
 
 ```powershell
+node ide/extension/ucli-ide.js complete
+node ide/extension/ucli-ide.js capabilities
+node ide/extension/ucli-ide.js overview PROJECT_ID
+node ide/extension/ucli-ide.js page BROWSER_ID
+node ide/extension/ucli-ide.js click BROWSER_ID SNAPSHOT_ID 2
+node ide/extension/ucli-ide.js fill BROWSER_ID SNAPSHOT_ID 1 "Search term"
+node ide/extension/ucli-ide.js navigate BROWSER_ID SNAPSHOT_ID "http://localhost:3000/next"
 node ide/extension/ucli-ide.js events PANE_ID
 node ide/extension/ucli-ide.js watch PANE_ID
 node ide/extension/ucli-ide.js output PANE_ID
 node ide/extension/ucli-ide.js draft AGENT_ID unique_request_001 "Review the latest result"
 ```
+
+**capabilities** returns the local API version, operation names and approval requirements. **complete** prints names matching an optional prefix offline. **overview** requires the active project ID and reports counts, provider and attempt states, plus workflow steps and dependencies. It omits account IDs, prompts, answers and notes.
+
+**page** requests a one-time copy of the visible capture. The returned id identifies the snapshot and element indexes start at zero. Refresh and request a new snapshot before each further action. Local control cannot read your ordinary browser tabs.
 
 **events** returns retained event IDs, state, time and project/pane IDs. **watch** polls for changes every 1.5 seconds until closure or interruption. **output** requires a separate confirmation of the exact tracked shell output. **draft** accepts up to 2 KiB, requires a one-use request ID of 12–96 letters, digits, underscores or hyphens, and asks for approval in the editor. It appends to the active project's Agent draft without submission. CLI arguments may appear in process listings or shell history. Omit secrets. No shell input or provider send is exposed.
 
