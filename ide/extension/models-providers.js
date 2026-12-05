@@ -50,7 +50,7 @@ function createProviders(context,{ensure,project,refresh}) {
     if (profile.provider === 'anthropic') {
       const key = keys.get(id)?.value;
       if (!key) throw new Error('Enter your API key in this window first.');
-      const info = await api.check(key);
+      const info = await api.check(key,signal);
       ensure(id);
       return handler(info,{key});
     }
@@ -64,7 +64,7 @@ function createProviders(context,{ensure,project,refresh}) {
     return handler(await claude.check(profile,cwd,signal),{cwd});
   }
 
-  async function approveCheck(id,profile) {
+  async function approveCheck(id,profile,candidate) {
     ensure(id);
     const paid = profile.provider === 'anthropic';
     const details = paid ?
@@ -72,10 +72,12 @@ function createProviders(context,{ensure,project,refresh}) {
       [profile.exe,profile.home,'Executable SHA-256 · ' + profile.signature,
         'Run the selected native client for account, version and available capability checks. It can contact its provider and use its own stored login. No prompt is sent. Only proceed if you trust the application and profile.'].join('\n\n');
     if (await ui.showWarningMessage('Check ' + labels[profile.provider] + '?',{modal:true,detail:details},'Check connection') !== 'Check connection') return;
+    ensure(id);
+    if (paid && candidate) return api.check(candidate);
     return withProfile(id,profile,info=>info);
   }
 
-  async function chooseProfile(id,provider,existing) {
+  async function chooseProfile(id,provider,existing,stageKey) {
     ensure(id);
     if (existing) return existing;
     const label = (await ui.showInputBox({title:'Label this ' + labels[provider] + ' connection',
@@ -88,7 +90,7 @@ function createProviders(context,{ensure,project,refresh}) {
         validateInput:v=>/^sk-ant-[\w-]{10,400}$/.test(v) ? undefined : 'Enter an Anthropic API key.'});
       if (!key) return;
       ensure(id);
-      keys.set(id,{value:key,fingerprint:hash(key)});
+      stageKey(key);
       return {provider,label};
     }
     const files = await ui.showOpenDialog({title:'Choose trusted ' + provider + ' executable · no shell scripts',
@@ -111,16 +113,24 @@ function createProviders(context,{ensure,project,refresh}) {
     return {label,...await identify(provider,files[0].fsPath,folder,roots())};
   }
 
-  async function choose(id,provider,previous,reuse=false) {
-    const profile = await chooseProfile(id,provider,reuse ? previous.profile : undefined);
+  async function choose(id,provider,previous,reuse,save) {
+    // Never put the proposed key on the profile that goes into workspace state.
+    let candidate;
+    const profile = await chooseProfile(id,provider,reuse ? previous.profile : undefined,key=>{candidate=key;});
     if (!profile) return;
-    const info = await approveCheck(id,profile);
+    const info = await approveCheck(id,profile,candidate);
     if (!info) return;
     ensure(id);
+    if (reuse && (info.account !== previous.digest || info.version !== previous.version))
+      throw new Error('The account or application changed. Choose a new connection to review it first.');
     const sameProvider = previous?.provider === provider;
     const title = labels[provider] + ' · ' + profile.label + ' · ' + info.plan + ' · ' + info.account.slice(0,10);
     let item;
-    if (provider === 'claude') {
+    if (reuse === 'effort') {
+      item = provider === 'claude' ? {name:previous.name,efforts:claude.efforts} :
+        info.items.find(entry=>entry.name === previous.name);
+      if (!item) throw new Error('The pinned model is unavailable. Change the model before setting effort.');
+    } else if (provider === 'claude') {
       const name = await ui.showInputBox({title,
         prompt:'Exact Claude model ID. This client has no verified catalog. Availability is checked by the provider on request.',
         value:sameProvider ? previous.name : '',placeHolder:'claude-…',
@@ -136,20 +146,32 @@ function createProviders(context,{ensure,project,refresh}) {
       if (!choice) return;
       item = choice.item;
     }
+    const prior = previous?.effort;
+    const compatible = prior == null || item.efforts.includes(prior);
     let effort = null;
-    if (item.efforts.length) {
-      const prior = previous?.effort;
+    if (reuse === 'model' && compatible) {
+      effort = prior ?? null;
+    } else if (item.efforts.length) {
       const choices = [null,...item.efforts].map(e=>({label:e ?? 'Provider default',effort:e,
         description:e === prior ? 'Previous effort' : ''}));
       choices.sort((a,b)=>Number(b.effort === prior)-Number(a.effort === prior));
       const choice = await ui.showQuickPick(choices,{title:'Effort · ' + item.name,
-        placeHolder:provider === 'claude' ? 'Support depends on the model and subscription.' : 'Choose a reported effort level'});
+        placeHolder:!compatible ? 'Previous effort is unavailable. Choose a replacement or cancel to keep your pin.' :
+          provider === 'claude' ? 'Support depends on the model and subscription.' : 'Choose a reported effort level'});
       if (!choice) return;
       effort = choice.effort;
+    } else if (!compatible) {
+      const action = 'Use provider default';
+      if (await ui.showWarningMessage('This model does not advertise your previous effort.',{
+        modal:true,detail:item.name + ' · cancel to keep your current model and effort.'
+      },action) !== action) return;
+    } else if (reuse === 'effort') {
+      return ui.showInformationMessage('The selected model reports only the provider default effort.');
     }
     ensure(id);
-    return observed({provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
-      version:info.version,plan:info.plan,source:'manual'},info);
+    await save(observed({provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
+      version:info.version,plan:info.plan,source:'manual'},info));
+    if (candidate) keys.set(id,{value:candidate,fingerprint:hash(candidate)});
   }
 
   function review(route) {

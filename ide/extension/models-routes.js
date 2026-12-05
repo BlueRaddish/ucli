@@ -47,15 +47,15 @@ function createRoutes(context, {project, refresh, ensure}) {
     refresh();
   }
 
-  async function check(id) {
+  async function check(id,signal) {
     ensure(id);
     try {
-      const catalog = await ollama.catalog();
+      const catalog = await ollama.catalog(signal);
       ensure(id);
       lastCheck = catalog;
       return catalog;
     } catch (e) {
-      lastCheck = {error:e.message, checkedAt:Date.now()};
+      if (!signal?.aborted) lastCheck = {error:e.message, checkedAt:Date.now()};
       throw e;
     }
   }
@@ -64,13 +64,13 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (current(id) !== route) throw new Error('Selection changed before updating usage.');
     await save(id,{route:observed(route,info)});
   }
-  async function verify(id, route) {
+  async function verify(id, route, signal) {
     if (!valid(route)) throw new Error('Choose a model first.');
     if (pinned(route)) return providers.verify(id,route);
-    const {items,version} = await check(id);
+    const {items,version} = await check(id,signal);
     const item = items.find(i => i.name === route.name && i.digest === route.digest);
     if (!item) throw new Error('The pinned model is missing or changed. Choose it again to review the new digest.');
-    const info = await ollama.inspect(item);
+    const info = await ollama.inspect(item,signal);
     ensure(id);
     if (!compatible(info,route.effort)) throw new Error('The model no longer advertises that effort. Edit the model settings.');
     return {...info,version};
@@ -181,7 +181,8 @@ function createRoutes(context, {project, refresh, ensure}) {
       {label:'Recommend a local model…',description:'Compare sizes and effort · review before pinning',action:'recommend'}
     ];
     if (pinned(route)) rows.unshift(
-      {label:'Change model or effort…',description:describe(route),provider:route.provider,reuse:true},
+      {label:'Change model…',description:describe(route),provider:route.provider,reuse:'model'},
+      ...(native(route.provider) ? [{label:'Change effort…',description:effortName(route.effort),provider:route.provider,reuse:'effort'}] : []),
       {label:'Check account and usage…',description:accountTag(route),action:'inspect'});
     else if (route) rows.unshift({label:'Change effort…',description:effortName(route.effort),action:'effort'});
     if (route || presets.length) rows.unshift({label:'Compare saved quotas…',description:'Offline · keep model and effort',action:'compare'});
@@ -196,8 +197,7 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (!selected) return;
     ensure(id);
     if (selected.provider) {
-      const chosen = await providers.choose(id,selected.provider,route,selected.reuse);
-      if (chosen) await save(id,{route:chosen});
+      await providers.choose(id,selected.provider,route,selected.reuse,chosen=>save(id,{route:chosen}));
       return;
     }
     switch (selected.action) {

@@ -222,7 +222,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
           observe:info=>{ task.observation=info; }
         });
       } else {
-        const fresh = await routes.verify(projectId,route);
+        const fresh = await routes.verify(projectId,route,controller.signal);
         if (fresh.version !== info.version || fresh.context !== info.context)
           throw new Error('Ollama changed after confirmation. Check the connection and review again.');
         await beforeSend({});
@@ -284,7 +284,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     let started = false;
     try {
       refresh();
-      const info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route);
+      const info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route,task.controller.signal);
       assertCurrent(task);
       if (!await confirm(task,messages,info,matches.length > 0)) return;
       assertCurrent(task);

@@ -17,6 +17,8 @@ For native routes, select the executable itself (on Windows, `codex.exe` or `cla
 
 Confirming a connection runs the selected application and may contact its provider. UCLI verifies the executable digest again before launch. Re-select it after upgrading. Labels, profile paths, fingerprints, model choices and attempt text are retained locally. Native credentials remain with the client. Account fingerprints are derived from reported login details and plan, including workspace name or organization where available. They are change detectors, not cryptographic proof of account identity. The clients can also maintain independent logs or sessions. Use a dedicated profile without unrelated integrations. A trusted native program and its managed configuration retain normal host privileges.
 
+**Change effort** keeps the selected native model and account. **Change model** retains a compatible effort. When an effort is unavailable, select a replacement or cancel to keep the previous pin. Both controls check that the selected account and client version still match. Use a new connection to accept a different account or version.
+
 ### Compare saved quotas
 
 Save a preset for each account, then choose **Compare saved quotas** in the model picker. The comparison uses only the current project's saved observations. It never starts a client, contacts a provider or submits a prompt. For a fresh reading, explicitly select the desired preset and approve its connection check, or use **Check account and usage** on the current account.
@@ -42,6 +44,8 @@ This route requires [Claude Code](https://code.claude.com/docs/en/cli-reference)
 ### Anthropic API
 
 The separate paid route uses an explicitly entered key held only in memory for this project and window. The catalog request goes to [Anthropic](https://platform.claude.com/docs/en/api/models/list) after approval. Each generation requires **Send paid request**. The extension sends a text-only [streaming message](https://platform.claude.com/docs/en/build-with-claude/streaming) to `api.anthropic.com`. Charges depend on the selected model and actual usage. The token limit bounds requested output, not total cost. Use **Forget API key** to remove access in the current project or close the window. Deleting the key from UCLI does not revoke it at Anthropic.
+
+Cancelling a replacement connection keeps the previous key available. The new key becomes active only after selecting a model and saving that selection. Stopping during the catalog check before a turn prevents the message from being submitted.
 
 ## Local Ollama setup
 
@@ -79,6 +83,8 @@ A match is a candidate. The check never executes a file, reads a launcher body, 
 Run `node --test ide/tests/models*.test.js` for synthetic protocol, usage, quota comparison, account switching, identity, exact resume, SSE, startup and cancellation checks. The native binaries, live account bindings, working directories, provider-side permissions, billing, model availability and real response support require separate checks against authorized installations.
 
 The lifecycle tests drive the extension entry point with a disposable HTTP server on an ephemeral loopback port, in-memory editor storage and simulated Codex and Claude child processes. They exercise confirmation, binding checks, streaming, first-text checkpoints, follow-up context, exact Codex resume, stopped streams, lost responses and review before resubmission. Recreating the model service exercises restoration from saved state. These checks never read live provider profiles.
+
+The direct API lifecycle test uses simulated HTTPS responses and synthetic credentials. It checks explicit paid approval, cancellation during a catalog check, key replacement and key loss on restart. No paid request leaves the test process.
 
 ## Combined validation still due
 

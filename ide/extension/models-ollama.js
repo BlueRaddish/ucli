@@ -33,9 +33,10 @@ function request(path, data, signal) {
   });
 }
 
-async function metadata(path, data) {
+async function metadata(path, data, stop) {
   try {
-    const res = await request(path, data, AbortSignal.timeout(5500));
+    const timeout = AbortSignal.timeout(5500);
+    const res = await request(path, data, stop ? AbortSignal.any([stop,timeout]) : timeout);
     let text = '';
     for await (const chunk of res) {
       text += chunk;
@@ -45,22 +46,26 @@ async function metadata(path, data) {
     if (!result || result.error) throw new Error('Ollama rejected the metadata request.');
     return result;
   } catch (error) {
+    if (stop?.aborted) throw new Error('Request stopped before sending.');
     if (error.code === 'ECONNREFUSED') throw new Error('Start your local Ollama service on ' + endpoint + ' and check again.');
     if (error.name === 'AbortError') throw new Error('Ollama did not answer in time. Check the local service.');
     throw error;
   }
 }
 
-async function catalog() {
-  const {version} = await metadata('version');
+async function catalog(signal) {
+  const {version} = await metadata('version',undefined,signal);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+[\w.+-]{0,40}$/.test(version))
     throw new Error('No recognizable Ollama version at ' + endpoint + '.');
   let disabled;
-  try { disabled = (await metadata('status')).cloud?.disabled; }
-  catch { throw new Error('Ollama ' + version + ' could not report cloud status. A version with /api/status is required.'); }
+  try { disabled = (await metadata('status',undefined,signal)).cloud?.disabled; }
+  catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error('Ollama ' + version + ' could not report cloud status. A version with /api/status is required.');
+  }
   if (disabled !== true)
     throw new Error('Ollama ' + version + ' must report cloud disabled. Set OLLAMA_NO_CLOUD=1 on the service and restart it first.');
-  const {models} = await metadata('tags');
+  const {models} = await metadata('tags',undefined,signal);
   if (!Array.isArray(models)) throw new Error('No compatible Ollama catalog was returned.');
   const valid = models.filter(m => m && !isRemote(m) && typeof m.name === 'string' &&
     modelName.test(m.name) && !/(?:^|[:./-])cloud(?:$|[:./-])/i.test(m.name) &&
@@ -75,8 +80,8 @@ async function catalog() {
   return {version, items, excluded:models.length - items.length, checkedAt:Date.now()};
 }
 
-async function inspect(item) {
-  const info = await metadata('show', {model:item.name});
+async function inspect(item,signal) {
+  const info = await metadata('show', {model:item.name},signal);
   if (isRemote(info) || !Array.isArray(info.capabilities) || !info.capabilities.includes('completion'))
     throw new Error('A local text completion model is required.');
   const choices = info.thinking?.values;

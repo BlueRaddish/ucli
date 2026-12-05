@@ -16,7 +16,7 @@ const workspace = {isTrusted:true,workspaceFolders:[],registerTextDocumentConten
 const fixture = path.resolve('synthetic');
 const fakeFS = {mkdir:async()=>{},realpath:async p=>p,access:async()=>{},
   stat:async()=>({isFile:()=>true,isDirectory:()=>true})};
-let createModels, port, mockSpawn;
+let createModels, port, mockSpawn, mockAPI;
 try {
   Module._load = function(id,...args) {
     if (id==='vscode') return {window:ui,workspace,env:{}};
@@ -26,7 +26,7 @@ try {
       assert(port);
       return http.request({...opts,port},handler);
     }};
-    if (id==='node:https') return {request:()=>assert.fail('No external API calls')};
+    if (id==='node:https') return {request:(...args)=>mockAPI(...args)};
     if (id==='node:child_process') return {spawn:(...params)=>mockSpawn(...params)};
     if (id==='node:fs/promises') return fakeFS;
     if (id==='node:fs') return {promises:fakeFS,constants:{},createReadStream:()=>Readable.from(['fixture'])};
@@ -81,6 +81,7 @@ async function service(t) {
     let body='';
     for await (const chunk of req) body+=chunk;
     local.requests.push(req.url);
+    if (local.pause===req.url) return;
     const model={name:'fixture:1',size:1024,digest:local.digest};
     const endpoints={
       '/api/version':{version:'1.2.3'},'/api/status':{cloud:{disabled:local.disabled}},
@@ -214,7 +215,7 @@ test('an active picker excludes sending and another picker, and a pending reques
 function nativeClient(t,provider) {
   const home=path.join(fixture,'profile');
   const exe=path.join(fixture,provider+(process.platform==='win32'?'.exe':''));
-  const state={children:[],calls:[],turns:[],used:12,email:'synthetic@example.invalid'};
+  const state={children:[],calls:[],turns:[],used:12,email:'synthetic@example.invalid',effort:'high'};
   const name=provider==='claude'?'claude-fixture':'codex-fixture';
   const open=new Set();
   ui.showOpenDialog=async opts=>[{scheme:'file',fsPath:opts.canSelectFiles?exe:home}];
@@ -269,7 +270,7 @@ function nativeClient(t,provider) {
           'account/read':{account:{type:'chatgpt',email:state.email,planType:'plus'}},
           'account/rateLimits/read':{rateLimits:{primary:{usedPercent:state.used,
             resetsAt:Math.floor(Date.now()/1000)+3600,windowDurationMins:300}}},
-          'model/list':{data:[{model:name,supportedReasoningEfforts:[{reasoningEffort:'high'}]}]},
+          'model/list':{data:[{model:name,supportedReasoningEfforts:[{reasoningEffort:state.effort}]}]},
           'thread/start':thread,'thread/resume':thread,'turn/start':{turn:{id:turnId}}
         };
         if (method==='turn/start') {
@@ -293,7 +294,7 @@ function nativeClient(t,provider) {
 }
 async function selectNative(view,provider) {
   view.inputs.push('Fixture');
-  view.choices.push(r=>r.provider===provider,r=>!r.home);
+  view.choices.push(r=>r.provider===provider && !r.reuse,r=>!r.home);
   if (provider==='claude') view.inputs.push('claude-fixture');
   else view.choices.push(r=>r.item?.name==='codex-fixture');
   view.choices.push(r=>r.effort==='high');
@@ -349,4 +350,161 @@ test('a fresh Codex limit prevents dispatch and replaces the stale account obser
   assert.match((await view.done('not sent')).note,/usage limit/);
   assert.equal(client.turns.length,0);
   assert.equal(view.data.get(routeKey).route.quota.blocked,true);
+});
+
+for (const provider of ['codex','claude']) test(provider+' changes effort independently and refuses a changed account while editing',async t=>{
+  const view=editor();
+  const client=nativeClient(t,provider);
+  await selectNative(view,provider);
+  const prior=view.data.get(routeKey).route;
+  view.choices.push(r=>r.reuse==='effort',r=>r.effort===null);
+  await view.models.pick();
+  const current=view.data.get(routeKey).route;
+  assert.equal(current.effort,null);
+  assert.equal(current.name,prior.name);
+  assert.equal(current.digest,prior.digest);
+  assert.equal(current.profile.home,prior.profile.home);
+  client.email='changed@example.invalid';
+  view.choices.push(r=>r.reuse==='effort');
+  await assert.rejects(view.models.pick(),/account/);
+  assert.deepEqual(view.data.get(routeKey).route,current);
+  assert.equal(client.turns.length,0);
+});
+
+test('a native stop disconnects the owned stream and a saved partial cannot silently replay',async t=>{
+  const view=editor();
+  const client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  client.hang=true;
+  await view.models.send(request('native waiting'));
+  await waitFor(()=>view.result()?.answer==='first');
+  const checkpoint=structuredClone(view.data);
+  await view.models.stop();
+  const interrupted=await view.done('unknown');
+  assert(interrupted.stopRequestedAt);
+  assert.equal(interrupted.answer,'first');
+  const restored=editor(checkpoint);
+  assert.equal(restored.models.messages('conversation')[0].state,'unknown');
+  await assert.rejects(restored.models.send(request('native waiting')),/uncertain/);
+  assert.equal(client.turns.length,1);
+});
+
+test('cancelling a new API selection retains the old session key and requires distinct paid approval',async t=>{
+  const view=editor();
+  const calls=[];
+  mockAPI=(opts,respond)=>{
+    const req=new EventEmitter();
+    req.end=body=>{
+      assert.equal(opts.hostname,'api.anthropic.com');
+      const kind=opts.method;
+      calls.push([kind,opts.headers['x-api-key']]);
+      if (kind==='POST') assert.equal(JSON.parse(body).messages[0].content,'synthetic');
+      const data=kind==='GET' ? [JSON.stringify({data:[{id:'claude-fixture'}]})] :
+        [{type:'message_start',message:{model:'claude-fixture',id:'mock-turn'}},
+          {type:'content_block_delta',delta:{type:'text_delta',text:'mocked'}},
+          {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}].map(row=>'data: '+JSON.stringify(row)+'\n');
+      respond(Object.assign(Readable.from(data),{statusCode:200}));
+    };
+    return req;
+  };
+  t.after(()=>{mockAPI=undefined;});
+  const keyA='sk-ant-'+'a'.repeat(16),keyB='sk-ant-'+'b'.repeat(16);
+  view.inputs.push('original',keyA,'cancelled',keyB);
+  view.choices.push(r=>r.provider==='anthropic',r=>r.item?.name==='claude-fixture');
+  await view.models.pick();
+  view.choices.push(r=>r.provider==='anthropic' && !r.reuse);
+  await view.models.pick();
+  assert(view.models.status().enabled);
+  await view.models.send(request('synthetic'));
+  assert.equal((await view.done()).answer,'mocked');
+  assert.equal(view.warnings.at(-1).button,'Send paid request');
+  assert.deepEqual(calls,[['GET',keyA],['GET',keyB],['GET',keyA],['POST',keyA]]);
+  assert.equal(JSON.stringify([...view.data]).includes('sk-ant-'),false);
+  assert(!editor(view.data).models.status().enabled);
+});
+
+test('stopping during local metadata verification cancels without waiting for a network timeout',async t=>{
+  const local=await service(t);
+  const view=editor();
+  await selectLocal(view);
+  local.requests=[];
+  local.pause='/api/version';
+  const pending=view.models.send(request('no preflight'));
+  await waitFor(()=>local.requests.length);
+  await view.models.stop();
+  await assert.rejects(pending,/stopped/i);
+  assert.deepEqual(local.chat,[]);
+  assert.equal(view.result(),undefined);
+});
+
+test('model changes retain supported effort and cancelling a conflicting change preserves the prior pin',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  const change=()=>view.choices.push(r=>r.reuse==='model',r=>r.item?.name==='codex-fixture');
+  change();
+  await view.models.pick();
+  const selected=view.data.get(routeKey).route;
+  assert.equal(selected.effort,'high');
+  client.effort='low';
+  change();
+  await view.models.pick();
+  assert.deepEqual(view.data.get(routeKey).route,selected);
+  change();
+  view.choices.push(r=>r.effort==='low');
+  await view.models.pick();
+  assert.equal(view.data.get(routeKey).route.effort,'low');
+  assert.equal(client.turns.length,0);
+});
+
+test('a limit offers explicit account review without retrying or sending to the alternative',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  const prior=view.data.get(routeKey).route;
+  view.choices.push(r=>r.action==='save');
+  view.inputs.push('Alternative');
+  await view.models.pick();
+  client.email='other@example.invalid';
+  await selectNative(view,'codex');
+  assert.notEqual(view.data.get(routeKey).route.digest,prior.digest);
+  client.used=100;
+  const approvals=[];
+  ui.showWarningMessage=async (_,opts,button)=>{
+    const action=button||opts;
+    approvals.push(action);
+    return action;
+  };
+  view.choices.push(r=>r.item?.eligible);
+  await view.models.send(request('preserve this draft'));
+  await waitFor(()=>view.data.get(routeKey).route.digest===prior.digest);
+  assert.equal((await view.done('not sent')).messages[0].content,'preserve this draft');
+  assert.deepEqual(approvals,['Send once','Compare saved quotas…','Pin account']);
+  assert.equal(client.turns.length,0);
+  assert.equal(view.data.get(key).length,1);
+});
+
+test('stopping a pending paid catalog check cancels before a message can be submitted',async t=>{
+  const view=editor();
+  let calls=0,pending;
+  mockAPI=(opts,respond)=>{
+    const req=new EventEmitter();
+    req.end=()=>{
+      assert.equal(opts.method,'GET');
+      if (++calls===1) return respond(Object.assign(Readable.from([
+        JSON.stringify({data:[{id:'claude-fixture'}]})
+      ]),{statusCode:200}));
+      pending=opts.signal;
+      pending.addEventListener('abort',()=>req.emit('error',new Error('aborted')),{once:true});
+    };
+    return req;
+  };
+  t.after(()=>{mockAPI=undefined;});
+  view.inputs.push('synthetic','sk-ant-'+'c'.repeat(16));
+  view.choices.push(r=>r.provider==='anthropic',r=>r.item?.name==='claude-fixture');
+  await view.models.pick();
+  await view.models.send(request('do not send'));
+  await waitFor(()=>pending);
+  await view.models.stop();
+  assert.equal(pending.aborted,true);
+  assert.match((await view.done('not sent')).note,/Cancelled before dispatch/);
+  assert.equal(calls,2);
 });

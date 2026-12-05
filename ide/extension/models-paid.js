@@ -26,8 +26,9 @@ function request(key,signal,body) {
     req.end(body ? JSON.stringify(body) : undefined);
   });
 }
-async function check(key) {
-  const res = await request(key,AbortSignal.timeout(15000));
+async function check(key,stop) {
+  const timeout = AbortSignal.timeout(15000);
+  const res = await request(key,stop ? AbortSignal.any([stop,timeout]) : timeout);
   let data = '';
   for await (const chunk of res) {
     data += chunk;
