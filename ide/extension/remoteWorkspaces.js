@@ -1,0 +1,175 @@
+'use strict';
+const {randomUUID}=require('node:crypto');
+const transport=require('./remoteTransport');
+function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,ssh=transport}){
+  const ui=vscode.window;
+  const sessions=new Map(),tunnels=new Map(),reads=new Set(),history=new Map();
+  const key=p=>'ucli.remote.hosts.v1.'+p.id;
+  const hosts=p=>context.workspaceState.get(key(p),[]).filter(ssh.validHost).slice(0,24);
+  const stamp=(p,host,action)=>history.set(p.id+'@'+host,new Date().toLocaleTimeString()+' · '+action);
+  let disposed=false,busy=false;
+  function check(p){
+    ensure(p);
+    if(disposed||vscode.env?.remoteName)throw new Error('Open a trusted local project before connecting.');
+  }
+  function endTunnel(tab){
+    tunnels.get(tab)?.stream.close();tunnels.delete(tab);
+  }
+  context.subscriptions.push(ui.onDidCloseTerminal(t=>{
+    const row=sessions.get(t);
+    if(row)stamp(row.p,row.host,'Terminal closed · remote task status unknown');
+    sessions.delete(t);
+  }));
+  if(ui.tabGroups?.onDidChangeTabs)context.subscriptions.push(ui.tabGroups.onDidChangeTabs(event=>{
+    for(const tab of event.closed)endTunnel(tab);
+  }));
+  context.subscriptions.push({dispose(){
+    disposed=true;
+    for(const tab of tunnels.keys())endTunnel(tab);
+    for(const controller of reads)controller.abort();
+  }});
+  async function approval(p,host,button,description){
+    check(p);
+    const detail=[p.path,host,ssh.binary,description,
+      'Direct OpenSSH on port 22. SSH configuration files are disabled. The system client uses local credentials and known hosts.'].join('\n\n');
+    const answer=await ui.showWarningMessage(button+' · '+host+'?',{modal:true,detail},button);
+    check(p);
+    return answer===button;
+  }
+  async function terminal(p,host,agent=false){
+    const args=ssh.argsFor(host,'terminal');
+    const name=(agent?'SSH agent · ':'SSH · ')+host;
+    if(!await approval(p,host,'Open SSH',[
+      args.join(' '),'Verify the server fingerprint in the terminal. This opens an interactive shell.',
+      agent?'Run or resume your own agent inside the shell. No task is submitted automatically.':'No previous job is restarted.'
+    ].join('\n\n')))return;
+    const t=ui.createTerminal({name,cwd:p.path,shellPath:ssh.binary,shellArgs:args,
+      location:{viewColumn:vscode.ViewColumn.Active},isTransient:true});
+    const id=recordTerminal(t,name,true,randomUUID(),p);
+    sessions.set(t,{name,id,p,host,agent});
+    stamp(p,host,'Terminal opened · remote state unknown');
+    t.show();
+  }
+  async function snapshot(p,host){
+    const file=await ui.showInputBox({title:'Read a remote file · '+host,prompt:'Absolute remote path to a UTF-8 file or agent log up to 128 KiB',
+      validateInput:v=>ssh.validPath(v)?undefined:'Use an absolute file path without dot segments.'});
+    if(!file)return;
+    if(!ssh.validPath(file))throw new Error('Invalid remote path.');
+    if(!await approval(p,host,'Read snapshot',file+'\n\nSFTP will fetch a plaintext copy into a local unsaved editor. Local backups may retain it. Nothing is written back.'))return;
+    const controller=new AbortController();reads.add(controller);
+    try{
+      const content=await ssh.readText(host,file,{signal:controller.signal});
+      check(p);
+      stamp(p,host,'SFTP read succeeded');
+      const doc=await vscode.workspace.openTextDocument({language:'plaintext',content});
+      check(p);
+      await ui.showTextDocument(doc,{preview:false});
+      void ui.showInformationMessage('Local copy · '+host+' · '+file+' · Save As keeps a local file.');
+    }finally{reads.delete(controller);}
+  }
+  async function tunnel(p,host){
+    const remote=await ui.showInputBox({title:'Port on '+host,prompt:'Remote development server on loopback',value:'3000',
+      validateInput:v=>ssh.validPort(v)?undefined:'Choose 1 to 65535.'});
+    if(!remote)return;
+    const local=await ui.showInputBox({title:'This computer',prompt:'Local loopback port',value:Number(remote)<1024?'8080':remote,
+      validateInput:v=>ssh.validPort(v,1024)?undefined:'Choose 1024 to 65535.'});
+    if(!local)return;
+    if(!ssh.validPort(local,1024)||!ssh.validPort(remote))throw new Error('Invalid forwarding ports.');
+    const route='127.0.0.1:'+Number(local)+' → '+host+' → 127.0.0.1:'+Number(remote);
+    if(!await approval(p,host,'Open tunnel',[route,'Opens an HTTP browser preview. Other local processes can use this port while the tab is open.',
+      'Each connection starts a direct SSH stream. Closing the preview stops forwarding. Use a trusted development server.'].join('\n\n')))return;
+    const stream=await ssh.forward(host,remote,local,{ensure:()=>check(p),notify:message=>void ui.showWarningMessage(message)});
+    try{
+      check(p);
+      const tab=await openWeb(stream.url);
+      check(p);
+      if(stream.closed||!tab||!ui.tabGroups.all.some(group=>group.tabs.includes(tab)))throw new Error('Preview closed before forwarding completed.');
+      tunnels.set(tab,{stream,p,host,route});
+      stamp(p,host,'Loopback listener opened');
+    }catch(error){stream.close();throw error;}
+  }
+  async function action(p,choice){
+    const host=choice.host;
+    if(choice.kind==='remove'){
+      if(await ui.showWarningMessage('Forget '+host+'?',{modal:true,detail:'Open terminals and previews remain active.'},'Forget')!=='Forget')return;
+      check(p);
+      await context.workspaceState.update(key(p),hosts(p).filter(h=>h!==host));
+      history.delete(p.id+'@'+host);
+      return;
+    }
+    if(choice.kind==='save'){
+      if(hosts(p).length>=24)throw new Error('Forget an unused host first.');
+      if(await ui.showWarningMessage('Remember this direct host?',{modal:true,detail:host+'\n\nStores the destination in workspace state. No connection starts.'},'Remember')!=='Remember')return;
+      check(p);
+      return context.workspaceState.update(key(p),[host,...hosts(p).filter(h=>h!==host)]);
+    }
+    if(choice.t){
+      const {t,row}=choice;
+      const what=await ui.showQuickPick(['Show terminal','Disconnect…'],{title:row.name});
+      if(!what)return;
+      check(p);
+      if(sessions.get(t)!==row||!ui.terminals.includes(t)||t.exitStatus!==undefined)throw new Error('Connection terminal closed.');
+      if(what==='Show terminal')return t.show();
+      if(what==='Disconnect…'&&await ui.showWarningMessage('Close this SSH process?',{modal:true,detail:row.name+'\nRemote jobs may keep running.'},'Disconnect')==='Disconnect'){
+        check(p);if(sessions.get(t)===row)t.dispose();
+      }
+      return;
+    }
+    if(choice.tab){
+      if(await ui.showWarningMessage('Stop forwarding?',{modal:true,detail:choice.row.route+'\nThe browser tab stays open.'},'Disconnect')==='Disconnect'){
+        check(p);if(tunnels.get(choice.tab)===choice.row)endTunnel(choice.tab);
+      }
+      return;
+    }
+    await ssh.available();check(p);
+    if(choice.kind==='terminal'||choice.kind==='agent')return terminal(p,host,choice.kind==='agent');
+    if(choice.kind==='snapshot')return snapshot(p,host);
+    if(choice.kind==='tunnel')return tunnel(p,host);
+  }
+  async function menu(p){
+    const known=hosts(p);
+    const active=[...sessions].filter(([,r])=>r.p.id===p.id).map(([t,row])=>({t,row,label:row.name,host:row.host,
+      description:row.agent?'Agent terminal · progress unknown':'Terminal open · connection unverified',detail:row.id}));
+    for(const [tab,row] of tunnels){
+      if(row.stream.closed){tunnels.delete(tab);continue;}
+      if(row.p.id===p.id)active.push({tab,row,label:row.route,host:row.host,description:row.stream.state,detail:'Select to stop forwarding'});
+    }
+    const start=[
+      {label:'$(terminal) Start SSH terminal…',kind:'terminal'},
+      {label:'$(ports-forward-icon) Forward a port…',kind:'tunnel'},
+      {label:'$(remote) Open SSH workspace…',kind:'workspace',detail:'Use a direct host for terminals, files and agent logs'}
+    ];
+    const destinations=[...new Set([...known,...active.map(row=>row.host)])].map(host=>({
+      label:host,description:known.includes(host)?'Saved workspace':'Active workspace',
+      detail:history.get(p.id+'@'+host)||'Disconnected · select an action to connect',host,kind:'workspace'
+    }));
+    let choice=await ui.showQuickPick([...start,...destinations,...active],{title:'Remote connections · '+p.name,
+      placeHolder:'Direct hosts only. Terminal presence alone does not verify remote connectivity.'});
+    if(!choice)return;
+    check(p);
+    const host=choice.host||await ui.showInputBox({title:'OpenSSH destination',prompt:'Direct hostname or user@host. SSH aliases and profile commands are disabled.',
+      validateInput:v=>ssh.validHost(v)?undefined:'Enter a host without flags or spaces.'});
+    if(!host)return;
+    if(!ssh.validHost(host))throw new Error('Invalid destination.');
+    check(p);
+    if(choice.kind==='workspace'){
+      const items=active.filter(row=>row.host===host);
+      choice=await ui.showQuickPick([...items,
+        {label:'Open interactive SSH…',kind:'terminal',detail:'New shell only. Resume previous work manually.'},
+        {label:'Open agent terminal…',kind:'agent',detail:'Run a native agent yourself on this host'},
+        {label:'Read file or agent log…',kind:'snapshot',description:'SFTP · local text copy'},
+        {label:'Forward a port…',kind:'tunnel',description:'Browser preview'},
+        known.includes(host)?{label:'Forget workspace…',kind:'remove'}:{label:'Remember workspace…',kind:'save'}
+      ],{title:host+' · '+p.name,placeHolder:history.get(p.id+'@'+host)||'No connection verified in this window'});
+      if(!choice)return;
+    }
+    check(p);
+    return action(p,{...choice,host});
+  }
+  return async function connections(){
+    if(busy)return;
+    busy=true;
+    try{const p=project();check(p);await menu(p);}finally{busy=false;}
+  };
+}
+module.exports={createWorkspaces};
