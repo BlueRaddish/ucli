@@ -256,7 +256,26 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     }
   }
 
-  async function send({text, projectId, conversationId, onFinish}, parent, resumeThread=false) {
+  async function send(request,parent,resumeThread=false) {
+    let task,handedOff=false,settled=false;
+    const abort=()=>{ if (task && active===task) interrupt(task); };
+    const finish=()=>{
+      if (settled) return;
+      settled=true;
+      request.signal?.removeEventListener('abort',abort);
+      if (task && active===task) { active=undefined; if (!disposed) refresh(); }
+      request.onSettled?.();
+    };
+    try {
+      if (request.signal?.aborted) throw new Error('Request stopped before sending.');
+      await begin(request,parent,resumeThread,{
+        start(value){ task=value; request.signal?.addEventListener('abort',abort,{once:true}); },
+        handOff(){ handedOff=true; },finish
+      });
+    } finally { if (!handedOff) finish(); }
+  }
+
+  async function begin({text,projectId,conversationId,onFinish},parent,resumeThread,lifecycle) {
     ensure(projectId);
     requireIdle();
     if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
@@ -281,29 +300,24 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       throw new Error('This prompt has an uncertain attempt. Open Model Attempts to review it first.');
     if (typeof conversationId !== 'string') conversationId = '';
     const task = active = {projectId,route,parent:resumeThread ? parent : undefined,controller:new AbortController()};
-    let started = false;
-    try {
-      refresh();
-      const info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route,task.controller.signal);
-      assertCurrent(task);
-      if (!await confirm(task,messages,info,matches.length > 0)) return;
-      assertCurrent(task);
-      started = true;
-      void execute(task,messages,info,conversationId,parent?.id)
-        .then(()=>{
-          if(!disposed&&task.run?.state==='finished'&&project()?.id===projectId)
-            onFinish?.(task.run.answer);
-        })
-        .catch(error => {
-          if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying. ' + error.message);
-        }).finally(() => {
-          if (active === task) active = undefined;
-          if (!disposed) refresh();
-          if (task.limited && !disposed && project()?.id === projectId) void offerAlternatives(task);
-        });
-    } finally {
-      if (!started && active === task) { active = undefined; if (!disposed) refresh(); }
-    }
+    lifecycle.start(task);
+    refresh();
+    const info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route,task.controller.signal);
+    assertCurrent(task);
+    if (!await confirm(task,messages,info,matches.length > 0)) return;
+    assertCurrent(task);
+    lifecycle.handOff();
+    void execute(task,messages,info,conversationId,parent?.id)
+      .then(()=>{
+        if(!disposed&&task.run?.state==='finished'&&project()?.id===projectId)
+          onFinish?.(task.run.answer);
+      })
+      .catch(error => {
+        if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying. ' + error.message);
+      }).finally(() => {
+        lifecycle.finish();
+        if (task.limited && !disposed && project()?.id === projectId) void offerAlternatives(task);
+      });
   }
 
   async function offerAlternatives({projectId,limited}) {
@@ -325,6 +339,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const confirmed = await ui.showWarningMessage('Stop this model request?',{modal:true,
       detail:[target.route.name,target.run?.id || 'Review in progress','Closing the connection cannot confirm that provider work stopped.'].join('\n')}, 'Stop listening');
     if (confirmed !== 'Stop listening' || target !== active || project()?.id !== target.projectId) return;
+    interrupt(target);
+  }
+
+  function interrupt(target) {
     if (target.run && ['preparing','dispatching','running'].includes(target.run.state)) {
       target.run.state = 'stop requested';
       target.run.stopRequestedAt = iso();
@@ -336,13 +354,13 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     refresh();
   }
 
-  async function attempts(resumeOnly=false) {
+  async function attempts(resumeOnly=false,attemptId) {
     const id = project()?.id;
     ensure(id);
     const canResume = r => r.state === 'finished' && r.answer && r.route.provider === 'codex' && r.sessionId && r.turnId;
     const items = resumeOnly ? rows(id).filter(canResume) : rows(id);
     if (!items.length) return void ui.showInformationMessage(resumeOnly ? 'No completed UCLI Codex turns to resume here.' : 'No model attempts in this project yet.');
-    const picked = await ui.showQuickPick(items.map(run => ({
+    const picked = attemptId ? {run:items.find(r=>r.id===attemptId)} : await ui.showQuickPick(items.map(run => ({
       label:literal(run.messages.at(-1).content.slice(0,100)),run,
       description:run.state + (run.reviewed ? ' · reviewed' : '') + ' · ' + display(run.route) + ' · ' + run.route.name,
       detail:run.at + ' · ' + run.id
@@ -350,6 +368,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       placeHolder:'Search by prompt, time, model, status or attempt ID'});
     if (!picked) return;
     const run = picked.run;
+    if (!run) throw new Error('That model attempt is no longer available in this project.');
     ensure(id);
     const actions = [{label:'Open transcript',description:quota(run),do:'open'}];
     if (active?.run === run) actions.unshift({label:'Show stream',do:'stream'},{label:'Stop listening…',do:'stop'});
@@ -358,7 +377,9 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (run.state === 'unknown' && !run.reviewed)
       actions.push({label:'Review uncertain outcome…',description:'No automatic resubmission',do:'review'});
     else if (!active) actions.push({label:'Delete retained attempt…',do:'delete'});
-    const choice = resumeOnly ? {do:'resume'} : await ui.showQuickPick(actions,{title:run.state + ' · ' + describe(run.route)});
+    const choice = resumeOnly ? {do:'resume'} : await ui.showQuickPick(actions,{title:run.state + ' · ' + describe(run.route),
+      placeHolder:active?.run === run ? 'Live steering unavailable · stop listening or wait to follow up' :
+        run.note || 'Open the transcript to inspect this attempt'});
     if (!choice) return;
     ensure(id);
     if (choice.do === 'open') return document([
@@ -407,7 +428,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
   }
   return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),
-    attempts,resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
+    attempts,attempt:id=>attempts(false,id),resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }
 
 module.exports = {createModels};

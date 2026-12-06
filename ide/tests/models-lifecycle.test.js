@@ -508,3 +508,29 @@ test('stopping a pending paid catalog check cancels before a message can be subm
   assert.match((await view.done('not sent')).note,/Cancelled before dispatch/);
   assert.equal(calls,2);
 });
+
+test('caller cancellation belongs to one request, settles once and cannot stop a later stream',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  let settled=0;
+  const onSettled=()=>{settled++;};
+  await assert.rejects(view.models.send({...request('early'),signal:AbortSignal.abort(),onSettled}),/stopped/);
+  assert.equal(settled,1);
+  const first=new AbortController(),second=new AbortController();
+  await view.models.send({...request('complete'),signal:first.signal,onSettled});
+  await view.done();
+  assert.equal(settled,2);
+  local.mode='hang';
+  await view.models.send({...request('waiting'),signal:second.signal,onSettled});
+  await waitFor(()=>view.result()?.state==='running');
+  first.abort();
+  assert(view.models.status().busy);
+  second.abort();
+  const interrupted=await view.done('unknown');
+  assert.equal(settled,3);
+  view.choices.push(r=>r.do==='review');
+  await view.models.attempt(interrupted.id);
+  assert(view.result().reviewed);
+  await assert.rejects(view.models.attempt('stale-id'),/no longer available/);
+  assert.equal(local.chat.length,2);
+});
