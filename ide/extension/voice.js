@@ -172,8 +172,8 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     check(view);input=chosen;
     post('Input selected. The microphone is off.');
   }
-  async function importFile(view){
-    const result=await ui.showOpenDialog({title:'Transcribe a local or transferred phone recording',
+  async function importFile(view,chosen){
+    const result=chosen?[chosen]:await ui.showOpenDialog({title:'Transcribe a local or transferred phone recording',
       canSelectFiles:true,canSelectFolders:false,canSelectMany:false,filters:{'PCM audio':['wav']},openLabel:'Transcribe locally'});
     if(!result?.length)return;
     check(view);
@@ -424,6 +424,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
   return {home,stop,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
-    importAudio:async()=>{home();await action(panel,'import');}};
+    importAudio:async()=>{home();await action(panel,'import');},
+    importFixture:async uri=>{
+      if(!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');
+      await importFile(panel,uri);
+    }};
 }
 module.exports={createVoice};

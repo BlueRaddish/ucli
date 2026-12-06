@@ -319,8 +319,21 @@ async function run(){
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
       }else if(action.command==='endBrowserBridge'){await api.control.stop();
+      }else if(action.command==='historyFixture'){
+        const uri=vscode.Uri.file(path.join(root.fsPath,'qa-history.jsonl'));
+        await vscode.window.showTextDocument(uri,{preview:false});
+        void vscode.commands.executeCommand('ucli.externalSessions');
+      }else if(action.command==='checkTranscript'){
+        for(let i=0;i<50&&vscode.window.activeTextEditor?.document.uri.scheme!=='ucli-transcript';i++)await wait(100);
+        const doc=vscode.window.activeTextEditor.document;
+        assert.equal(doc.uri.scheme,'ucli-transcript');
+        assert(doc.getText().includes('review the patch')&&doc.getText().includes('qa-history.jsonl')&&
+          doc.getText().includes('qa-session')&&!doc.getText().includes('tool-secret'));
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+      }else if(action.command==='speechFixture'){
+        await api.importSpeech(vscode.Uri.file(path.join(proof,'qa.wav')));
       }else if(action.command==='tool'){
-        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','voice','browser','chat'].includes(action.name));
+        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat'].includes(action.name));
         void vscode.commands.executeCommand('ucli.'+action.name);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');

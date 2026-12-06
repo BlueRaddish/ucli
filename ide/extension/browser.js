@@ -25,6 +25,7 @@ function createBrowser(context,{project,appendDraft,html,snapshot}){
     const id=crypto.randomUUID(),name=profile+' · '+new URL(dest).host;
     let engine;
     try{
+      const launched=Date.now();
       engine=await start(path.join(context.globalStorageUri.fsPath,'profiles',key),dest,()=>{
         const instance=live.get(id);
         live.delete(id);instance?.panel.dispose();
@@ -32,7 +33,7 @@ function createBrowser(context,{project,appendDraft,html,snapshot}){
       if(project()?.id!==owner.id||!workspace.isTrusted)throw Error('Project changed. Reopen the browser.');
       const panel=window.createWebviewPanel('ucli.browser',name,vscode.ViewColumn.Active,{enableScripts:true,
         localResourceRoots:[vscode.Uri.file(path.join(context.extensionPath,'media'))]});
-      const p={id,projectId:owner.id,key,name,engine,panel};
+      const p={id,projectId:owner.id,key,name,engine,panel,launched};
       live.set(id,p);
       panel.onDidDispose(()=>{live.delete(id);engine.close();});
       panel.webview.onDidReceiveMessage(async m=>{
@@ -109,6 +110,12 @@ function createBrowser(context,{project,appendDraft,html,snapshot}){
     if(request.action==='page')request.token=p.view?.id;
     return run(p,request.action,request,valid,true);
   }
-  return {open,list,control,active:()=>[...live.values()].find(p=>p.panel.active)?.id};
+  function profiles(){
+    return [...live.values()].map(p=>({
+      id:p.id,pid:p.engine.pid,projectId:p.projectId,name:p.name,launched:p.launched,
+      alive:()=>live.get(p.id)===p,focus(){if(live.get(p.id)===p)p.panel.reveal();}
+    }));
+  }
+  return {open,list,control,profiles,active:()=>[...live.values()].find(p=>p.panel.active)?.id};
 }
 module.exports={createBrowser};

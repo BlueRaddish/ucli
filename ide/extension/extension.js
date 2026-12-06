@@ -523,11 +523,11 @@ async function activate(context){
       if(project()?.id!==id)throw new Error('The selected project changed.');
       await loadConversation(conversation);
     }});
-  const history=createHistory(context,{project,projects,appendDraft,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
+  const history=createHistory(context,{project,projects,appendDraft,snapshot,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
   const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
-  assistant=createAssistant(context,{project,projects,activity,snapshot,openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
-  const workflows=createWorkflows(context,{project,projects,recordTerminal,showSession,appendDraft,openAlert,activity,launchers,refresh});
+  assistant=createAssistant(context,{project,projects,activity,snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
+  const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
   const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot});
@@ -601,7 +601,7 @@ async function activate(context){
   // The disposable editor driver needs direct access to test the production adapters.
   // Ordinary windows expose no hook publisher, command runner or opt-in bypass.
   if(process.env.UCLI_IDE_QA_DIR)return {snapshot,savePrompt,newChat,loadConversation,openChat,
-    refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker,layouts,launchers,navigation,navigationInventory};
+    importSpeech:voice.importFixture,refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker,layouts,launchers,navigation,navigationInventory};
   return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
 }
 module.exports={activate};
