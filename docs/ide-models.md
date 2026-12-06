@@ -31,6 +31,19 @@ Choose a **Review** row to inspect the account, profile and settings. **Pin acco
 
 If Codex reports a limit before dispatch, UCLI keeps the draft, marks the attempt **not sent** and updates the saved quota reading. The warning shows the reported usage, including reset times when available. Wait and explicitly recheck the account or choose **Compare saved quotas**. No request is queued or replayed. Once a request leaves, its earlier reading no longer counts as spare capacity. Check usage again before recommending that account.
 
+**Wait for reset** appears in the picker and quota comparison after a fresh Codex check reports an exhausted window with a reset time. The pause lasts until the last exhausted window resets. It applies across presets for the same account in this project, survives restart and leaves other accounts available. **End account wait** releases it early. No provider is polled. The reset time is a reminder to check usage again. The editor never queues a send.
+
+### Plan model and effort
+
+1. Save one or more project presets. Choose **Plan model and effort** and select a quick answer, explanation or code review. These tasks prefer low, medium and high effort respectively.
+2. Select a local output cap. Lower preset limits stay in effect. You can explicitly allow Codex subscriptions with no enforceable output cap and possible overages. Direct paid APIs, unverified subscription capacity and paused accounts stay excluded. The planner only considers read-only text routes.
+3. Keep your current effort or let the planner suggest a compatible value. It uses the last recorded effort options. If the model has a thinking toggle, quick tasks prefer off and other tasks prefer on. Otherwise the saved setting remains available. Incompatible pins appear with a reason. Unknown quality, latency and hardware capacity stay unmeasured.
+4. Review the alternatives. Exact effort matches rank first, followed by compatible toggles and saved settings. For a given match, local is preferred, then greater remaining subscription percentage. The current pin and earlier reset break ties. A shared account's remaining percentage is never added across presets. Choose **Verify and pin** to check the selected route again before changing it. A changed digest, expired reading, unavailable model or incompatible effort stops the change. The source of the selection appears beside the draft.
+
+The ordinary ranking is offline. **Ask a local model** appears when there are multiple eligible options and a compatible local model. Choose a pinned Ollama model and type a short task description. Review the exact request before **Ask locally once**. Only that description and anonymous option details go to the local service. The extension adds no draft, account names, preset names or files. The request is limited to 2 KiB, up to six options, 32 requested output tokens and 45 seconds. The local service could retain its own logs.
+
+The adviser can return only one listed letter. Invalid text, tool calls, changed weights and ambiguous cloud status cannot pin a route. A valid choice still requires a separate review, verification and pin action. No answer starts a new prompt. Use **Cancel** in the progress notification to stop listening. The latest adviser receipt stores status, time, local model, output cap and reported usage separately from conversation attempts. An interrupted request stays uncertain, and a future advice request warns about that outcome.
+
 ### Codex
 
 The [Codex app server](https://developers.openai.com/codex/app-server/) runs over private stdio. UCLI requests a separate working directory per project and profile, read-only sandboxing, no shell or web search, and no approvals. It declines server requests for tool access and rejects detected active MCP servers, enabled plugins and endpoint overrides. It sends no automatic repository attachments. Confirm that the profile's own instructions are appropriate for the task. The [protocol definitions](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2) determine the supported model, usage, thread and account fields.
@@ -70,7 +83,7 @@ Only one model action can be in progress per editor window. Finish the picker be
 - Prompt and reply text are saved in local editor workspace state. Limit input to 96 KiB across all messages. The answer limit is 192 KiB. Up to 16 records are retained per project. The oldest eligible record is removed on a new attempt. Unknown outcomes remain protected until reviewed.
 - Agent can show the last six matching attempts. A draft gets an identifier at first send and keeps that identifier when saved as a conversation. The attempts picker also searches by prompt prefix, time, model, status or ID. Deleting a record leaves other follow-ups, open documents and editor Output logs intact. Avoid secrets.
 - The extension records dispatch intent before the HTTP request and checkpoints partial answers while data arrives. Closing the window may lose recent uncheckpointed chunks. An interrupted attempt after dispatch becomes **unknown**. The extension never resubmits automatically.
-- **Stop listening** cancels a pending review or disconnects the selected stream. A disconnected stream gives no proof of server cancellation. The request also has a ten-minute deadline. Inspect the provider and the retained transcript before marking an uncertain result reviewed. A matching new prompt then requires an explicit duplicate confirmation.
+- **Stop listening** cancels a pending review or disconnects the selected stream. A disconnected stream gives no proof of server cancellation. The request also has a ten-minute deadline. Inspect the provider and the retained transcript before marking an uncertain result reviewed. A matching new prompt then requires an explicit duplicate confirmation. Live steering is unavailable. Wait for completion to follow up or start a separate reviewed request after the active stream closes.
 
 ## Native launcher availability
 
@@ -88,4 +101,4 @@ The direct API lifecycle test uses simulated HTTPS responses and synthetic crede
 
 ## Combined validation still due
 
-Use disposable profiles, folders and synthetic prompts in a real editor. Compare prompt text, partial output and per-conversation selection across a full editor restart. Live Ollama inference needs its own authorized run. Automatic account rotation, inferred quotas, AI-assisted routing and proof of provider-side cancellation remain unavailable.
+Use disposable profiles, folders and synthetic prompts in a real editor. Compare prompt text, partial output and per-conversation selection across a full editor restart. Live Ollama inference and adviser quality need their own authorized runs. Automatic account rotation, inferred quotas and proof of provider-side cancellation remain unavailable.

@@ -169,7 +169,7 @@ function createProviders(context,{ensure,project,refresh}) {
       return ui.showInformationMessage('The selected model reports only the provider default effort.');
     }
     ensure(id);
-    await save(observed({provider,profile,name:item.name,effort,limit:previous?.limit || 2048,digest:info.account,
+    await save(observed({provider,profile,name:item.name,effort,efforts:item.efforts,limit:previous?.limit || 2048,digest:info.account,
       version:info.version,plan:info.plan,source:'manual'},info));
     if (candidate) keys.set(id,{value:candidate,fingerprint:hash(candidate)});
   }

@@ -19,7 +19,7 @@ const fakeFS = {mkdir:async()=>{},realpath:async p=>p,access:async()=>{},
 let createModels, port, mockSpawn, mockAPI;
 try {
   Module._load = function(id,...args) {
-    if (id==='vscode') return {window:ui,workspace,env:{}};
+    if (id==='vscode') return {window:ui,workspace,env:{},ProgressLocation:{Notification:15}};
     if (id==='node:http') return {request:(opts,handler)=>{
       assert.equal(opts.host,'127.0.0.1');
       assert.equal(opts.port,11434);
@@ -56,6 +56,7 @@ function editor(data=new Map()) {
   ui.showInformationMessage=async()=>undefined;
   ui.showWarningMessage=async (msg,options,button)=>{warnings.push({msg,options,button});return button;};
   ui.showInputBox=async()=>inputs.shift();
+  ui.withProgress=async(_,job)=>job({}, {isCancellationRequested:false,onCancellationRequested:()=>({dispose(){}})});
   ui.showQuickPick=async rows=>{
     const match=choices.shift();
     if (!match) return;
@@ -92,6 +93,7 @@ async function service(t) {
     local.chat.push(JSON.parse(body));
     const row=(content,done=false)=>JSON.stringify({model:model.name,done,done_reason:'stop',
       message:{role:'assistant',content,thinking:'hidden'},prompt_eval_count:12,eval_count:3});
+    if (local.vote) return res.end(row(local.vote,true));
     res.write(row('partial')+'\n');
     if (local.mode==='hang') return;
     if (local.mode==='break') return res.end();
@@ -533,4 +535,144 @@ test('caller cancellation belongs to one request, settles once and cannot stop a
   assert(view.result().reviewed);
   await assert.rejects(view.models.attempt('stale-id'),/no longer available/);
   assert.equal(local.chat.length,2);
+});
+
+test('a reset wait survives restart and blocks only its own account, without a queued send',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  client.used=100;
+  await selectNative(view,'codex');
+  view.choices.push(r=>r.action==='wait');
+  await view.models.pick();
+  assert(!view.models.status().enabled);
+  const restored=editor(view.data);
+  assert.match(restored.models.status().detail,/paused until/);
+  await assert.rejects(restored.models.send(request('hold')),/paused/);
+  client.used=1;
+  client.email='another@example.invalid';
+  await selectNative(restored,'codex');
+  assert(restored.models.status().enabled);
+  client.email='synthetic@example.invalid';
+  client.used=100;
+  restored.inputs.push('Fixture');
+  restored.choices.push(r=>r.provider==='codex' && !r.reuse,r=>!r.home,r=>r.item?.name==='codex-fixture',r=>r.effort==='high');
+  await restored.models.pick();
+  assert(!restored.models.status().enabled);
+  restored.choices.push(r=>r.action==='wait');
+  await restored.models.pick();
+  assert(restored.models.status().enabled);
+  assert.equal(client.turns.length,0);
+});
+
+test('manual planning proposes compatible effort and applies a lower output cap after checking the local model',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  view.choices.push(r=>r.action==='plan',r=>r.id==='deep',r=>r.limit===512,r=>r.keep===false,r=>r.row?.current);
+  await view.models.pick();
+  const route=view.data.get(routeKey).route;
+  assert.equal(route.effort,'high');
+  assert.equal(route.limit,512);
+  assert.match(route.source,/task plan/);
+  assert.equal(local.chat.length,0);
+  local.digest='b'.repeat(64);
+  view.choices.push(r=>r.id==='quick',r=>r.limit===2048,r=>r.keep===false,r=>r.row?.current);
+  await assert.rejects(view.models.plan(),/digest/);
+  assert.deepEqual(view.data.get(routeKey).route,route);
+});
+
+async function adviceSetup(t) {
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  view.inputs.push('Private preset title');
+  view.choices.push(r=>r.action==='save');
+  await view.models.pick();
+  view.choices.push(r=>r.action==='limit',r=>r.limit===512);
+  await view.models.pick();
+  function run() {
+    view.choices.push(r=>r.id==='deep',r=>r.limit===2048,r=>r.keep===false,r=>r.advice,r=>r.row.current);
+    view.inputs.push('Review a long function');
+    return view.models.plan();
+  }
+  return {view,local,run};
+}
+
+test('approved local advice uses a single bounded text call and requires a second decision to pin',async t=>{
+  const {view,local,run}=await adviceSetup(t);
+  local.vote='B';
+  await run();
+  assert.equal(local.chat.length,1);
+  const body=local.chat[0];
+  assert.equal(body.options.num_predict,32);
+  assert.equal(body.messages.length,1);
+  assert(!body.tools);
+  const text=body.messages[0].content;
+  assert.match(text,/Review a long function/);
+  assert(!text.includes('Private preset title'));
+  assert(!text.includes('fixture:1'));
+  assert(Buffer.byteLength(text)<=2048);
+  assert.deepEqual(view.warnings.map(r=>r.button),['Ask locally once','Verify and pin']);
+  assert.equal(view.data.get(routeKey).route.limit,2048);
+  assert.match(view.data.get(routeKey).route.source,/local adviser/);
+  assert(!JSON.stringify([...view.data]).includes('Review a long function'));
+  assert.equal(view.result(),undefined);
+});
+
+test('dismissing advice or declining a proposed selection preserves the original route',async t=>{
+  const {view,local,run}=await adviceSetup(t);
+  const before=view.data.get(routeKey).route;
+  const count=local.requests.length;
+  ui.showWarningMessage=async()=>undefined;
+  await run();
+  assert.equal(local.requests.length,count);
+  ui.showWarningMessage=async(_,opts,button)=>button==='Ask locally once'?button:undefined;
+  local.vote='B';
+  await run();
+  assert.equal(local.chat.length,1);
+  assert.deepEqual(view.data.get(routeKey).route,before);
+});
+
+test('invalid advice cannot construct a route, invoke tools, or trigger a retry',async t=>{
+  const {view,local,run}=await adviceSetup(t);
+  const before=view.data.get(routeKey).route;
+  local.vote='{"model":"external","tools":["shell"]}';
+  await assert.rejects(run(),/Invalid local/);
+  assert.equal(local.chat.length,1);
+  assert.deepEqual(view.data.get(routeKey).route,before);
+  local.vote='D';
+  await assert.rejects(run(),/outside/);
+  assert.equal(local.chat.length,2);
+  local.disabled=false;
+  await assert.rejects(run(),/cloud disabled/);
+  assert.equal(local.chat.length,2);
+  assert.deepEqual(view.data.get(routeKey).route,before);
+});
+
+test('cancelling a local adviser retains uncertainty and never retries automatically',async t=>{
+  const {view,local,run}=await adviceSetup(t);
+  local.mode='hang';
+  let cancel;
+  ui.withProgress=async(_,job)=>job({},{onCancellationRequested:f=>{cancel=f;return {dispose(){}};}});
+  const pending=run();
+  await waitFor(()=>local.chat.length===1);
+  cancel();
+  await assert.rejects(pending,/unconfirmed/);
+  assert.equal(view.data.get('ucli.ide.models.adviser.v1.p').state,'unknown');
+  assert.equal(view.data.get(routeKey).route.limit,512);
+  assert.equal(local.chat.length,1);
+  ui.showWarningMessage=async(_,opts)=>{assert.match(opts.detail,/unknown outcome/);};
+  await run();
+  assert.equal(local.chat.length,1);
+});
+
+test('fresh refusal during planning updates stale account capacity without changing settings or sending',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  const before=view.data.get(routeKey).route;
+  client.used=100;
+  view.choices.push(r=>r.id==='deep',r=>r.limit===null,r=>r.keep===true,r=>r.row?.current);
+  await assert.rejects(view.models.plan(),/blocked/);
+  const after=view.data.get(routeKey).route;
+  assert.equal(after.quota.blocked,true);
+  assert.equal(after.source,before.source);
+  assert.equal(after.digest,before.digest);
+  assert.equal(client.turns.length,0);
 });

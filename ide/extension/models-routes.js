@@ -3,6 +3,8 @@
 const vscode = require('vscode');
 const ollama = require('./models-ollama');
 const {compare,observed,pool} = require('./models-routing');
+const {plan} = require('./models-planner');
+const {createWaits,resetTime} = require('./models-wait');
 const {createProviders,pinned,native,display,accountTag,permission} = require('./models-providers');
 const ui = vscode.window;
 const limits = [512, 2048, 4096, 8192];
@@ -17,10 +19,13 @@ const valid = route => route && typeof route.name === 'string' &&
   typeof route.digest === 'string' && limits.includes(route.limit) &&
   (route.effort == null || ['boolean','string'].includes(typeof route.effort));
 const pin = (item, effort, limit, source) =>
-  ({name:item.name, digest:item.digest, effort:effort ?? null, limit, source});
+  ({name:item.name,digest:item.digest,effort:effort ?? null,efforts:item.efforts,context:item.context,limit,source});
 
 function createRoutes(context, {project, refresh, ensure}) {
   const providers = createProviders(context,{project,refresh,ensure});
+  const waits = createWaits(context,{ensure,project,refresh,ui});
+  const shutdown = new AbortController();
+  context.subscriptions.push({dispose(){shutdown.abort();}});
   const key = id => 'ucli.ide.models.routes.v1.' + id;
   const cache = new Map();
   let lastCheck, picking = false;
@@ -78,6 +83,8 @@ function createRoutes(context, {project, refresh, ensure}) {
   function detail(id) {
     const route = current(id);
     if (!route) return 'Choose a native subscription, local model or direct API.';
+    const until = waits.until(id,route);
+    if (until) return accountTag(route)+' · paused until '+new Date(until).toLocaleString()+' · end wait in model picker';
     if (pinned(route)) return !providers.usable(id,route) ? 'Enter the API key again for this window.' :
       [accountTag(route),effortName(route.effort),permission(route),route.source].join(' · ');
     const cached = lastCheck?.items?.some(i => i.name === route.name && i.digest === route.digest);
@@ -141,15 +148,21 @@ function createRoutes(context, {project, refresh, ensure}) {
 
   async function preview(id) {
     const original = state(id);
-    const rows = compare(original).map(item=>({
+    const choices = () => compare(original).map(item=>waits.until(id,item.route) ?
+      {...item,eligible:false,detail:'Paused until reset · '+item.detail} : item);
+    const rows = choices().map(item=>({
       label:(item.eligible ? 'Review · ' : '') + item.title + ' · ' + display(item.route) + ' · ' + item.route.name,
       description:[pinned(item.route) ? accountTag(item.route) : 'local',effortName(item.route.effort)].join(' · '),
       detail:item.detail,item
     }));
     const eligible = rows.some(row=>row.item.eligible);
+    const reset = waits.until(id,original.route) || resetTime(original.route);
+    if (reset) rows.push({label:waits.until(id,original.route)?'End account wait…':'Wait for reset…',
+      description:new Date(reset).toLocaleString(),wait:true});
     const selected = await ui.showQuickPick(rows,{title:'Compare saved quotas · ' + project().name,
       placeHolder:eligible ? 'Review a percentage-ranked alternative · cached only · no requests' :
         'No eligible alternative · refresh usage or save another matching account'});
+    if (selected?.wait) return waits.change(id,original.route);
     const item = selected?.item;
     if (!item?.eligible) return;
     ensure(id);
@@ -165,10 +178,31 @@ function createRoutes(context, {project, refresh, ensure}) {
     ].join('\n\n');
     if (await ui.showWarningMessage('Pin this Codex account?',{modal:true,detail},'Pin account') !== 'Pin account') return;
     ensure(id);
-    if (state(id) !== original || !compare(original).some(r=>r.route === route && r.eligible))
+    if (state(id) !== original || !choices().some(r=>r.route === route && r.eligible))
       throw new Error('Selection or quota changed. Compare saved quotas again.');
     await save(id,{route:{...observed(route,item.latest),limit:current?.limit ?? route.limit,
       source:'quota comparison · ' + item.title}});
+  }
+
+  async function progress(run) {
+    return ui.withProgress({location:vscode.ProgressLocation.Notification,
+      title:'Local routing advice · cancel to stop listening',cancellable:true},async (_,token)=>{
+      const controller=new AbortController();
+      const listener=token.onCancellationRequested(()=>controller.abort());
+      try {
+        if (token.isCancellationRequested) controller.abort();
+        const signal=AbortSignal.any([controller.signal,shutdown.signal,AbortSignal.timeout(45000)]);
+        try { signal.throwIfAborted(); return await run(signal); }
+        catch (error) {
+          if (signal.aborted) throw new Error('Stopped waiting for local advice. Service cancellation is unconfirmed. No model changed.');
+          throw error;
+        }
+      } finally { listener.dispose(); }
+    });
+  }
+
+  function planner(id) {
+    return plan({ui,ensure,id,state,waiting:waits.until,save,verify,describe,display,accountTag,context,progress});
   }
 
   async function edit(id) {
@@ -186,6 +220,10 @@ function createRoutes(context, {project, refresh, ensure}) {
       {label:'Check account and usage…',description:accountTag(route),action:'inspect'});
     else if (route) rows.unshift({label:'Change effort…',description:effortName(route.effort),action:'effort'});
     if (route || presets.length) rows.unshift({label:'Compare saved quotas…',description:'Offline · keep model and effort',action:'compare'});
+    if (route || presets.length) rows.unshift({label:'Plan model and effort…',description:'Task, budget and optional local advice',action:'plan'});
+    const until = waits.until(id,route);
+    const reset = until || resetTime(route);
+    if (reset) rows.unshift({label:until?'End account wait…':'Wait for reset…',description:new Date(reset).toLocaleString(),action:'wait'});
     if (route && !native(route.provider)) rows.push({label:'Change response limit…',description:route.limit + ' tokens',action:'limit'});
     if (route) rows.push({label:'Save as project preset…',description:describe(route),action:'save'});
     if (providers.hasKey(id)) rows.push({label:'Forget API key for this project',action:'forget'});
@@ -201,6 +239,8 @@ function createRoutes(context, {project, refresh, ensure}) {
       return;
     }
     switch (selected.action) {
+      case 'plan': return planner(id);
+      case 'wait': return waits.change(id,route);
       case 'compare': return preview(id);
       case 'forget': return providers.clearKey(id);
       case 'inspect': {
@@ -212,7 +252,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       case 'effort': {
         const info = await verify(id,{...route,effort:null});
         const value = await chooseEffort(info,route.effort);
-        if (value !== undefined) await save(id,{route:{...route,effort:value,source:'manual'}});
+        if (value !== undefined) await save(id,{route:{...route,effort:value,efforts:info.efforts,context:info.context,source:'manual'}});
         break;
       }
       case 'limit': {
@@ -234,7 +274,8 @@ function createRoutes(context, {project, refresh, ensure}) {
       case 'apply': {
         const preset = selected.preset;
         const info = await verify(id,preset.route);
-        const verified = pinned(preset.route) ? observed(preset.route,info) : preset.route;
+        const verified = pinned(preset.route) ? observed(preset.route,info) :
+          {...preset.route,efforts:info.efforts,context:info.context};
         return save(id,{route:{...verified,source:'preset · ' + preset.title}});
       }
       case 'delete': {
@@ -292,7 +333,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       await pick();
     }
   }
-  return {pick,connections,current,detail,verify,providers,preview,record};
+  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits};
 }
 
 module.exports = {createRoutes, describe};

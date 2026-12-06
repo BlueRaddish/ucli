@@ -105,7 +105,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const route = routes.current(id), own = id && active?.projectId === id;
     const busy = !!own;
     const enabled = !!route && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName &&
-      !active && !choosing && !editingHistory;
+      !active && !choosing && !editingHistory && !routes.waits.until(id,route);
     const label = route ? display(route) + ' · ' + route.name : 'Choose model…';
     let detail = routes.detail(id);
     if (active) detail = own ? (active.run?.state || 'Reviewing request') + ' · ' + detail :
@@ -281,6 +281,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
     const route = routes.current(projectId);
     if (!route || !routes.providers.usable(projectId,route)) throw new Error('Reconnect or choose a model first.');
+    if (routes.waits.until(projectId,route)) throw new Error('This account is paused. End the wait in the model picker to review a send.');
     const messages = [];
     if (parent) {
       if (!rows(projectId).includes(parent) || parent.state !== 'finished' || !parent.answer)
@@ -427,7 +428,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       canReview:status().enabled,
       attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
   }
-  return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),
+  return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),plan:()=>editRoute(routes.planner),
     attempts,attempt:id=>attempts(false,id),resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }
 

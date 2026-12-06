@@ -25,7 +25,7 @@ function capacity(route,now) {
   const reset = ' · reset ' + new Date(strictest.resetsAt * 1000).toLocaleString();
   if (quota.blocked || strictest.usedPercent === 100) return {detail:'Limit reached' + reset + when};
   const remaining = 100 - strictest.usedPercent;
-  return {remaining,detail:remaining + '% left' + reset + when};
+  return {remaining,resetAt:strictest.resetsAt*1000,detail:remaining + '% left' + reset + when};
 }
 
 function compare({route:current,presets},now=Date.now()) {
@@ -57,7 +57,7 @@ function compare({route:current,presets},now=Date.now()) {
     else if (seen.has(key)) reason = 'Shared quota already listed';
     else if (!sample.remaining) reason = 'Unavailable';
     else seen.add(key);
-    return {...entry,eligible:!reason,remaining:sample?.remaining,latest:sample?.route,
+    return {...entry,eligible:!reason,remaining:sample?.remaining,resetAt:sample?.resetAt,latest:sample?.route,
       detail:[reason,sample?.detail].filter(Boolean).join(' · ')};
   });
   return rows.sort((a,b)=>Number(!!b.current)-Number(!!a.current) ||
