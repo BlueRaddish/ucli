@@ -11,17 +11,23 @@ The text remains available while you compare a proposed rewrite.
 1. Use the Windows default input or choose a listed microphone, headset or
    phone exposed as a Windows sound input. Selection lasts for this Voice tab.
    Reselect after a disconnect. UCLI does not change the Windows default.
-2. Choose **Transcript**, **Agent draft** or **Assistant**. Press **Record**
-   and wait for **Listening**. A named Windows mutex prevents another UCLI
+2. Choose a destination before capturing. **Transcript** keeps text in Voice.
+   Other choices are **Editor selection**, **Agent draft**, **Assistant command**,
+   **Agent question** and **Spoken conversation**. Press **Record** and wait
+   for **Listening**. A named Windows mutex prevents another UCLI
    voice window from starting capture or speaking over the microphone.
 3. Stop to transcribe the whole take with the installed Windows dictation
    engine. Takes are limited to five minutes. Escape cancels a pending or
    active action. A short hold released during device startup cancels capture.
    If the microphone disconnects and returns partial audio, **Retry audio**
-   can transcribe what arrived. A retry appends the result to the transcript.
+   can transcribe what arrived. Losing focus during local capture stops
+   recording and keeps any complete audio received so far for retry.
+   Retrying an unchanged take replaces its last recognition result. When
+   you edit first, the retry appends to preserve your changes.
 4. Edit the text. **Save take** keeps up to 20 text snapshots in this tab.
-   **Recent takes** appends a selected snapshot. **Clear** releases the latest
-   retry audio and clears the transcript. Closing Voice clears tab history.
+   **Recent takes** appends a selected snapshot. Use **Search full
+   transcripts** to match a phrase beyond a preview. **Clear** releases the
+   latest retry audio, clears the transcript and ends the spoken exchange. Closing Voice clears tab history.
    Switching projects stops capture. Workspace storage retains up to 100
    explicitly saved vocabulary corrections per project.
 
@@ -51,23 +57,64 @@ or change projects to end monitoring. It is off at startup.
 
 ## Review output
 
+* **Editor selection** captures a single cursor or selection from the local
+  project file active when you open Voice. Select up to 4,000 characters.
+  **Review insertion** shows the file, location, original selection and
+  replacement. **Insert** applies one undoable editor change. No clipboard or
+  simulated keystrokes are used. Changing or reopening the document invalidates
+  the target. Open Voice from the intended file again for a new target.
 * **Append to Agent** adds text to the selected project's editable draft.
-  There is no automatic submission or paste into the foreground application.
+  Selecting this destination freezes the conversation and current draft.
+  If either changes, switch destinations and choose **Agent draft** again.
+* **Agent question** binds the transcript to one current unread question.
+  **Review at prompt** shows its source, session and turn. Opening the native
+  prompt marks the alert read. The transcript stays in Voice. A newer turn
+  in that pane prevents navigation. Reply manually in the native client.
 * **Review command** recognizes only “what needs me”, “open notes”, “open
   reminders”, “show schedules”, “open inbox” and “open agent”. Confirm before
   opening a view. The command does not type replies or approve permissions.
-* **Promptify** sends text to the chosen model only after model review.
-  Check its route and retention rules before proceeding. Compare a rewrite
-  or clarification questions and choose whether to use, revert or dismiss.
+* **Vocabulary** manages project-specific corrections. Pause corrections and
+  retry a recording to inspect the engine's uncorrected transcript.
+* **Promptify** offers offline cleanup or a vocabulary preview. Both keep
+  the original available for comparison. For a model rewrite or clarifying
+  questions, select a project model and review its route and retention rules.
+  **Use rewrite** replaces the transcript. **Revert to original** restores it.
+* **Add note** explicitly selects one ordinary Assistant note from this
+  project for the next model review. Private reply notes are excluded.
+  Select **No note** to remove it. Review the exact payload before continuing.
+  Changing the selected note invalidates the review.
 * **Read aloud**, **Read latest reply** and **Read alert** use the Windows
   speaking voice on request. A changed source requires a new selection.
   Quiet hours and mute block speech initiation. **Stop** interrupts playback.
-  Reading an alert does not mark it read.
+  Reading an alert does not mark it read. Snoozed alerts stay silent.
+  Voice remembers up to 100 successfully read alerts and model replies in
+  this tab. Interrupted speech remains available to retry.
+
+## Spoken conversation
+
+**Spoken conversation** is turn-based. Record or type a question, then
+choose **Review turn**. Local Windows speech handles transcription and
+playback. Your selected project model receives text only after review.
+Choose a local model for local processing. A connected provider may charge
+for each turn. Requests and results are retained in Model Attempts.
+
+Voice reads a completed reply aloud while the tab is visible, UCLI has focus
+and speech is enabled. Quiet hours still apply. **Next turn** clears the
+transcript and carries one previous question and reply into the next review.
+Recording always requires a new gesture or button press. **Clear** or a
+destination change ends the exchange. The model history remains available.
+
+**Stop** or **Cancel** interrupts capture, playback or the current Voice
+model request. Cancelling the connection cannot confirm that a remote
+provider stopped processing. Check Model Attempts before retrying.
+Closing Voice or changing projects cancels the active request.
 
 ## Acceptance scope
 
 Run `node --test ide/tests/voice.test.js` for synthetic input and controlled
-process streams. Physical acceptance still needs a Windows dictation language,
+process streams. The fixtures also exercise reviewed document edits, exact
+alert and conversation bindings, local previews and isolated model cancellation.
+Physical acceptance still needs a Windows dictation language,
 microphone permission, a local input and an installed speaking voice. Verify
 device removal, global shortcut collisions, a partial hold, five-minute
 limits, real speech, headset and phone input, cancellation and tray shutdown

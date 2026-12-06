@@ -30,11 +30,15 @@ module.exports=(nonce,source,asset)=>`<!doctype html>
     <label for="destination">Destination</label>
     <select id="destination">
       <option value="review">Transcript</option>
+      <option value="editor">Editor selection</option>
       <option value="draft">Agent draft</option>
-      <option value="assistant">Assistant</option>
+      <option value="assistant">Assistant command</option>
+      <option value="question" hidden>Agent question</option>
+      <option value="conversation">Spoken conversation</option>
     </select>
     <button id="keys" class="quiet" aria-pressed="false">Ctrl + Win off</button>
   </div>
+  <p id="target" hidden></p>
   <p id="commands" hidden>Try “what needs me”, “open reminders”, “open notes”, “show schedules”, “open inbox” or “open agent”. Review each command before it opens.</p>
   <div class="editor">
     <textarea placeholder="Speak, import a recording or type here…" maxlength="32000" aria-label="Editable transcript"></textarea>
@@ -47,9 +51,18 @@ module.exports=(nonce,source,asset)=>`<!doctype html>
   <div class="controls output">
     <button id="use" class="primary" disabled>Save take</button>
     <button id="promptify" disabled>Promptify…</button>
+    <button id="context" class="quiet" title="Review one project note for the next model action">Add note…</button>
     <button id="keep" hidden>Save take</button>
     <button id="recent">Recent takes</button>
   </div>
+  <section hidden id="exchange">
+    <h2>Last spoken turn</h2>
+    <p id="answer"></p>
+    <div class="controls">
+      <button id="next" title="Clear the transcript and keep this turn for review with the next question">Next turn</button>
+      <span>Clear ends the exchange. Recording always starts manually.</span>
+    </div>
+  </section>
   <section hidden id="proposal">
     <h2>Proposed rewrite</h2>
     <p id="warning"></p>
@@ -68,7 +81,7 @@ module.exports=(nonce,source,asset)=>`<!doctype html>
     <p>Hold Space on the page background for 300 ms and wait for Listening. Release to transcribe, or double-tap to start and stop. Triple-tap returns to the transcript or toggles Assistant recording. Escape cancels.</p>
     <p>Ctrl + Win is optional and stays active outside UCLI until disabled or this tab closes. Other input can cancel a hold. Do not use it alongside another app listening for the same shortcut.</p>
     <p>Transfer a phone recording as uncompressed 16-bit PCM WAV, mono or stereo, 8–48 kHz. You can also choose a phone or headset already connected as a Windows input. Each recording can last up to five minutes.</p>
-    <p>Speech runs locally after recording. The latest audio is kept in memory for retry until you clear it, replace it or close this tab. Saved text takes stay here until the tab closes. Project vocabulary persists. Promptify uses a separately confirmed model request.</p>
+    <p>Speech runs locally after recording. The latest audio is kept in memory for retry until you clear it, replace it or close this tab. Saved text takes stay here until the tab closes. Project vocabulary persists. Promptify can work offline. Model requests have a separate review and may use credits.</p>
   </details>
 </main>
 <script nonce="${nonce}" src="${asset('voice.js')}"></script>

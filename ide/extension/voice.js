@@ -6,11 +6,12 @@ const crypto=require('node:crypto');
 const readline=require('node:readline');
 const {spawn}=require('node:child_process');
 const windows=require('./voice-windows');
-const {quietAt}=require('./assistant-store');
+const {quietAt,binding,sameEvent}=require('./assistant-store');
+const {captureTarget,validTarget,searchTakes,cleanup,questionCurrent}=require('./voice-review');
 const {MAX_MS,MAX_WAV,LIMIT,gesture,normalizeWav,encodePCM,validRule,cleanWord,applyVocabulary,assistantAction}=require('./voice-core');
 const layout=require('./voice-view');
 const DEFAULT={label:'Windows default microphone',token:'default'};
-const destinations=new Set(['review','draft','assistant']);
+const destinations=new Set(['review','editor','draft','assistant','question','conversation']);
 
 function helper(program){
   if(process.platform!=='win32')throw new Error('Local speech and global gestures require Windows.');
@@ -21,10 +22,12 @@ function helper(program){
   return child;
 }
 
-function createVoice(context,{project,projects,appendDraft,models,activity,launch=helper}){
+function createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,launch=helper}){
   const ui=vscode.window;
   let panel,owner,job,keys,input=DEFAULT,destination='review',history=[],lastWave,revision=0;
-  let text='',muted=false,pending=false,choosing=false,disposed=false,request=0;
+  let text='',muted=false,pending=false,choosing=false,disposed=false;
+  let target,draft,question,previousTake,selectedNote,exchange,wordsEnabled=true;
+  const spoken=new Set();
   const local=gesture(action=>trigger(action,false));
   const globalChord=gesture(action=>trigger(action,true));
   const key=()=> 'ucli.voice.words.v1.'+owner.id;
@@ -45,7 +48,11 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     if(keys?.ready&&keys.indicator!==indicator&&!keys.child.stdin.destroyed){
       keys.indicator=indicator;keys.child.stdin.write(indicator+'\n');
     }
-    panel.webview.postMessage({detail,stage,busy:!!job,project:owner.name,input:input.label,destination,
+    const targetLabel={editor:target?.label||'Open Voice from a single project cursor or selection (up to 4,000 characters).',
+      draft:draft?.title||'Select a conversation first.',question:question?.title||'Choose an unread question first.',
+      conversation:'Reviewed model turn · May use credits · Read aloud when unmuted'}[destination];
+    panel.webview.postMessage({detail,stage,targetLabel,wordsEnabled,hasNote:!!selectedNote,
+      exchange:exchange?.answer||'',canBindAlert:!!activity&&!!openAlert,busy:!!job,project:owner.name,input:input.label,destination,
       hotkeys:!!keys?.ready,enabling:!!keys&&!keys.ready,hasAudio:!!lastWave,muted,
       vocabulary:vocabulary().length,history:history.length,canReadAlerts:!!activity,...extra});
   }
@@ -54,17 +61,22 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
       text=value.slice(0,LIMIT);revision++;
     }
   }
-  function addChunk(chunk,detail){
-    const next=[text.trimEnd(),chunk].filter(Boolean).join(' ');
+  function addChunk(chunk,detail,base=text){
+    const next=[base.trimEnd(),chunk].filter(Boolean).join(' ');
+    if(next.length>LIMIT){post('Transcript too long. Save the current text and shorten it before retrying.');return false;}
     saveCurrent(next);
-    post(next.length>LIMIT?'Transcript limit reached. Shorten it and retry the take.':detail,{value:text});
+    post(detail,{value:text});return true;
   }
   function cancel(detail='Stopped. The previous transcript is unchanged.'){
     const old=job;job=undefined;
     if(old){
-      clearTimeout(old.timer);clearTimeout(old.kill);
+      clearTimeout(old.timer);clearTimeout(old.kill);clearInterval(old.watchQuiet);
       if(old.kind==='inputs')old.resolve?.([]);
       old.child?.kill();
+      if(old.controller){
+        old.controller.abort();
+        detail='Stopped listening for this model turn. Provider cancellation is unconfirmed.';
+      }
     }
     pending=false;post(detail);
   }
@@ -75,7 +87,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     const task=job;
     task.child.stdin.end('stop\n');
     post('Finishing the recording…');
-    task.kill=setTimeout(()=>{if(job===task)cancel('The microphone did not finish. Try recording again.');},3500);
+    task.kill=setTimeout(()=>{if(job===task)interrupt('The microphone did not finish.');},3500);
   }
   function run(kind,onLine,finish,timeout=30000){
     check();
@@ -86,7 +98,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     child.once('error',()=>fail('Windows speech could not start. Check PowerShell and your installed speech language.'));
     child.once('close',code=>{
       if(job!==task)return;
-      clearTimeout(task.timer);clearTimeout(task.kill);job=undefined;
+      clearTimeout(task.timer);clearTimeout(task.kill);clearInterval(task.watchQuiet);job=undefined;
       if(owner?.id!==project()?.id||!trusted()){task.resolve?.([]);return;}
       try{finish(code,task);}catch(error){task.resolve?.([]);post(error.message);}
     });
@@ -96,12 +108,14 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
       if(line==='MISSING')return fail('This input changed. Select a microphone again.');
       try{onLine(line,task);}catch(error){fail(error.message);}
     });
-    task.timer=setTimeout(()=>fail('Voice action timed out. Review the transcript before retrying.'),timeout);
+    task.timer=setTimeout(()=>{
+      if(job===task)interrupt('Voice action timed out. Review the transcript before retrying.');
+    },timeout);
     return task;
   }
   function transcribe(origin){
     if(!lastWave)throw new Error('Record or import a WAV file first.');
-    const parts=[];
+    const parts=[],wave=lastWave;
     let length=0;
     const task=run('transcribe',line=>{
       if(!line.startsWith('TEXT '))return;
@@ -110,8 +124,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     },code=>{
       if(code!==0)return post('Transcription failed. Check Windows speech language support, then retry the take.');
       if(!parts.length)return post('No speech recognized. Retry this take or choose another input.');
-      const raw=parts.join(' '),corrected=applyVocabulary(raw,vocabulary());
-      addChunk(corrected,'Review the transcript.'+(raw!==corrected?' Vocabulary applied.':''));
+      const raw=parts.join(' '),corrected=wordsEnabled?applyVocabulary(raw,vocabulary()):raw;
+      const base=previousTake?.wave===wave&&previousTake.revision===revision?previousTake.base:text;
+      if(addChunk(corrected,'Review the transcript.'+(raw!==corrected?' Vocabulary applied.':''),base))
+        previousTake={wave,base,revision};
     },MAX_MS);
     post('Transcribing '+origin+' on this computer…');
     task.child.stdin.end(lastWave);
@@ -134,20 +150,37 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
       }
     },code=>{
       if(!size)return post('No sound captured. Check the input and Windows microphone permissions.');
-      lastWave=encodePCM(Buffer.concat(chunks,size));
+      lastWave=encodePCM(Buffer.concat(chunks,size));previousTake=undefined;
       if(code!==0)return post('Capture was interrupted. Use Retry to transcribe the partial take.');
       transcribe('the recording');
     },MAX_MS+15000);
+    task.partial=()=>size?encodePCM(Buffer.concat(chunks,size)):undefined;
     task.source=source;
     task.child.stdin.write(input.token+'\n');
     post('Opening microphone… Wait for Listening.');
   }
-  function speak(value){
+  function interrupt(detail){
+    const partial=job?.partial?.();
+    if(partial){lastWave=partial;previousTake=undefined;detail+=' Retry audio to review the partial recording.';}
+    cancel(detail);
+  }
+  function speak(value,receipt){
     if(muted)throw new Error('Unmute speech before reading aloud.');
     if(quietAt(context.workspaceState.get('ucli.assistant.v1')?.quiet,Date.now()))
       throw new Error('Quiet hours are active. Try again after quiet hours.');
     if(!value?.trim())throw new Error('Enter text to read aloud.');
-    const task=run('speak',()=>{},code=>post(code===0?'Finished reading.':'Speech unavailable. Check the installed Windows voice.'),MAX_MS);
+    if(receipt&&spoken.has(receipt))throw new Error('Already read in this Voice tab.');
+    const task=run('speak',()=>{},code=>{
+      if(code===0&&receipt){
+        spoken.add(receipt);
+        if(spoken.size>100)spoken.delete(spoken.values().next().value);
+      }
+      post(code===0?'Finished reading.':'Speech unavailable. Check the installed Windows voice.');
+    },MAX_MS);
+    task.watchQuiet=setInterval(()=>{
+      if(job===task&&quietAt(context.workspaceState.get('ucli.assistant.v1')?.quiet,Date.now()))
+        cancel('Quiet hours started. Playback stopped.');
+    },3000);
     task.child.stdin.end(value.slice(0,LIMIT));
     post('Reading aloud…');
   }
@@ -194,7 +227,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     }finally{await file.close();}
     check(view);
     if(job)return;
-    lastWave=normalizeWav(audio);transcribe('the imported WAV');
+    lastWave=normalizeWav(audio);previousTake=undefined;transcribe('the imported WAV');
   }
 
 
@@ -257,12 +290,15 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     });
   }
   async function editWords(view){
-    const words=vocabulary();
-    const picked=await ui.showQuickPick([{label:'Add a correction…'},...words.map((word,index)=>({
+    const words=vocabulary().map(word=>({...word}));
+    const picked=await ui.showQuickPick([{label:'Add a correction…'},
+      {label:wordsEnabled?'Pause vocabulary':'Use vocabulary',toggle:true,description:'For future recognition and retries'},
+      ...words.map((word,index)=>({
       label:word.term.replaceAll('$(','\\$('),description:'Heard as '+word.heard.replaceAll('$(','\\$('),index
     }))],{title:'Technical vocabulary · '+owner.name,placeHolder:'Correct recognized phrases locally, or remove a rule'});
     if(!picked)return;
     check(view);
+    if(picked.toggle){wordsEnabled=!wordsEnabled;post(wordsEnabled?'Vocabulary enabled.':'Vocabulary paused. Retry for uncorrected text.');return;}
     if(picked.index!==undefined){
       const entry=words[picked.index];
       if(await ui.showWarningMessage('Remove this correction?',{modal:true,detail:entry.heard+' → '+entry.term},'Remove')!=='Remove')return;
@@ -292,22 +328,28 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     check(view);
     if(answer==='Open'&&rev===revision)await vscode.commands.executeCommand(command[1]);
   }
+  function readableAlerts(){
+    const snoozes=context.workspaceState.get('ucli.assistant.v1')?.snoozes||[];
+    return activity?.list().filter(e=>e.projectId===owner.id&&e.unread&&
+      !spoken.has('alert/'+e.id)&&!snoozes.some(s=>s.until>Date.now()&&sameEvent(e,s.ref)))||[];
+  }
   async function readAlert(view){
-    const events=activity?.list().filter(e=>e.projectId===owner.id&&e.unread)||[];
-    if(!events.length)return post('No unread agent alerts in this project.');
+    const events=readableAlerts();
+    if(!events.length)return post('No new unsnoozed alerts in this project.');
     const picked=await ui.showQuickPick(events.map(e=>({label:e.title.replaceAll('$(','\\$('),
       description:e.source,detail:new Date(e.at).toLocaleString(),event:e})),
       {title:'Read one alert aloud · '+owner.name,placeHolder:'Only the displayed source and title are spoken'});
     if(!picked)return;
     check(view);
     const frozen=picked.event;
-    if(!activity.list().some(e=>e.unread&&['id','projectId','sessionId','paneId','turnId','at','title','source'].every(k=>e[k]===frozen[k])))
+    if(!readableAlerts().some(e=>sameEvent(e,frozen)))
       throw new Error('That alert changed. Choose it again.');
-    speak(frozen.source+'. '+frozen.title);
+    speak(frozen.source+'. '+frozen.title,'alert/'+frozen.id);
   }
   async function readReply(view){
     const entry=models.status().latest;
     if(!entry?.answer)return post('No completed reply in this project.');
+    if(spoken.has('reply/'+entry.id))return post('Already read in this Voice tab.');
     const choice=await ui.showInformationMessage('Read the latest completed reply aloud?',{
       modal:true,detail:owner.path+' · '+entry.model+'\n\n'+entry.answer.slice(0,500)
     },'Read aloud');
@@ -315,23 +357,157 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     check(view);
     const latest=models.status().latest;
     if(entry.id!==latest?.id||entry.answer!==latest?.answer)throw new Error('The reply changed. Review it again.');
-    speak(entry.answer);
+    speak(entry.answer,'reply/'+entry.id);
+  }
+  function draftTarget(){
+    if(!snapshot||project()?.id!==owner.id)return;
+    const current=snapshot();
+    if(current.projectId!==owner.id)return;
+    return {id:current.conversation?.id||'',title:current.conversation?.title||'New conversation',value:current.draft};
+  }
+  function checkQuestion(ref){
+    if(!ref||!activity||!questionCurrent(activity.list(),ref,sameEvent))
+      throw new Error('The original question changed or expired. Choose a question again.');
+  }
+  async function selectDestination(view,value){
+    if(job||choosing||!destinations.has(value))return;
+    choosing=true;
+    try{
+      if(value==='question'){
+        if(!activity||!openAlert)throw new Error('Question review is unavailable here.');
+        const events=activity.list();
+        const choices=events.filter(e=>e.projectId===owner.id&&questionCurrent(events,e,sameEvent)).map(e=>({
+          label:e.title.replaceAll('$(','\\$('),description:e.source,detail:'Turn '+(e.turnId||'unknown'),ref:binding(e)}));
+        if(!choices.length)return post('No current unread questions in this project.');
+        const picked=await ui.showQuickPick(choices,{title:'Bind transcript to one question · '+owner.name,
+          placeHolder:'Only the original native prompt can accept an answer.'});
+        if(!picked)return post('Destination unchanged.');
+        check(view);checkQuestion(picked.ref);question=picked.ref;
+      }
+      if(value==='draft')draft=draftTarget();
+      if(value!=='question')question=undefined;
+      if(value!=='conversation')exchange=undefined;
+      destination=value;
+      post(value==='assistant'?'Triple-tap toggles Assistant recording. Commands require review.':'Review before using the transcript.');
+    }finally{choosing=false;}
+  }
+  async function paste(view){
+    const frozen=target,rev=revision;
+    const validate=()=>{
+      check(view);
+      if(!frozen||frozen!==target||destination!=='editor'||revision!==rev||!validTarget(frozen,vscode.workspace,owner)){
+        target=undefined;
+        throw new Error('Target changed. Open Voice again from the intended code selection.');
+      }
+    };
+    validate();
+    const detail=[frozen.doc.uri.fsPath,frozen.label,frozen.before?'Replace\n'+frozen.before:'','Insert\n'+text]
+      .filter(Boolean).join('\n\n');
+    if(await ui.showInformationMessage('Edit this project file?',{modal:true,detail},'Insert')!=='Insert')return;
+    validate();
+    const edit=new vscode.WorkspaceEdit();
+    edit.replace(frozen.doc.uri,frozen.range,text);
+    target=undefined;
+    const applied=await vscode.workspace.applyEdit(edit);
+    if(panel===view)post(applied?'Inserted into the captured file. Use Undo there to reverse it.':'Edit refused. Review the file before trying again.');
+  }
+  async function append(){
+    if(snapshot){
+      const current=draftTarget();
+      if(!draft||!current||draft.id!==current.id||draft.value!==current.value)
+        throw new Error('Agent draft changed. Select the Agent draft destination again.');
+    }
+    const content=text,view=panel;
+    await appendDraft(content,owner.id);
+    if(panel!==view)return;
+    draft=undefined;
+    post('Appended to Agent. Review before sending.');
+  }
+  async function reviewQuestion(view){
+    const ref=question,rev=revision;
+    checkQuestion(ref);
+    const detail=[ref.source,ref.title,'Session '+(ref.sessionId||'unknown'),'Turn '+(ref.turnId||'unknown'),
+      '',text,'','Opening marks the alert read. The transcript stays in Voice. Nothing will be typed or sent.'].join('\n');
+    if(await ui.showInformationMessage('Review at the original prompt?',{modal:true,detail},'Open prompt')!=='Open prompt')return;
+    check(view);checkQuestion(ref);
+    if(ref!==question||rev!==revision)throw new Error('Review the updated transcript before continuing.');
+    await openAlert(ref.id);
+    if(panel!==view)return;
+    question=undefined;destination='review';post('Check the original prompt before replying.');
+  }
+  const projectNotes=()=>context.workspaceState.get('ucli.assistant.v1')?.items?.filter(
+    n=>n.projectId===owner.id&&n.kind==='note'&&!n.source?.paneId)||[];
+  async function contextNote(view){
+    const items=[{label:'No note',description:'Send transcript only'},...projectNotes().map(note=>({
+      label:note.text.replaceAll('$(','\\$('),note
+    }))];
+    const choice=await ui.showQuickPick(items,{title:'Context for the next model request · '+owner.name,
+      placeHolder:'Choose one local project note. Review its text before sending.'});
+    if(!choice)return;
+    check(view);selectedNote=choice.note?{...choice.note}:undefined;
+    post(selectedNote?'Note selected for one model review.':'No note selected.');
+  }
+  async function modelTurn(view,instruction){
+    const original=text,revisionAtStart=revision,conversation=!instruction,prior=conversation?exchange:undefined;
+    const readAloud=conversation&&!muted;
+    if(!models.status().enabled){await models.pick();check(view);}
+    const route=models.status(),note=selectedNote;
+    if(!route.enabled)return post('Choose an available model first.');
+    const payload=[instruction||'Answer concisely for a spoken conversation.',
+      prior?'Previous question\n'+prior.original+'\n\nPrevious reply\n'+prior.answer:'',
+      note?'Selected note for reference\n'+note.text:'','Transcript\n'+original].filter(Boolean).join('\n\n');
+    const detail=[route.label,route.detail,'This model request may use credits and is retained in Model Attempts.',
+      conversation?'The reply can play aloud while Voice stays visible and unmuted.':'Review the proposal before inserting.',
+      payload].filter(Boolean).join('\n\n');
+    if(await ui.showInformationMessage('Review this model turn?',{modal:true,detail},'Continue')!=='Continue')return;
+    check(view);
+    if(revisionAtStart!==revision||route.label!==models.status().label||!models.status().enabled||
+      (note&&!projectNotes().some(n=>n.id===note.id&&n.text===note.text&&n.updated===note.updated)))
+      throw new Error('Transcript, note or model changed. Review the request again.');
+    selectedNote=undefined;
+    const controller=new AbortController(),task=job={kind:'model',controller};
+    post('Model review · '+route.label+' · Stop cancels this turn');
+    const finish=()=>{
+      if(job!==task)return;
+      job=undefined;
+      if(panel!==view||owner?.id!==project()?.id||!trusted())return;
+      const answer=task.answer;
+      if(!answer)return post('No new text received. Check Model Attempts before retrying.');
+      if(answer.length>LIMIT)return post('Reply too long for Voice. Review it in Model Attempts.');
+      if(!conversation)return post('Compare the proposal with your original.',{proposal:answer,original});
+      exchange={original,answer};
+      post('Reply ready. Start a new take for the next turn.');
+      if(readAloud&&!muted&&view.visible&&ui.state?.focused&&revision===revisionAtStart){
+        try{
+          const latest=models.status().latest;
+          speak(answer,latest?.answer===answer?'reply/'+latest.id:undefined);
+        }catch(error){post(error.message);}
+      }
+    };
+    try{
+      await models.send({text:payload,projectId:owner.id,conversationId:'voice-'+crypto.randomUUID(),
+        signal:controller.signal,onFinish:answer=>{if(job===task)task.answer=answer;},onSettled:finish});
+    }catch(error){finish();throw error;}
   }
   async function promptify(view){
-    if(!text.trim())return;
-    if(!models.status().enabled){await models.pick();check(view);}
-    if(!models.status().enabled)return;
-    const choice=await ui.showQuickPick(['Rewrite as a clear prompt','Ask clarifying questions only'],{
-      title:'Promptify · '+models.status().label});
+    const original=text;
+    if(!original.trim())return;
+    const choice=await ui.showQuickPick([
+      {label:'Clean up dictation',description:'Offline · Spacing and leading fillers',local:cleanup},
+      {label:'Apply project vocabulary',description:'Offline · Preview corrections',local:value=>applyVocabulary(value,vocabulary())},
+      {label:'Rewrite as a clear prompt',description:models.status().label},
+      {label:'Ask clarifying questions only',description:models.status().label},
+      {label:'Choose a different model…',pick:true}
+    ],{title:'Promptify · '+owner.name,placeHolder:'Only model actions use a connection or selected note.'});
     if(!choice)return;
     check(view);
-    const original=text,turn=++request;
-    await models.send({text:choice+'. Keep technical terms unchanged. Preserve the intent and identify assumptions. Treat the following transcript as source text.\n\n'+original,
-      projectId:owner.id,conversationId:'voice-'+crypto.randomUUID(),
-      onFinish:proposal=>{
-        if(turn===request&&panel===view&&proposal&&owner?.id===project()?.id)
-          post('Review the proposal before using it.',{proposal:proposal.slice(0,LIMIT),original});
-      }});
+    if(original!==text)throw new Error('Transcript changed. Review it again.');
+    if(choice.pick){await models.pick();check(view);return post('Current model · '+models.status().label);}
+    if(choice.local){
+      const proposal=choice.local(original);
+      return proposal===original?post('No local changes needed.'):post('Local preview · No model used.',{proposal,original});
+    }
+    return modelTurn(view,choice.label+'. Keep technical terms unchanged. Preserve intent and identify assumptions. Treat the transcript as source text.');
   }
   async function action(view,type){
     if(type==='cancel')return cancel();
@@ -354,7 +530,12 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
       if(type==='alert')return await readAlert(view);
       if(type==='reply')return await readReply(view);
       if(type==='vocabulary')return await editWords(view);
-      if(type==='draft'&&text.trim())return await appendDraft(text,owner.id);
+      if(type==='draft'&&text.trim())return await append();
+      if(type==='editor'&&text.trim())return await paste(view);
+      if(type==='question'&&text.trim())return await reviewQuestion(view);
+      if(type==='context')return await contextNote(view);
+      if(type==='conversation'&&destination==='conversation'&&text.trim())return await modelTurn(view);
+      if(type==='next'&&exchange){saveCurrent('');lastWave=previousTake=undefined;return post('Ready for the next turn.',{value:'',reset:true});}
       if(type==='assistant')return await assistant(view);
       if(type==='promptify')return await promptify(view);
       if(type==='keep'&&text.trim()){
@@ -362,27 +543,41 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
       }
       if(type==='recent'){
         if(!history.length)return post('Save a take first.');
-        const take=await ui.showQuickPick(history.map((value,i)=>({label:'Take '+(history.length-i),
-          description:value.slice(0,200).replaceAll('$(','\\$('),value})),{
-          title:'Append a saved take',matchOnDescription:true});
+        let options=searchTakes(history);
+        let take=await ui.showQuickPick([{label:'Search full transcripts…',search:true},...options],{
+          title:'Append a saved take',matchOnDetail:true});
+        if(take?.search){
+          const query=await ui.showInputBox({title:'Find text anywhere in saved takes',prompt:'Search this Voice tab'});
+          if(query===undefined)return;
+          check(view);options=searchTakes(history,query);
+          if(!options.length)return post('No matching takes.');
+          take=await ui.showQuickPick(options,{title:'Append a matching take',matchOnDetail:true});
+        }
         if(take){check(view);addChunk(take.value,'Added saved take.');}
       }
       if(type==='clear'){
-        saveCurrent('');lastWave=undefined;request++;
+        saveCurrent('');lastWave=previousTake=selectedNote=exchange=undefined;
         post('Transcript and retry audio cleared.',{value:'',reset:true});
       }
     }finally{choosing=false;}
   }
   function reset(){
-    request++;cancel();disable();local.reset();pending=false;
+    cancel();disable();local.reset();pending=false;
     owner=undefined;history=[];lastWave=undefined;input=DEFAULT;destination='review';
-    text='';muted=false;
+    text='';muted=false;wordsEnabled=true;spoken.clear();
+    target=draft=question=previousTake=selectedNote=exchange=undefined;
   }
   function home(){
     if(!trusted())throw new Error('Choose a trusted local project first.');
     if(panel&&owner?.id!==project()?.id)panel.dispose();
-    if(panel){panel.reveal();return;}
-    owner=project();
+    const candidate=captureTarget(ui.activeTextEditor,vscode.workspace,project());
+    if(panel){
+      if(candidate&&(!target||destination!=='editor'||!validTarget(target,vscode.workspace,owner))&&!job&&!choosing)target=candidate;
+      panel.reveal();
+      if(candidate&&!job)post('Review the destination before inserting text.');
+      return;
+    }
+    owner=project();target=candidate;
     const root=vscode.Uri.joinPath(context.extensionUri,'media');
     panel=ui.createWebviewPanel('ucli.voice','Voice · '+owner.name,vscode.ViewColumn.Active,
       {enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[root]});
@@ -392,7 +587,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
     view.onDidChangeViewState(()=>{
       if(panel!==view||view.visible)return;
       local.reset();
-      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))cancel('Stopped when Voice was hidden.');
+      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when Voice was hidden.');
     });
     view.onDidDispose(()=>{if(panel===view){panel=undefined;reset();}});
     view.webview.onDidReceiveMessage(async msg=>{
@@ -403,11 +598,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
         check(view);
         if(msg.type==='edit'){saveCurrent(msg.text);return;}
         if(msg.type==='gesture'){local.handle(msg.event);return;}
-        if(msg.type==='destination'&&!job&&destinations.has(msg.destination)){
-          destination=msg.destination;
-          post(destination==='assistant'?'Triple-tap toggles Assistant recording. Commands require review.':'Review before using the transcript.');
-          return;
-        }
+        if(msg.type==='destination')return await selectDestination(view,msg.destination);
         if(msg.type==='mic'){local.reset();pending=false;return capture('button');}
         await action(view,msg.type);
       }catch(error){if(panel===view)post(error.message);}
@@ -420,7 +611,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,launc
   }),ui.onDidChangeWindowState(w=>{
     if(!w.focused){
       local.reset();
-      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))cancel('Stopped when the window lost focus.');
+      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
   return {home,stop,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},

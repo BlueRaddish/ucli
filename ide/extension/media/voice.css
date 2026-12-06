@@ -31,8 +31,13 @@
 .output{margin:12px 0 24px}
 .secondary{padding:16px 0;border-block:1px solid var(--vscode-panel-border)}
 #proposal{padding-block:8px 22px}
-#proposal h2{font-size:17px;font-weight:500;margin:0}
+#proposal h2,#exchange h2{font-size:17px;font-weight:500;margin:0}
 #proposal textarea{margin-bottom:12px}
+#target,#commands,#exchange .controls{font-size:12px;line-height:1.5;color:var(--vscode-descriptionForeground)}
+#target{margin:-3px 0 10px}
+#answer{white-space:pre-wrap;max-height:36vh;overflow:auto;line-height:1.6}
+#exchange{border-left:2px solid var(--vscode-focusBorder);padding:2px 12px;margin:0 0 20px}
+[data-stage=model] .status i{background:var(--vscode-charts-blue)}
 details{margin-top:18px;font-size:12px;line-height:1.6}
 summary{cursor:pointer}
 summary:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
