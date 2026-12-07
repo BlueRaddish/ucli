@@ -31,21 +31,23 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.6.0
+## Development preview · 0.7.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
 | Phase | Available for the combined pass | Still open |
 | --- | --- | --- |
 | 2 | Selected cly and native exports, transcript search, live terminal lookup, reviewed draft and output, event watch | Live validation of exact Codex resume, broader native adapters |
-| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Verified native replies and approvals, full attribution |
+| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Verified native replies and approvals, child process attribution |
 | 4 | Codex, Claude Code, Ollama and paid Anthropic API selectors, reviewed sends, history, Codex resume and stop | Actual account and provider verification, live sends and full CLI parity |
-| 5 | Project presets, effort and token choices, cached Codex quota comparison and reviewed account changes | Live quota validation, additional providers and fallback after limits |
+| 5 | Project presets, effort and token choices, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
 | 6 | Git worktrees, workflow map, parallel review terminals, evidence gates and retry | Native teams and unattended execution |
 | 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use click, fill and navigation | Wider tool support and review with signed-in test sites |
 | 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, Promptify and read-aloud | Hardware verification, realtime and phone microphones |
 | 9 | Local schedules, selectable sources and instructions, saved briefings, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
-| 10 | SSH terminals, port forwarding, file transfers, paired browser tabs, 24-hour local worker and development APK | Hosted execution, push notifications, release signing and physical device checks |
+| 10 | SSH terminals, port forwarding, file transfers, paired browser tabs, 24-hour local worker and separate offline and paired development APKs | Hosted execution, push notifications, release signing and physical device checks |
+
+**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
 
 ## 1. Find the agent that needs you
 
@@ -70,25 +72,25 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [x] **10 · Save a pane preset or a whole layout** (C08). Save “build and preview” or “two reviewers and a diff.” Keep each pane's directory and options attached to it when reordered. Reopening a layout must avoid duplicate jobs.
 - [x] **11 · Launch project commands** (C11). Offer named test, build, dev server and agent actions. Show the working directory and command before trusting project-supplied actions.
 - [x] **12 · Navigate without a mouse** (C12). Switch projects, cycle agents and browser tabs, jump to unread work and go back. Keep native shortcuts, terminal text selection and visible focus.
-- [ ] **13 · Observe external sessions safely.** Discover opted-in cly or native sessions with their owner, folder and last activity. Offer only verified actions and mark read-only sessions clearly.
-- [ ] **14 · Search across conversation history** (C23). Preview what will be indexed. Filter local prompts and supported native histories by project, agent, date or text. Open the matching transcript with its origin.
+- [x] **13 · Observe external sessions safely.** Discover opted-in cly or native sessions with their owner, folder and last activity. Offer only verified actions and mark read-only sessions clearly.
+- [x] **14 · Search across conversation history** (C23). Preview what will be indexed. Filter local prompts and supported native histories by project, agent, date or text. Open the matching transcript with its origin.
 - [ ] **15 · Resume an exact native conversation** (C10). Verify provider, account, folder and native session ID. Show what context carries over. If resume is unsupported, offer a reviewed handoff or a fresh session.
 - [x] **16 · Control the selected pane from scripts** (C06). Add a permission-checked input action, output snapshots and an event subscription to the local API. Require a specific live target and prevent replayed writes.
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.6.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
+**0.7.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
-- [ ] **17 · Ask “what needs me?”** Give a short local summary of waiting questions, blockers and finished work. Include the project, reason and next action. Status checks and monitoring cost no model calls.
-- [ ] **18 · Manage reminders alongside agents.** Create, edit and complete ordinary reminders. Snooze, dismiss or jump to an alert. Preserve deadlines and snoozes across restart.
+- [x] **17 · Ask “what needs me?”** Give a short local summary of waiting questions, blockers and finished work. Include the project, reason and next action. Status checks and monitoring cost no model calls.
+- [x] **18 · Manage reminders alongside agents.** Create, edit and complete ordinary reminders. Snooze, dismiss or jump to an alert. Preserve deadlines and snoozes across restart.
 - [ ] **19 · Bind replies to the selected alert.** Freeze the originating session and turn when the user starts answering. If a newer alert arrives or the old request expires, never redirect that answer.
 - [ ] **20 · Set quiet hours and delivery rules** (C19). Choose inbox, desktop notification, sound or log per event. Suppress repeats, allow interruption and show one catch-up summary when you return.
 - [ ] **21 · Review native permission requests** (C16). Show the agent, account, task, requested tool, arguments and scope. Approve or deny once through a verified native channel. Fall back to the original prompt where needed.
-- [ ] **22 · See active work on a map.** Group projects, agents, blocked steps and results. Let the assistant guide you to an item with “take me there.” Provide the same actions in a compact list.
-- [ ] **23 · Find what is slowing the PC** (C18). Attribute CPU, memory and processes to projects, agents and browser panes where possible. Show unattributed usage separately and jump to the owner.
-- [ ] **24 · Keep watch when the editor closes.** Offer an optional local background service with visible ownership, start, stop and reconnect controls. Explain exactly which sessions and reminders will continue.
+- [x] **22 · See active work on a map.** Group projects, agents, blocked steps and results. Let the assistant guide you to an item with “take me there.” Provide the same actions in a compact list.
+- [x] **23 · Find what is slowing the PC** (C18). Attribute CPU, memory and processes to projects, agents and browser panes where possible. Show unattributed usage separately and jump to the owner.
+- [x] **24 · Keep watch when the editor closes.** Offer an optional local background service with visible ownership, start, stop and reconnect controls. Explain exactly which sessions and reminders will continue.
 
 **Try it** — Snooze one alert, answer a second while a third arrives, then reopen during quiet hours. Verify each action reached only its original target and routine monitoring used zero inference calls.
 
@@ -122,20 +124,20 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 6. Coordinate parallel work
 
-- [ ] **43 · Give parallel edits separate Git worktrees** (C13). Name the branch and base for each task. Review changes before merging and protect dirty worktrees during cleanup.
+- [x] **43 · Give parallel edits separate Git worktrees** (C13). Name the branch and base for each task. Review changes before merging and protect dirty worktrees during cleanup.
 - [ ] **44 · Show native agent teams as panes** (C24). Start with a supported team integration. Identify each member, assigned task, current state and requests for attention. Keep the native coordinator in control.
 - [ ] **45 · Define a reusable workflow.** Use Input → Agent → Tools → Result → Delivery. Name reusable inputs, expected outputs, permitted tools, account constraints and destinations.
 - [ ] **46 · Edit the workflow visually.** Connect named outputs to downstream inputs, inspect the same plan as a list and catch missing inputs, incompatible tools or cycles before execution.
-- [ ] **47 · Run dependent tasks.** Launch independent steps in parallel up to a chosen limit. Keep blocked steps waiting for their prerequisites and persist progress if the editor closes.
-- [ ] **48 · Hand work to a different agent.** Pass selected files, patches, decisions and remaining questions to a reviewer or implementer. Preview exactly what crosses provider or account boundaries.
-- [ ] **49 · Verify results per task.** Attach a test, artifact check or review requirement. Show evidence, failures and skipped checks. A finished agent turn alone cannot satisfy the requirement.
-- [ ] **50 · Recover a partially completed workflow.** Pause, edit future steps and retry the failed branch within its budget. Reuse valid outputs and avoid repeating a completed delivery.
+- [x] **47 · Run dependent tasks.** Launch independent steps in parallel up to a chosen limit. Keep blocked steps waiting for their prerequisites and persist progress if the editor closes.
+- [x] **48 · Hand work to a different agent.** Pass selected files, patches, decisions and remaining questions to a reviewer or implementer. Preview exactly what crosses provider or account boundaries.
+- [x] **49 · Verify results per task.** Attach a test, artifact check or review requirement. Show evidence, failures and skipped checks. A finished agent turn alone cannot satisfy the requirement.
+- [x] **50 · Recover a partially completed workflow.** Pause, edit future steps and retry the failed branch within its budget. Reuse valid outputs and avoid repeating a completed delivery.
 
 **Try it** — Run two edits in parallel, feed both diffs to a reviewer and force one check to fail. Fix that branch and resume without repeating the good edit or sending the result twice.
 
 ## 7. Work with web pages and desktop tools
 
-**0.6.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.7.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
@@ -148,7 +150,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 8. Dictate and talk to the assistant
 
-- [ ] **57 · Dictate locally.** Transcribe to an editable draft or plain text with no unsolicited rewrite. Keep audio local by default and provide a whole-recording fallback for interrupted streaming.
+- [x] **57 · Dictate locally.** Transcribe to an editable draft or plain text with no unsolicited rewrite. Keep audio local by default and provide a whole-recording fallback for interrupted streaming.
 - [ ] **58 · Restore Murmur's gestures.** Hold to record, double-tap for continuous recording and triple-tap to open the voice window. When assistant input is explicitly enabled, triple-tap toggles assistant capture instead.
 - [ ] **59 · Protect ordinary shortcuts.** Keep the 300 ms capture delay, cancel when the chord becomes another shortcut and blend indicator colors over 240 ms. Show when the microphone is actually listening.
 - [ ] **60 · Choose the destination before capture.** Distinguish transcript, paste, Agent draft and assistant command. Bind spoken replies to the original alert and keep assistant commands out of the foreground app.
@@ -163,9 +165,9 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 9. Manage memory and recurring work
 
-- [ ] **67 · Give everyday work a home.** Show AI tasks, personal checklists, upcoming schedules and recent notes together, filterable by project. Keep the code editor one action away.
+- [x] **67 · Give everyday work a home.** Show AI tasks, personal checklists, upcoming schedules and recent notes together, filterable by project. Keep the code editor one action away.
 - [ ] **68 · Browse the second brain.** Search project notes, session memories, digests and linked PARA material. Open the original source and preview selected excerpts before attaching them to a prompt.
-- [ ] **69 · Turn decisions into checklist items.** Capture an action from a note or run, retain its source and due date, and support completion, undo and recovery of an interrupted edit.
+- [x] **69 · Turn decisions into checklist items.** Capture an action from a note or run, retain its source and due date, and support completion, undo and recovery of an interrupted edit.
 - [ ] **70 · Publish memory once.** Preview proposed updates, deduplicate by source and use the canonical write path. Read back the result, flag missing coverage and recover partial failures without duplicate entries.
 - [ ] **71 · Inspect a scheduled job.** Show its full prompt, inputs, model, execution host, time zone, next occurrence, last result and run logs. Explain missing connections and offer targeted repair.
 - [ ] **72 · Edit and run schedules.** Change timing, prompt or provider. Pause, resume or run now, and verify the saved configuration. Prevent two schedulers from claiming the same occurrence.
@@ -179,7 +181,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [ ] **75 · Open an SSH workspace** (C20). Keep remote files, terminal and agent activity under one identity. Show the host and connection state. Reconnect without starting a replacement job.
 - [ ] **76 · Preview a remote development server** (C21). Map a selected remote port to a workspace browser pane. Display where traffic goes and remove the private tunnel when it is no longer needed.
 - [ ] **77 · Link and revoke devices.** Offer optional GitHub identity for device management and settings sync. Keep provider sign-in, subscription eligibility and cloud execution consent separate.
-- [ ] **78 · Move selected work across devices.** Transfer versioned context, patches and artifacts with a preview. Detect conflicting edits and preserve both versions until resolved.
+- [x] **78 · Move selected work across devices.** Transfer versioned context, patches and artifacts with a preview. Detect conflicting edits and preserve both versions until resolved.
 - [ ] **79 · Run an agent while the PC is off** (C22). Give a remote worker its own authorized workspace, execution credentials, logs and durable results. Reconnect to that run and report worker loss honestly.
 - [ ] **80 · Run schedules independently of the desktop.** Let an eligible remote worker claim a scheduled occurrence while personal devices are offline. Show cost limits, missed runs and delivery receipts.
 - [ ] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.

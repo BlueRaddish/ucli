@@ -148,12 +148,13 @@ previous local receipt files. The watch expires after 24 hours.
 ## Inspect computer usage
 
 **Computer usage** takes one sample on demand. It shows system CPU and memory.
-In trusted Windows projects the picker can also sample up to 64 live UCLI
-shell processes by PID using hidden Windows PowerShell with profiles disabled.
-Select a row to return to the matching terminal. Shell CPU is normalized to
-system capacity. The memory figure is its working set. Browser processes,
-child processes and unowned tools remain unattributed. A missing measurement
-does not imply an idle process.
+In trusted Windows projects the picker samples up to 64 UCLI terminals and
+includes isolated browsers, with a limit of 96 direct process IDs. It uses
+hidden Windows PowerShell with profiles disabled. Select a row to return to
+the live terminal or isolated browser. CPU is normalized to system capacity.
+Memory is the working set. The estimated unassigned CPU includes native tabs,
+child processes and unowned tools. Shared memory prevents an exact RAM split.
+A missing measurement does not imply an idle process.
 
 ## Combined verification pass
 

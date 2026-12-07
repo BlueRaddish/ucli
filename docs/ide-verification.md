@@ -1,5 +1,29 @@
 # IDE verification
 
+## Windows development preview 0.7.0
+
+December 19–20, 2026. Run from the repository root on a prepared Windows host. The speech option generates a short local WAV using the installed Windows synthesizer. The editor passes it through the offline recognizer without using the microphone or playing audio.
+
+```powershell
+node --test --test-concurrency=1 ide/tests/*.test.js
+node ide/tests/check_sftp.js
+$env:UCLI_CHECK_SPEECH='1'
+python tools/ide.py build
+python tools/ide.py check
+python companion/check_handoff.py
+python companion/check_devices.py
+python companion/build_android.py --debug
+python companion/check_android.py
+python companion/build_android.py --paired --debug
+python companion/check_android.py --paired
+```
+
+The Node suite passed 160 tests with no skips. The Windows editor passed 120 checks with unchanged source at `.build/ide/qa-20261219T235857/receipt.json`. It preserved clipboard and foreground focus. This run covered saved SSH destinations without connecting, selected session history, the work map and compact view, workflow evidence and retry, generated speech and accepting and reverting a local Promptify rewrite. Git for Windows' SFTP server accepted a 128 KiB text file and the reader rejected oversized, binary and missing files over local pipes.
+
+Chromium verified offline file handoffs and a separate live loopback dashboard including reply retry, target identity, scheduling, narrow layouts and revocation. Separate Android API 35 emulator runs verified development signatures at install and two cold launches for each package. The paired build also agreed on the approval characters, synced a result and read state, and cleared the board after revocation. The first paired run stopped at an Android keyboard diagnostic. The test now uses a virtual hardware keyboard with optional diagnostics. Android compilation still warns about deprecated APIs.
+
+Live subscriptions, paid APIs, native interruption and resume, a real SSH host, global capture, physical audio and phones, OS notification delivery, hosting and release distribution remain unverified. Local protocol simulations exercise failure handling only. Inspect the [roadmap](ide-roadmap.md) for outstanding product work.
+
 ## Windows development preview 0.6.0
 
 December 19, 2026. Run these separately in the prepared checkout.
