@@ -586,7 +586,7 @@ def main():
             raise RuntimeError('Quick input did not close')
         for tool,title in [('tools','UCLI tools'),('assistant','What needs me?'),('notes','Local notes'),
                            ('schedules','Schedules'),('reminders','Reminders'),('externalSessions','External Sessions'),
-                           ('devices','Devices ·'),('connections','Model connections'),('browser','Isolated browser')]:
+                           ('transfer','Transfer context'),('devices','Devices ·'),('connections','Model connections'),('browser','Isolated browser')]:
             action('tool',name=tool)
             picker(title)
             close_picker()
@@ -601,6 +601,21 @@ def main():
             time.sleep(.35)
         def quick_text():
             return native.locator('.quick-input-widget').inner_text()
+        action('tool',name='remote')
+        enter('Remote connections','Open SSH workspace')
+        enter('OpenSSH destination','example.invalid')
+        picker('example.invalid ·')
+        check(all(choice in quick_text() for choice in ['Read file or agent log','Forward a port','Open agent terminal']),
+              'A direct SSH workspace groups agent, preview and file actions before connecting')
+        enter('example.invalid ·','Remember workspace')
+        native.locator('.monaco-dialog-box').wait_for()
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Remember").click()')
+        time.sleep(.4)
+        action('tool',name='remote')
+        picker('Remote connections')
+        check('example.invalid' in quick_text() and 'Saved workspace' in quick_text(),
+              'A saved SSH destination reopens without starting a connection')
+        close_picker()
         action('historyFixture')
         enter('External Sessions','Review active session')
         dialog=native.locator('.monaco-dialog-box')
@@ -735,6 +750,18 @@ def main():
             time.sleep(.3)
             check('Recent takes (1)' in voice.locator('body').inner_text() and action('state')['draft']=='Unsent follow-up survives restart',
                   'Saving a voice take keeps the unsent Agent draft intact')
+            transcript.fill('Um,  name')
+            voice.locator('#promptify').click()
+            enter('Promptify','Clean up dictation')
+            proposal=voice.locator('#proposal textarea')
+            proposal.wait_for()
+            check(proposal.input_value()=='name' and transcript.input_value()=='Um,  name',
+                  'Offline Promptify compares original and revised text before replacing anything')
+            voice.locator('#accept').click()
+            check(transcript.input_value()=='name','Applying the reviewed rewrite updates the transcript')
+            voice.locator('#accept').click()
+            check(transcript.input_value()=='Um,  name' and action('state')['draft']=='Unsent follow-up survives restart',
+                  'Revert restores the original and leaves the Agent draft intact')
         page.screenshot(path=str(PROOF/'voice.png'))
         action('tool',name='chat')
         action('done')

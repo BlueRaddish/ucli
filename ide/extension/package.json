@@ -27,6 +27,7 @@
       {"command":"ucli.quiet","title":"UCLI: Quiet Hours and Delivery","icon":"$(bell-slash)"},
       {"command":"ucli.notes","title":"UCLI: Notes and Markdown Search","icon":"$(notebook)"},
       {"command":"ucli.schedules","title":"UCLI: Schedules and Briefings","icon":"$(calendar)"},
+      {"command":"ucli.planModel","title":"UCLI: Plan Model and Effort","icon":"$(lightbulb)"},
       {"command":"ucli.model","title":"UCLI: Choose Model and Preset","icon":"$(sparkle)"},
       {"command":"ucli.connections","title":"UCLI: Model Connections","icon":"$(plug)"},
       {"command":"ucli.nativeConnections","title":"UCLI: Native Agent Availability","icon":"$(terminal)"},

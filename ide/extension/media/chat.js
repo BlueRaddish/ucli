@@ -37,7 +37,7 @@ function buildChat(){
   textarea.addEventListener('input',()=>storeDraft(textarea.value));
   textarea.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
   const choices=el('div','choices'),model=action('Choose model…','model','model-choice');
-  model.id='model';choices.append(model,action('Attempts','attempts'));
+  model.id='model';choices.append(model,action('Plan','planModel'),action('Attempts','attempts'));
   const request=el('button','primary','Review & send…');request.id='request';request.disabled=true;
   request.addEventListener('click',()=>{
     if(!state?.model?.enabled||!textarea.value.trim())return;
@@ -87,7 +87,7 @@ function render(next){
     request.dataset.id=run.id;request.open=expanded.has(run.id);
     request.append(el('summary','','Request · '+run.prompt.slice(0,72)),prose(run.prompt));
     const meta=el('div','reply-meta');
-    meta.append(el('span','role',run.model),el('span','state',run.state));
+    meta.append(el('span','role',run.model),el('span','state',run.state),eventAction('Review','attempt',run.id));
     block.append(request,meta);
     if(run.answer)block.append(prose(run.answer));
     thread.append(block);

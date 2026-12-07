@@ -242,7 +242,8 @@ async function activate(context){
             await models.send({text:message.input,projectId,conversationId:current(b)?.id||b.scratchID});
             break;
           }
-          case 'model':case 'attempts':case 'stopModel':case 'tools':case 'voice':case 'history':
+          case 'attempt':await models.attempt(message.id);break;
+          case 'model':case 'planModel':case 'attempts':case 'stopModel':case 'tools':case 'voice':case 'history':
             await vscode.commands.executeCommand('ucli.'+message.type);break;
           case 'new':await newChat();break;
           case 'inspect':await inspect();break;
@@ -528,7 +529,7 @@ async function activate(context){
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
   assistant=createAssistant(context,{project,projects,activity,snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
-  const voice=createVoice(context,{project,projects,appendDraft,models,activity});
+  const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
   const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot});
   const publish=createPublish(context,{project});
@@ -537,7 +538,7 @@ async function activate(context){
   const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id)});
   async function tools(){
     const rows=[];
-    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
       rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
       for(const id of ids){
         const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
@@ -566,6 +567,7 @@ async function activate(context){
     'ucli.publishNote':publish,
     'ucli.schedules':()=>assistant.schedules(),
     'ucli.model':()=>models.pick(),
+    'ucli.planModel':()=>models.plan(),
     'ucli.connections':()=>models.connections(),
     'ucli.nativeConnections':()=>nativeConnections(),
     'ucli.attempts':()=>models.attempts(),

@@ -333,7 +333,7 @@ async function run(){
       }else if(action.command==='speechFixture'){
         await api.importSpeech(vscode.Uri.file(path.join(proof,'qa.wav')));
       }else if(action.command==='tool'){
-        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat'].includes(action.name));
+        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat','remote','transfer'].includes(action.name));
         void vscode.commands.executeCommand('ucli.'+action.name);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
