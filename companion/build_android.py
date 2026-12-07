@@ -1,4 +1,4 @@
-"""Compile the offline companion with a local JDK and Android SDK. Optional local development signature."""
+"""Compile the offline or paired companion with a local JDK and Android SDK. Optional local development signature."""
 from pathlib import Path
 import argparse
 import os
@@ -21,7 +21,8 @@ def run(*args):
     result.check_returncode()
 
 
-def build(debug=False):
+def build(debug=False, paired=False):
+    stem = 'ucli-companion-paired' if paired else 'ucli-companion'
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         work = Path(temp)
@@ -29,8 +30,16 @@ def build(debug=False):
         for folder in (classes, assets, dex):
             folder.mkdir()
         (assets / 'index.html').write_bytes((ROOT / 'index.html').read_bytes())
+        sources = [ROOT / 'android' / 'HandoffActivity.java']
+        if paired:
+            sources.append(ROOT / 'android' / 'DevicesActivity.java')
+            run('node', '-e', """
+                const fs=require('fs'),page=require(process.argv[1]),dir=process.argv[2];
+                for(const [file,content] of [['devices.html',page.html],['mobile.js',page.script],['mobile.css',page.style]])
+                    fs.writeFileSync(dir+'/'+file,content);
+            """, ROOT.parent / 'ide/extension/devices-page.js', assets)
         run('javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-bootclasspath',
-            str(TOOLS / 'core-lambda-stubs.jar') + os.pathsep + str(ANDROID), '-d', classes, ROOT / 'android' / 'HandoffActivity.java')
+            str(TOOLS / 'core-lambda-stubs.jar') + os.pathsep + str(ANDROID), '-d', classes, *sources)
         jar = work / 'compiled.jar'
         with zipfile.ZipFile(jar, 'w') as bundle:
             for file in classes.rglob('*.class'):
@@ -39,13 +48,31 @@ def build(debug=False):
             '--min-api', '26', '--lib', ANDROID, '--output', dex, jar)
         base = work / 'base.apk'
         manifest = ROOT / 'android' / 'AndroidManifest.xml'
-        if debug:
-            xml = manifest.read_text(encoding='utf8').replace('companion" android:versionCode',
-                'companion.dev" android:versionCode').replace('".HandoffActivity"',
-                '"dev.blueraddish.ucli.companion.HandoffActivity"').replace('"UCLI Handoff"', '"UCLI Handoff Dev"')
+        resources = []
+        if paired or debug:
+            package = 'dev.blueraddish.ucli.companion'
+            identity = package + ('.paired' if paired else '') + ('.dev' if debug else '')
+            label = ('UCLI Devices' if paired else 'UCLI Handoff') + (' Dev' if debug else '')
+            xml = manifest.read_text(encoding='utf8').replace('package="' + package + '"',
+                'package="' + identity + '"').replace('"UCLI Handoff"', '"' + label + '"')
+            activity = 'DevicesActivity' if paired else 'HandoffActivity'
+            xml = xml.replace('".HandoffActivity"', '"' + package + '.' + activity + '"')
+            if paired:
+                xml = xml.replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/>\n'
+                    '    <application android:networkSecurityConfig="@xml/local_only" ')
+                xml = xml.replace('</application>', '<activity android:name="' + package +
+                    '.HandoffActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>\n    </application>')
+                folder = work / 'res' / 'xml'
+                folder.mkdir(parents=True)
+                (folder / 'local_only.xml').write_text(
+                    '<network-security-config><base-config cleartextTrafficPermitted="false"/>'
+                    '<domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain>'
+                    '</domain-config></network-security-config>', encoding='utf8')
+                resources = [work / 'resources.zip']
+                run(TOOLS / ('aapt2' + EXE), 'compile', '--dir', folder.parent, '-o', *resources)
             manifest = work / 'AndroidManifest.xml'
             manifest.write_text(xml, encoding='utf8')
-        run(TOOLS / ('aapt2' + EXE), 'link', '-I', ANDROID, '-A', assets, '--manifest', manifest, '-o', base)
+        run(TOOLS / ('aapt2' + EXE), 'link', '-I', ANDROID, '-A', assets, '--manifest', manifest, '-o', base, *resources)
         with zipfile.ZipFile(base, 'a') as package:
             package.write(dex / 'classes.dex', 'classes.dex')
         aligned = work / 'aligned.apk'
@@ -63,11 +90,11 @@ def build(debug=False):
             run('java', '-jar', signer, 'sign', '--ks', key, '--ks-key-alias', 'ucli-dev',
                 '--ks-pass', 'pass:android', '--out', signed, aligned)
             run('java', '-jar', signer, 'verify', '--verbose', signed)
-            destination = OUT / 'ucli-companion-dev.apk'
+            destination = OUT / (stem + '-dev.apk')
             signed.replace(destination)
             print('Development APK:', destination)
             return
-        destination = OUT / 'ucli-companion-unsigned.apk'
+        destination = OUT / (stem + '-unsigned.apk')
         aligned.replace(destination)
         print('Unsigned APK:', destination)
 
@@ -75,4 +102,6 @@ def build(debug=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--debug', action='store_true', help='Build the separate local dev package with a development key')
-    build(parser.parse_args().debug)
+    parser.add_argument('--paired', action='store_true', help='Enable the local Devices inbox in a separate APK')
+    args = parser.parse_args()
+    build(args.debug, args.paired)

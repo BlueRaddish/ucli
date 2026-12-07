@@ -2,6 +2,15 @@
 
 This offline companion lets you take a single editable draft from UCLI to another device and bring a reply or revision back. The standalone page is [index.html](index.html). It needs a modern browser with local file selection, downloads and Web Crypto random values. No server, account or network request is required.
 
+## UCLI Devices for Android
+
+The optional Devices APK opens a local port form. **Connect** opens the project inbox and **Open handoff file** goes to the separate offline reader. Closing the connection discards the in-memory session. Use the desktop Devices command to revoke an old session.
+
+1. Run `python companion/build_android.py --paired --debug`. Install the separate `ucli-companion-paired-dev.apk` only on a trusted test device. For an update, install a later build signed with the same key. Release signing remains separate.
+2. In UCLI, start Devices for the selected project. Forward its exact port over your own trusted private connection to the same port on the phone's loopback interface. For an already authorized development device, use `adb -s SERIAL reverse tcp:PORT tcp:PORT` with the actual serial and port. The listener stays local. Use only a trusted forward.
+3. Enter that port, request a code in the editor and check the displayed characters on both ends before approving. Keep the app open while syncing. Only the paired build requests Internet access. It loads the bundled dashboard and uses the selected loopback port for the device API. It has no native file bridge in this view.
+4. Disconnect the tab, revoke the device in the editor and remove the forward with `adb -s SERIAL reverse --remove tcp:PORT` when done. Reopen and pair again if the session was lost. Background notifications and physical-device testing are pending.
+
 ## Round trip
 
 1. Export a handoff from the IDE. Transfer the JSON file by a method you trust and open the local page in a browser on the destination device.
@@ -22,4 +31,4 @@ python companion/build_android.py
 
 The default output is `.build/companion/ucli-companion-unsigned.apk`. For local testing, use `python companion/build_android.py --debug` to build and verify `.build/companion/ucli-companion-dev.apk`. This uses the separate `dev.blueraddish.ucli.companion.dev` identity and a local development key in the ignored build directory. The debug key has a public development password. Keep it private and never use it for a release. Removing that key changes the signature on the next build. The script uses local tools only. The Android manifest requests no permissions. The activity bundles the same page, disables WebView network and file access, rejects navigation and uses system document pickers for each open and save. Choose a local provider. The app requests local files but cannot control how a provider stores them.
 
-The manifest targets API 36 with a minimum of 26. The page needs a current Android System WebView. Android device behavior, installation, system picker cancellation, interrupted saves, desktop browser downloads, themes and narrow touch layouts await the combined manual test pass. Device pairing, push notifications, cloud jobs, authentication, durable sync and signed releases remain outside this companion.
+The manifest targets API 36 with a minimum of 26. The page needs a current Android System WebView. Run `python companion/check_android.py` or `python companion/check_android.py --paired` on a Windows host with a local API 35 Google APIs x86_64 system image, SDK emulator and command line tools. Each creates a disposable, headless emulator, verifies its identity before installing the selected development package and checks two cold starts. The paired test also starts the local service, forwards its port only to that emulator and verifies approval, sync, read state and revocation. Physical hardware, notification delivery, system picker cancellation and interrupted file saves still need testing.
