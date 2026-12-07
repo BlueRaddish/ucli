@@ -4,6 +4,7 @@ const fs=require('node:fs/promises');
 const {createHash}=require('node:crypto');
 const {patchChoices}=require('./workflowTrees');
 const {latest,item}=require('./workflowCore');
+const {spec,describeInputs,problems,types}=require('./workflowPorts');
 const limit=32*1024;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 function safeText(text){
@@ -74,8 +75,13 @@ function createHandoff({vscode,ensure,appendDraft,draft,conversation,imported,as
     const destination=conversation(),before=draft();
     const parts=['Project · '+p.name];
     if(s){
+      const config=spec(s);
+      if(s.kind!=='handoff'||problems(plan,s).length)throw new Error('Review the handoff tools and input types.');
+      if(config.conversation&&destination!==config.conversation)throw new Error('Open the pinned Agent conversation before preparing this delivery.');
       parts.push('Workflow · '+plan.name,'Task · '+s.name,'Verification · '+s.check);
+      if(s.spec)parts.push('Expected output · '+config.output.name+' · '+types[config.output.type],...describeInputs(plan,s));
       for(const id of s.after){
+        if(config.inputs.some(i=>i.from===id))continue;
         const dep=item(plan,id);
         parts.push(dep.name+' · '+latest(dep).proof);
       }
@@ -90,15 +96,17 @@ function createHandoff({vscode,ensure,appendDraft,draft,conversation,imported,as
       {label:'Committed worktree patches…',id:'patches',detail:'Select one or more linked checkouts. Uncommitted edits are excluded.'},
       {label:'Decision or open question…',id:'note',detail:'Add a short note for the next reviewer'}
     ];
-    if(editor&&!editor.selection.isEmpty&&editor.document.uri.scheme==='file'&&
+    if((!s||spec(s).tools.includes('selection'))&&editor&&!editor.selection.isEmpty&&editor.document.uri.scheme==='file'&&
        vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath===p.path)
       sources.unshift({label:'Current selection',id:'selection',detail:vscode.workspace.asRelativePath(editor.document.uri,false),
         text:editor.document.getText(editor.selection)});
-    const chosen=await ui.showQuickPick(sources,{canPickMany:true,title:'Handoff scope',
-      placeHolder:'Select additions or press Enter for instructions only'});
+    const permitted=s?sources.filter(option=>spec(s).tools.includes(option.id)):sources;
+    const chosen=permitted.length?await ui.showQuickPick(permitted,{canPickMany:true,title:'Handoff scope',
+      placeHolder:'Select additions or press Enter for instructions only'}):[];
     if(!chosen)return false;
     for(const source of chosen){
       ensure(p);
+      if(!permitted.some(option=>option.id===source.id))throw new Error('This addition is not permitted by the workflow.');
       if(source.id==='selection')parts.push(source.detail+'\n'+source.text);
       if(source.id==='note'){
         const note=await ask('Decision or open question','What does the recipient need to know?','',1000);

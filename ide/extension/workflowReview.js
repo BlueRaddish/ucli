@@ -7,6 +7,7 @@ const path=require('node:path');
 const {promisify}=require('node:util');
 const run=promisify(require('node:child_process').execFile);
 const {reviewLaunchers:names}=require('./workflowCore');
+const {describeInputs,problems,spec,types}=require('./workflowPorts');
 const clean=text=>text.replaceAll('$(','\\$(');
 const same=(a,b)=>path.relative(a,b)==='';
 async function inspectFolder(p){
@@ -57,6 +58,8 @@ function reviews({ui,workspace,env,location,projects,ensure,recordTerminal,conte
   }
   async function prepare(p,plan,step){
     check(p,p);
+    if(step.kind!=='native'||problems(plan,step).length)throw new Error('This step does not permit a native review.');
+    const inputs=describeInputs(plan,step);
     const source=await inspect(p);
     const options=[{label:'Current project',description:source.head?.slice(0,10),detail:source.real,owner:p,folder:source}];
     if(source.repo)for(const candidate of projects.list()){
@@ -87,7 +90,8 @@ function reviews({ui,workspace,env,location,projects,ensure,recordTerminal,conte
     }
     const paneId=randomUUID();
     const label=step.name.slice(0,60)+' · '+names[provider]+' · '+paneId.slice(0,8);
-    const detail=['Local workflow · '+plan.name,'Review · '+step.name,step.check,'Plan owner · '+source.real,
+    const detail=['Local workflow · '+plan.name,'Review · '+step.name,step.check,...inputs,
+      'Expected output · '+spec(step).output.name+' · '+types[spec(step).output.type],'Plan owner · '+source.real,
       'Terminal folder · '+folder.real,folder.head?'Git HEAD · '+folder.head:'No Git identity established',
       selected?.path||'Default terminal profile',
       'The launcher can use its own credentials, configuration and tools. This is not a sandbox. Check permissions before submitting work. UCLI sends no prompt.'].join('\n\n');

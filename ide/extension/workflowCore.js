@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
+const ports=require('./workflowPorts');
 const kinds={manual:'Manual check',command:'Project command',handoff:'Agent draft',native:'Review terminal'};
 const reviewLaunchers={codex:'Codex',claude:'Claude Code',agy:'Antigravity',shell:'Manual project shell'};
 const MAX_STEPS=40, MAX_PLANS=24, MAX_TRIES=5;
@@ -44,6 +45,7 @@ function validate(data,p){
     }
     layers(plan);
     for(const s of plan.steps){
+      ports.validateSpec(s);
       const a=latest(s);
       if(a?.state==='verified'&&(!a.proof?.trim()||s.after.some(id=>latest(item(plan,id))?.state!=='verified')))
         throw new Error('A verified step is missing required evidence.');
@@ -90,15 +92,19 @@ function patchTemplate(){
 }
 function copySteps(plan){
   const ids=new Map(plan.steps.map(s=>[s.id,randomUUID()]));
-  return plan.steps.map(s=>({...s,id:ids.get(s.id),after:s.after.map(id=>ids.get(id)),attempts:[]}));
+  return plan.steps.map(s=>({...s,id:ids.get(s.id),after:s.after.map(id=>ids.get(id)),attempts:[],
+    ...(s.spec?{spec:ports.copySpec(s,ids)}:{})}));
 }
-function recordEvidence(plan,s,success,proof){
+function recordEvidence(plan,s,success,proof,fileEvidence=false){
   if(![true,false,'skipped'].includes(success))throw new Error('Choose a verified, failed or skipped result.');
   const a=latest(s);
   if(item(plan,s.id)!==s||a?.state!=='review'||s.after.some(id=>latest(item(plan,id))?.state!=='verified'))
     throw new Error('Check prerequisite evidence and the current attempt first.');
   if(typeof proof!=='string'||!proof.trim()||proof.length>800||/[\p{Cc}\p{Cf}]/u.test(proof))
     throw new Error('Use 1–800 visible characters for evidence.');
+  const output=ports.spec(s).output;
+  if(success===true&&(output.type==='artifact'&&!fileEvidence||!ports.typed(output.type,proof.trim())))
+    throw new Error('Expected '+ports.types[output.type]+' for '+output.name+'.');
   a.state=success==='skipped'?'skipped':success?'verified':'failed';a.proof=proof.trim();
 }
 function reconcile(data,events,live=()=>true,imported=()=>false){

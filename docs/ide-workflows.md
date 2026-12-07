@@ -10,6 +10,22 @@ The goal is to split a change into independent tasks, see what is blocked, then 
 4. An Agent draft shows the task and prerequisite evidence for review. Optionally include files, patches, a selection or a question. Review the full text before appending it. Choose the destination model and send separately in Agent.
 5. Inspect the result, then **Record evidence** or **Mark failed**. Evidence is your own verification note. Use a commit ID, test receipt or artifact path. A successful shell exit alone cannot satisfy a step. Only verified outputs unblock dependents.
 
+## Build and reuse a delivery plan
+
+Choose **Delivery plan** to try a short run. Use **Set brief** on the first step. Record the agreed scope as evidence after starting the check. The second step receives that scope under the name **approvedScope**. Its verified findings become the **summary** input for the final Agent draft. Review the exact addition and destination. The final step still needs evidence after you approve the append.
+
+- **Add input** defines a required value for this run. Use **Set** to supply text, a whole number or a full Git commit ID. Values stay in local workspace storage. Keep credentials out of these fields.
+- **Edit output** names the result and specifies the evidence type. Text accepts one line of up to 800 characters. Whole numbers must be safe integers. Git commit IDs require 40 or 64 hexadecimal digits. That check verifies format only. A file receipt requires **Verify file** and passes the reviewed receipt downstream, without file contents.
+- **Connect output** highlights eligible destination cards. Choose one and name the downstream input. The new binding inherits the source type and adds a prerequisite. Both map and list show the same named links. Press Escape to cancel. **Disconnect** removes an automatically created dependency only when its last binding is removed. Dependencies chosen separately in **Edit step** remain.
+- **Tools and account** selects a policy for each step. Local review and drafts allow manual checks and local draft preparation. Commands and terminals require owner review. Pin a native launcher with **Edit step**. An external CLI retains its own account, permissions and tools. UCLI cannot verify the account or enforce a sandbox there.
+- For an Agent draft, pick permitted additions or leave the selection empty for instructions and evidence only. Choose the current draft at delivery or pin a saved conversation. A pinned destination must be open at delivery. Changing the draft or destination during review cancels the append.
+
+**Check plan** validates required values, named connections, type compatibility, account policy, tools and saved command revisions. The same checks run before starting work. Circular connections are rejected during editing. Downstream inputs can wait for verified upstream results. A changed producer type requires reconnecting its affected inputs. Run-time checks still verify the live project, destination and launch approvals.
+
+Connected values are review text. The command preview shows them separately and keeps the saved shell command unchanged. Native terminal previews include the expected output and inputs. UCLI never types the assignment into a terminal. Agent draft additions remain subject to the handoff size limit and explicit confirmation.
+
+**Copy as new run** preserves settings, allowed tools, pinned destinations and named connections. It creates fresh step IDs and clears attempts, evidence and manually supplied run values. Existing plans without typed fields keep their original assignments and prerequisites. Each step supports one named output and up to 16 inputs.
+
 ## Review a pair of patches
 
 1. Choose **Worktrees** and create two sibling checkouts from the same commit. Add each checkout to the workspace before creating the plan. Adding folders can reload the window and change workspace storage.

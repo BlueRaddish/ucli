@@ -45,3 +45,20 @@ button.primary{padding-inline:14px}
 .attempt-row p{margin:6px 0}
 @media(max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.detail{padding:16px 0;border:0;border-top:1px solid var(--vscode-panel-border)}}
 .terminal-name{display:block;margin-top:8px}
+.contract{margin-top:18px;border-top:1px solid var(--vscode-panel-border)}
+.contract h3{margin:14px 0 6px}
+.contract .actions,.contract>button{margin-top:8px}
+.port-row,.connect-prompt,.issues{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.port-row{margin-bottom:8px}
+.port-row strong{margin-right:auto}
+.port,.wire,.output{font-size:12px;line-height:1.5}
+.port,.wire{display:block;flex-basis:100%}
+.port{color:var(--vscode-descriptionForeground);padding-top:5px;border-top:1px solid var(--vscode-panel-border)}
+.wire,.output{color:var(--vscode-textLink-foreground);font-weight:500}
+.step.target{border:1px dashed var(--vscode-focusBorder)}
+.connect-prompt,.issues{margin:0 0 16px;padding:10px 12px;border-inline-start:3px solid var(--vscode-focusBorder);background:var(--vscode-textBlockQuote-background)}
+.issues{border-color:var(--vscode-editorWarning-foreground)}
+.issues strong{color:var(--vscode-editorWarning-foreground)}
+.connect-prompt{justify-content:space-between}
+.contract .muted{margin-top:3px}
+.layout>*{min-width:0}

@@ -3,6 +3,8 @@ const {randomUUID,randomBytes}=require('node:crypto');
 const {createTrees}=require('./workflowTrees');
 const {createHandoff}=require('./workflowHandoff');
 const {reviews}=require('./workflowReview');
+const {deliveryTemplate,design}=require('./workflowDesign');
+const {spec,inputs,tools,accounts,types,problems,describeInputs}=require('./workflowPorts');
 const literal=v=>v.replaceAll('$(','\\$(');
 const {kinds,reviewLaunchers,MAX_STEPS,MAX_PLANS,MAX_TRIES,execution,key,item,latest,layers,validate,status,available,newStep,template,reviewTemplate,patchTemplate,copySteps,recordEvidence,reconcile}=require('./workflowCore');
 function createWorkflows(context,{project,projects,appendDraft,openAlert,activity,launchers,recordTerminal,draft,conversation,imported,vscode=require('vscode')}){
@@ -19,6 +21,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before working with workflows.');
   };
   const trees=createTrees(context,ensure,vscode);
+  const editor=design({ui,ask,conversation,ensure,launchers});
   const native=reviews({ui,workspace:vscode.workspace,env:vscode.env,projects,ensure,context,recordTerminal,
     location:{viewColumn:vscode.ViewColumn.Beside,preserveFocus:true}});
   function load(p){
@@ -42,6 +45,10 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     const levels=layers(plan);
     result.plan={id:plan.id,name:plan.name,limit:plan.limit,paused:plan.paused,slots:available(plan),
       steps:plan.steps.map(s=>({
+        output:spec(s).output,inputs:inputs(plan,s),issues:problems(plan,s),
+        tools:spec(s).tools.map(t=>tools[t]),account:accounts[spec(s).account],
+        destination:s.kind==='handoff'?spec(s).conversation||'Current Agent draft':
+          s.kind==='command'?'Project terminal':s.kind==='native'?'Reviewed checkout':'Workflow evidence',
         id:s.id,name:s.name,kind:kinds[s.kind],launcher:reviewLaunchers[s.launcher],check:s.check,command:s.commandName,
         native:s.kind==='native',live:s.kind==='native'&&native.live(p,latest(s)),
         after:s.after,level:levels.get(s.id),status:status(plan,s),attempts:s.attempts.map(a=>({
@@ -116,6 +123,11 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       if(!cmd)return;
       step.commandId=cmd.id;step.commandName=cmd.name;
     }
+    if(old?.spec){
+      if(old.spec.inputs.some(i=>i.from&&!step.after.includes(i.from)))throw new Error('Disconnect named inputs before removing their prerequisites.');
+      step.spec=structuredClone(old.spec);
+      if(old.kind!==step.kind)notice='Review tools and account settings for the new step type.';
+    }
     if(old)plan.steps[plan.steps.indexOf(old)]={...step,id:old.id,attempts:old.attempts};
     else plan.steps.push(step);
     ensure(p);
@@ -125,9 +137,12 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
     ensure(p);
     if(plan.paused||!['ready','failed','skipped'].includes(status(plan,s))||s.attempts.length>=MAX_TRIES||!available(plan))
       throw new Error('This step is blocked, already started or out of attempts. Check the plan.');
-    if(s.kind==='command'){
-      const {items}=await launchers.list();
-      if(!items.some(x=>x.id===s.commandId))throw new Error('Command changed. Edit this step to review the new definition.');
+    await editor.preflight(p,plan);
+    const incoming=describeInputs(plan,s);
+    if(s.kind==='command'&&incoming.length){
+      const detail=['Inputs are for review only. The saved command receives no substitutions.',
+        ...incoming,'Expected output · '+spec(s).output.name+' · '+types[spec(s).output.type]].join('\n\n');
+      if(await ui.showWarningMessage('Review command inputs',{modal:true,detail},'Review command')!=='Review command')return;
     }
     if(['failed','skipped'].includes(status(plan,s))){
       const yes=await ui.showWarningMessage('Retry “'+s.name+'”?',{modal:true,
@@ -142,7 +157,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       ensure(p);
     }
     const a={...review?.description,state:'starting',owner:execution,at:new Date().toISOString(),
-      assignment:s.name,requirement:s.check,commandId:s.commandId};
+      assignment:s.name,requirement:s.check,commandId:s.commandId,output:spec(s).output.name};
     s.attempts.push(a);
     await save(p,data);
     try{
@@ -177,17 +192,22 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       throw new Error('A task finished or changed state. Check the result before continuing.');
     }
     if(m.action==='worktrees')return trees(p);
-    if(['new','sample','copy','reviews','patches'].includes(m.action)){
+    if(['new','sample','copy','reviews','patches','delivery'].includes(m.action)){
       if(data.plans.length>=MAX_PLANS)throw new Error('Remove an unused workflow before adding another.');
       const copy=m.action==='copy';
-      const name=await ask('Create workflow','Name this run',copy?plan.name.slice(0,115)+' copy':m.action==='patches'?'Patch review':m.action==='sample'?'Parallel change and review':m.action==='reviews'?'Parallel agent review':'');
+      const name=await ask('Create workflow','Name this run',copy?plan.name.slice(0,115)+' copy':m.action==='delivery'?'Reviewed delivery':m.action==='patches'?'Patch review':m.action==='sample'?'Parallel change and review':m.action==='reviews'?'Parallel agent review':'');
       if(!name)return;
       if(data.plans.some(x=>x.name===name))throw new Error('Choose a unique name for this run.');
-      const steps=copy?copySteps(plan):m.action==='patches'?patchTemplate():m.action==='sample'?template():m.action==='reviews'?reviewTemplate():[];
+      const steps=copy?copySteps(plan):m.action==='delivery'?deliveryTemplate():m.action==='patches'?patchTemplate():m.action==='sample'?template():m.action==='reviews'?reviewTemplate():[];
       data.current=randomUUID();
       data.plans.unshift({id:data.current,name,limit:copy?plan.limit:2,steps,paused:false});
     }else if(m.action==='switch'&&data.plans.some(x=>x.id===m.id))data.current=m.id;
     else if(!plan)return;
+    else if(m.action==='check'){
+      await editor.preflight(p,plan);
+      notice='Plan checked · '+plan.steps.length+' steps. Connections, input types, tools and saved commands are compatible. Launch approvals still apply.';
+      return;
+    }
     else if(m.action==='delete'){
       if(plan.steps.some(s=>['starting','running','unknown'].includes(status(plan,s))))throw new Error('Resolve active or uncertain attempts first.');
       if(await ui.showWarningMessage('Delete “'+plan.name+'” and its evidence?',{modal:true,detail:p.path},'Delete')!=='Delete')return;
@@ -200,6 +220,7 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       plan.limit=Number(count);
     }else if(m.action==='add')return edit(p,data,plan);
     else if(m.action==='batch'){
+      await editor.preflight(p,plan);
       const choices=plan.steps.filter(s=>['command','native'].includes(s.kind)&&status(plan,s)==='ready').map(s=>({
         label:literal(s.name),description:literal(s.commandName||kinds[s.kind]),step:s}));
       const selected=await ui.showQuickPick(choices,{canPickMany:true,title:'Start ready tasks',placeHolder:'Select up to '+available(plan)+'. Each opens its own confirmation.'});
@@ -217,7 +238,9 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
       if(m.action==='terminal'&&s.kind==='native')return native.focus(p,a);
       if(m.action==='run')return start(p,data,plan,s);
       if(m.action==='edit')return edit(p,data,plan,s);
-      if(m.action==='remove'&&!a&&!plan.steps.some(other=>other.after.includes(s.id))){
+      if(['addInput','setInput','dropInput','connect','output','policy'].includes(m.action)){
+        if(!await editor.configure(p,plan,s,m))return;
+      }else if(m.action==='remove'&&!a&&!plan.steps.some(other=>other.after.includes(s.id))){
         if(await ui.showWarningMessage('Remove “'+s.name+'”?',{modal:true},'Remove')!=='Remove')return;
         plan.steps=plan.steps.filter(x=>x!==s);
       }else if(m.action==='event'&&a?.eventId){
@@ -237,9 +260,11 @@ function createWorkflows(context,{project,projects,appendDraft,openAlert,activit
         a.state='review';a.note='Owner checked the original job manually.';
       }else if(mode==='review'&&['accept','fail','skip','artifact'].includes(m.action)){
         const prompt={accept:'Record evidence · ',fail:'Reason for failure · ',skip:'Reason to skip · '};
-        const proof=m.action==='artifact'?await handoff.evidence(p):await ask(s.name,prompt[m.action]+s.check,'',800);
+        const output=spec(s).output;
+        const hint=m.action==='accept'&&s.spec?output.name+' · '+types[output.type]+' · ':'';
+        const proof=m.action==='artifact'?await handoff.evidence(p):await ask(s.name,hint+prompt[m.action]+s.check,'',800);
         if(!proof)return;
-        recordEvidence(plan,s,m.action==='skip'?'skipped':m.action!=='fail',proof);
+        recordEvidence(plan,s,m.action==='skip'?'skipped':m.action!=='fail',proof,m.action==='artifact');
       }else throw new Error('Edit dependent steps first, or check the current step status.');
     }
     ensure(p);
