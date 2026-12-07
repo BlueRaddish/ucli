@@ -38,7 +38,7 @@ async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft}){
       detail='The combined draft exceeds 128 KiB. Shorten the draft before retrying.';
     }else{
       status='uncertain';
-      await appendDraft(run.text,projectId);
+      await appendDraft(run.text,projectId,'briefing/'+run.id);
       status='delivered';detail='Added to the reviewed local draft. No prompt sent.';
     }
   }catch{

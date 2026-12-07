@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID} = require('node:crypto');
+const {localZone,nextRun,missed,logReceipt}=require('./assistant-schedule');
 
 const KEY = 'ucli.assistant.v1';
 const MINUTE = 60000;
@@ -22,18 +23,6 @@ function quietAt(policy, now) {
     policy.start <= time || time < policy.end;
 }
 
-// Anchor daily schedules to local calendar boundaries, including when the
-// local UTC offset changes. A nonexistent local time moves to the next day.
-function nextRun(schedule, after) {
-  const date = new Date(after);
-  date.setHours(12,0,0,0);
-  for (let i=0; i<9; i++, date.setDate(date.getDate()+1)) {
-    if (schedule.weekdays && [0,6].includes(date.getDay())) continue;
-    const ms = parseTime(localTime(date).slice(0,10)+' '+schedule.time);
-    if (ms > after) return ms;
-  }
-  throw new Error('Choose a valid local schedule time.');
-}
 const effectiveDue = item => item.snooze || item.due;
 const isDue = (item, now) => !item.done && !!effectiveDue(item) && effectiveDue(item) <= now;
 function binding(event) {
@@ -63,13 +52,16 @@ function briefing(project, state, events, now, job) {
     .sort((a,b)=>(effectiveDue(a)||Infinity)-(effectiveDue(b)||Infinity));
   const notes = items.filter(i=>i.kind==='note'&&!i.source?.paneId).sort((a,b)=>b.updated-a.updated);
   const lines = [project.name + ' · ' + localTime(now), project.path];
-  const refs = [];
+  const refs = [],coverage=[];
   if(instructions)lines.push('', 'Instructions for review', instructions);
   function section(key, rows, format) {
     if(!sources.includes(key))return;
+    const shown=rows.slice(0,8);
+    coverage.push({key,count:rows.length,shown:shown.length});
     lines.push('', sourceLabels[key]+' ('+rows.length+')');
-    for (const row of rows.slice(0,8)) {
-      lines.push('• '+format(row).slice(0,240));
+    for (const [index,row] of shown.entries()) {
+      const line=format(row);
+      lines.push((index+1)+'. '+line.slice(0,240)+(line.length>240?'…':''));
       refs.push(row.kind ? {kind:'item',id:row.id} : {kind:'alert',ref:binding(row)});
     }
     if (rows.length>8) lines.push('… and '+(rows.length-8)+' more');
@@ -79,20 +71,31 @@ function briefing(project, state, events, now, job) {
   section('due',due,describe);
   section('upcoming',upcoming,describe);
   section('notes',notes,i=>localTime(i.updated)+' · '+i.text);
-  return {at:now,text:lines.join('\n'),refs,sources,instructions};
+  return {at:now,text:lines.join('\n'),refs,sources,instructions,coverage};
 }
 function makeRun(job, project, state, events, now, manual=false) {
   const due = manual ? null : job.next;
   if (!manual && job.history.some(r=>r.due===due)) throw new Error('This occurrence was already recorded.');
   if(project.id!==job.projectId)throw new Error('Schedule belongs to another project.');
-  const run = {id:randomUUID(),due,at:now,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+  if(!recipe(job).sources.length)throw new Error('No supported inputs. Edit schedule and sources.');
+  const next=manual?job.next:nextRun(job,now);
+  const status=manual?'manual':missed(job,now)?'recovered':now-due>=5*MINUTE?'automatic catch-up':'scheduled';
+  const run = {id:randomUUID(),due,at:now,zone:job.zone||localZone(),status,
     generation:'saved',...briefing(project,state,events,now,job)};
-  job.history = [run,...job.history].slice(0,8);
-  if (!manual) job.next = nextRun(job,now);
+  const history=[run,...job.history];
+  if(history.length>8){
+    const index=history.findLastIndex((r,i)=>i>0&&r.delivery?.status!=='pending'&&
+      r.modelReview?.status!=='pending'&&(!manual||!r.due||r.read));
+    if(index<0)throw new Error('Review saved results before creating another manual briefing.');
+    history.splice(index,1);
+  }
+  job.history=history;
+  logReceipt(job,{status,at:now,due,id:run.id});
+  if(!manual){job.next=next;delete job.failure;}
   return run;
 }
 
-function createStore(storage, changed) {
+function createStore(storage, changed, claim) {
   const initial = {items:[],jobs:[],snoozes:[],delivered:[],quiet:null,
     notify:['task','digest'],held:[]};
   let data = storage.get(KEY,initial);
@@ -104,7 +107,7 @@ function createStore(storage, changed) {
       const draft = clockOnly ? {...data,jobs:data.jobs.map(j=>({...j}))} : structuredClone(data);
       const result = mutate(draft);
       if(clockOnly && draft.snoozes.length===data.snoozes.length &&
-          draft.jobs.every((j,i)=>j.history===data.jobs[i].history&&j.next===data.jobs[i].next) &&
+          draft.jobs.every((j,i)=>j.history===data.jobs[i].history&&j.next===data.jobs[i].next&&j.failure===data.jobs[i].failure) &&
           draft.localLog===data.localLog&&
           ['held','delivered','logged'].every(k=>(draft[k]||[]).length===(data[k]||[]).length &&
             (draft[k]||[]).every((v,i)=>v===data[k][i])))return result;
@@ -112,7 +115,9 @@ function createStore(storage, changed) {
         throw new Error('Keep up to 400 notes and reminders and 12 schedules. Remove a saved item first.');
       if (Buffer.byteLength(JSON.stringify(draft))>6*1024*1024)
         throw new Error('Assistant storage is full. Remove older items before adding more.');
-      await storage.update(KEY,draft);
+      const rollback=await claim?.(data,draft);
+      try{await storage.update(KEY,draft);}
+      catch(error){await rollback?.();throw error;}
       data = draft;
       changed();
       return result;
@@ -132,8 +137,18 @@ function advance(state,projects,events,now) {
   const messages = [];
   for (const job of state.jobs) {
     if (!job.paused && open.has(job.projectId) && job.next<=now) {
-      if(job.history.some(r=>r.due===job.next))job.next=nextRun(job,now);
-      else makeRun(job,open.get(job.projectId),state,events,now);
+      const recorded=job.history.some(r=>r.due===job.next);
+      if(job.failure||(!recorded&&missed(job,now))){
+        messages.push({id:'recover/'+job.id+'/'+job.next,kind:'digest'});
+      }else{
+        try{
+          if(recorded)job.next=nextRun(job,now);
+          else makeRun(job,open.get(job.projectId),state,events,now);
+        }catch(error){
+          job.failure={due:job.next,at:now,reason:error.message};
+          logReceipt(job,{...job.failure,status:'generation failed'});
+        }
+      }
     }
     if(open.has(job.projectId))for(const run of job.history){
       if(run.due&&!run.read)messages.push({id:run.id,kind:'digest'});

@@ -31,7 +31,7 @@ async function fixture(t,disk=new Map()){
     QuickPickItemKind:{Separator:-1},
     workspace:{openTextDocument:async doc=>doc},
     window:{
-      showInformationMessage:async title=>{messages.push(title);},
+      showInformationMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title,...options});},
       showWarningMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title});},
       showTextDocument:async doc=>{shown.push(doc.content||doc.fsPath);},
       async showQuickPick(items,options){
@@ -276,4 +276,43 @@ test('the home overview includes other project checklists and notes until scoped
   },o=>{
     assert(!o.items.some(i=>i.label.startsWith('Topic ')));
   });
+});
+
+test('the actual schedule picker saves, inspects, pauses and manually runs a time-zone anchored job',async t=>{
+  const app=await fixture(t);
+  const time=localTime(Date.now()+3*3600000).slice(-5);
+  const selectJob=o=>o.items.find(i=>i.label.startsWith('Daily · ')).label;
+  await app.run('schedules','Schedule a local briefing…',time,'Every day',['Recent notes'],'Demo focus',o=>{
+    assert.match(o.detail,/Demo focus/);return 'Save';
+  });
+  const original=app.data().jobs[0];
+  assert.equal(original.recovery,'review');assert(original.zone);
+  assert.deepEqual(original.sources,['notes']);
+  await app.run('schedules',selectJob,'Time zone…','Asia/Kathmandu','Save');
+  const saved=app.data().jobs[0];
+  assert.match(saved.zone,/Kat(?:h)?mandu/);
+  await app.run('schedules',selectJob,'Run now','Open full briefing');
+  assert.match(app.shown.at(-1),/Demo focus/);
+  assert.equal(app.data().jobs[0].next,saved.next);
+  assert.equal(app.data().jobs[0].receipts[0].status,'manual');
+  await app.run('schedules',selectJob,'Inspect schedule');
+  assert.match(app.shown.at(-1),/Time zone · Asia\/Kat(?:h)?mandu/);
+  assert.match(app.shown.at(-1),/manual/);
+  await app.run('schedules',selectJob,'Pause');assert(app.data().jobs[0].paused);
+  await app.run('schedules',selectJob,'Resume');assert(!app.data().jobs[0].paused);
+});
+
+test('missed schedules surface in What needs me and reopen without an implicit generation',async t=>{
+  const job={id:'a',projectId:first.id,time:'08:00',zone:'UTC',weekdays:false,next:Date.now()-86400000,
+    recovery:'review',history:[]};
+  const disk=new Map([['ucli.assistant.v1',{jobs:[job],items:[],held:[],snoozes:[],notify:[],delivered:[]}]]);
+  const app=await fixture(t,disk);
+  assert.match(app.assistant.status().detail,/schedules to review/);
+  assert.equal(app.data().jobs[0].history.length,0);
+  await app.run('home','Daily · 08:00 · UTC','Review missed occurrence…','Prepare one catch-up','Open full briefing');
+  const saved=app.data().jobs[0];
+  assert.equal(saved.receipts[0].status,'recovered');assert(saved.next>Date.now());
+  app.close();
+  const reopened=await fixture(t,disk);
+  assert.equal(reopened.data().jobs[0].history.length,1);
 });

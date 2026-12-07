@@ -76,15 +76,35 @@ Select the sections to include from unread activity, due reminders, upcoming
 actions and recent notes. A short review instruction is included verbatim
 for you or a later Agent draft. Local generation just assembles selected
 sections. It does not execute the instructions or start a model. Existing
-schedules retain all four sections until edited.
+schedules retain their original source selections.
 
-Each section lists up to eight entries. **Inspect schedule** shows the
-current inputs, instructions, editor host, local time zone and saved run
+Each section numbers up to eight entries. **Inspect schedule** shows the
+current inputs, instructions, editor host, schedule time zone and saved run
 history. Each saved run records the selections used at generation time.
 Select a result to read the saved briefing, inspect its delivery status
 or open the current version of a source. Missing links are marked **Source
 unavailable** and open the saved briefing. **Run now** adds an extra briefing
 without changing the next occurrence or hiding unread scheduled results.
+
+**Inspect generation and delivery** identifies the original inputs, section
+counts, incomplete or empty sections, model review and draft handoff. Job
+history keeps up to eight results and 24 run receipts. If manual results
+would displace unread scheduled work, open earlier results first.
+
+### Optional model summary
+
+An occurrence only assembles local text. In your active project, open a saved
+briefing and select **Choose project model** to change the route. **Request
+model summary** shows the exact prompt, including the saved snapshot and
+its instructions, before model review. It can use account credits. A model
+receives text only for that single reviewed request. Its response stays in
+Model Attempts and can be reopened from the briefing while retained.
+Review citations against the numbered source sections.
+
+A definite cancellation before dispatch or a confirmed unsent attempt offers
+**Retry model summary** with the same snapshot. A pending or uncertain outcome
+requires checking Model Attempts. A model failure leaves the original local
+briefing, earlier results and next scheduled time intact.
 
 ### Hand off a saved briefing
 
@@ -98,18 +118,37 @@ large, fix the destination and use **Retry draft handoff** on the same saved
 result. UCLI reuses the saved text without regenerating from newer sources.
 If a write was interrupted after the append could have begun, check the
 original conversation. Another automatic or manual append of this result is
-blocked because its outcome is uncertain. The receipts protect one workspace
-extension host. Avoid concurrent editing from multiple windows.
+blocked because its outcome is uncertain.
 
 ### Timing and recovery
 
-Checks run about every 15 seconds while the workspace is open. After a missed
-occurrence the editor prepares one catch-up using the current inputs. The
-next scheduled time and most recent eight results per schedule share local
-storage. The timer and edits are serialized within one extension host. There
-is no cross-device scheduler, external delivery or service after shutdown.
-Avoid using simultaneous windows to schedule the same workspace. Pause and
-resume to skip missed runs. Recheck times after changing system time zones.
+Checks run about every 15 seconds while the workspace is open. New schedules
+keep the system time zone at creation. Use **Time zone** to set UTC or an
+IANA zone such as Asia/Kathmandu. Changing zones recalculates the next
+occurrence. A missing hour during a clock change is skipped. A repeated
+hour runs once, at its first occurrence. Older schedules without a pinned
+zone continue to follow the system zone until edited.
+
+New schedules wait for a decision when five minutes or more late. In
+**What needs me?** or **Schedules**, choose **Review missed occurrence**.
+**Prepare one catch-up** uses current inputs once for the entire gap.
+**Skip missed occurrences** keeps earlier results and advances the clock.
+Existing schedules keep automatic local catch-up until **Review missed runs
+first** is chosen. Pause and resume skips overdue work. **Repair failed
+generation** lets you select valid inputs while preserving the previous
+good briefing. An unsaved preview never claims a scheduled occurrence.
+
+Where the editor provides local workspace storage, exclusive empty marker
+files in `assistant-claims-v1` prevent two hosts sharing that directory
+from claiming the same occurrence, draft handoff or model review attempt.
+Marker names are hashes of opaque IDs and occurrence or attempt numbers.
+They contain no prompt text. Successful claims and interrupted claims remain
+on disk for the lifetime of that workspace storage. If a claim survived an
+interruption, close other windows and reopen the original workspace. Check
+the history and destination first. Use pause and resume to pass an overdue
+claim without replaying it. Keep editing in a single window because other
+workspace edits are not synchronized. Without local storage the guard covers
+one extension host. There is no cross-device or closed-editor scheduler.
 
 ## Optional local Reminder Watch
 
@@ -160,7 +199,8 @@ A missing measurement does not imply an idle process.
 
 Run `node --test --test-concurrency=1 ide/tests/assistant*.test.js` for synthetic
 deadlines, quiet hours, overlapping ticks, failed writes and interrupted
-draft handoffs. The picker fixtures use real Assistant and activity modules
+draft handoffs. Temporary-directory tests race two stores, reopen persisted results, and check
+clock changes and claim rollback. The picker fixtures use real Assistant and activity modules
 with in-memory workspace storage to check recovery, stale targets and filters.
 Use disposable folders and synthetic activity for the editor pass.
 Try an overnight quiet period,
