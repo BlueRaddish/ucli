@@ -264,7 +264,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       settled=true;
       request.signal?.removeEventListener('abort',abort);
       if (task && active===task) { active=undefined; if (!disposed) refresh(); }
-      request.onSettled?.();
+      request.onSettled?.({handedOff});
     };
     try {
       if (request.signal?.aborted) throw new Error('Request stopped before sending.');

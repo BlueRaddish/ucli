@@ -25,10 +25,23 @@ const ask = (title,prompt,value,validateInput) => ui.showInputBox({
 const validTitle = s => !s.trim()||s.length>500 ? 'Enter 1–500 characters.' : undefined;
 const rules = {task:'Due reminders',waiting:'Questions and permission requests',failed:'Failures',
   ended:'Ended turns',result:'Results',digest:'Local briefings'};
-const openText = async content => ui.showTextDocument(await vscode.workspace.openTextDocument({
-  content,language:'plaintext'}),{preview:true});
-
 function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles,models}) {
+  // Reports and private replies should never enter the unsaved-file backup
+  // flow just because someone inspected them.
+  const reports=new Map(),scheme='ucli-report';
+  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(scheme,{
+    provideTextDocumentContent:uri=>reports.get(uri.path)??'Reopen this report in Assistant.'
+  }),vscode.workspace.onDidCloseTextDocument(doc=>{
+    if(doc.uri.scheme===scheme)reports.delete(doc.uri.path);
+  }));
+  async function openText(content){
+    const uri=vscode.Uri.from({scheme,path:'/Assistant report '+randomUUID()+'.txt'});
+    reports.set(uri.path,content);
+    try{
+      const doc=await vscode.workspace.openTextDocument(uri);
+      return await ui.showTextDocument(doc,{preview:true});
+    }catch(error){reports.delete(uri.path);throw error;}
+  }
   let stopped=false, ticking=false, lastError, lastQuiet;
   const transferring=new Set();
   const claims=context.storageUri?.scheme==='file'?claimStore(context.storageUri.fsPath):undefined;

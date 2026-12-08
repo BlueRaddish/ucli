@@ -29,7 +29,12 @@ async function fixture(t,disk=new Map()){
   };
   const editor={
     QuickPickItemKind:{Separator:-1},
-    workspace:{openTextDocument:async doc=>doc},
+    Uri:{from:value=>value},
+    workspace:{
+      registerTextDocumentContentProvider(scheme,provider){this.provider=provider;return {dispose(){}};},
+      onDidCloseTextDocument(){return {dispose(){}};},
+      async openTextDocument(uri){return uri.scheme==='ucli-report'?{content:this.provider.provideTextDocumentContent(uri)}:uri;}
+    },
     window:{
       showInformationMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title,...options});},
       showWarningMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title});},
