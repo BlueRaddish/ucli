@@ -323,6 +323,15 @@ async function run(){
         const uri=vscode.Uri.file(path.join(root.fsPath,'qa-history.jsonl'));
         await vscode.window.showTextDocument(uri,{preview:false});
         void vscode.commands.executeCommand('ucli.externalSessions');
+      }else if(action.command==='checkSchedule'){
+        const currentText=()=>vscode.window.activeTextEditor?.document.getText()||'';
+        for(let i=0;i<60&&!currentText().includes('Schedule ID');i++)await wait(100);
+        const text=currentText(),report=vscode.window.activeTextEditor.document;
+        assert.equal(report.uri.scheme,'ucli-report');
+        assert.equal(report.isDirty,false);
+        for(const piece of ['Host ·','Time zone ·','Next ·','Only local tasks','Manual run','Generation ·','Sources ·'])
+          assert(text.includes(piece),'Missing schedule detail '+piece);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
       }else if(action.command==='checkTranscript'){
         for(let i=0;i<50&&vscode.window.activeTextEditor?.document.uri.scheme!=='ucli-transcript';i++)await wait(100);
         const doc=vscode.window.activeTextEditor.document;
@@ -333,7 +342,8 @@ async function run(){
       }else if(action.command==='speechFixture'){
         await api.importSpeech(vscode.Uri.file(path.join(proof,'qa.wav')));
       }else if(action.command==='tool'){
-        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat','remote','transfer'].includes(action.name));
+        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat','remote','transfer','desktop','revokeDesktop'].includes(action.name));
+        if(action.name==='desktop')await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root.fsPath,'sample.py')));
         void vscode.commands.executeCommand('ucli.'+action.name);
       }else if(action.command==='done'){
         const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.equal(snapshot.draft,'Unsent follow-up survives restart');

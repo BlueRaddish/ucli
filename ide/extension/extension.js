@@ -5,6 +5,7 @@ const fs=require('node:fs');
 const crypto=require('node:crypto');
 const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
+const {createDesktop}=require('./desktop');
 const {createControl,operations}=require('./control');
 const {createHistory}=require('./history');
 const {createModels}=require('./models');
@@ -429,8 +430,10 @@ async function activate(context){
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
     if(action==='list')return list;
-    if(action==='capabilities')return {api:1,operations,requiresReview:['draft','output','page','click','fill','navigate'],
+    if(action==='capabilities')return {api:1,operations,requiresReview:['tool','draft','output','page','click','fill','navigate'],
       disabled:{send:'Review and send from Agent',shellInput:'Use the project command preview',approvals:'Review requests in the original terminal'}};
+    if(action==='tools')return {api:1,tools:desktop.list()};
+    if(action==='tool')return desktop.run(id,valid,true);
     if(action==='overview'){
       if(!id||project()?.id!==id)throw Error('Select this project in the IDE before inspecting its status.');
       const {label,due,detail}=assistant.status(id);
@@ -498,17 +501,18 @@ async function activate(context){
     }
     return target;
   }
+  const desktop=createDesktop(context,{project});
   const control=createControl(context,controlAction);
   const output=vscode.window.createOutputChannel('UCLI local control');
   context.subscriptions.push(output);
   async function startControl(){
-    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states, provider names, attempt states, workflow dependencies and attention counts. Draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
+    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states, provider names, attempt states, workflow dependencies and attention counts. Registered desktop tools, draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
     if(answer!=='Enable for this window')return;
     const info=await control.start();
     output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');
     output.appendLine('node "'+info.cli+'" --session "'+info.descriptor+'" list');output.show();
   }
-  async function stopControl(){await control.stop();output.clear();output.appendLine('Local control disabled.');vscode.window.showInformationMessage('UCLI local control disabled.');}
+  async function stopControl(){desktop.stop();await control.stop();output.clear();output.appendLine('Local control disabled.');vscode.window.showInformationMessage('UCLI local control disabled.');}
   const visible=e=>assistant?.visible(e)??true;
   inbox=createInbox(context,{activity,projects,open:openAlert,visible});
   tracker=commandTracker(context,{activity,refresh:sendInspector});
@@ -527,7 +531,7 @@ async function activate(context){
   const history=createHistory(context,{project,projects,appendDraft,snapshot,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
   const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
-  assistant=createAssistant(context,{project,projects,activity,snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
+  assistant=createAssistant(context,{project,projects,activity,models,snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
@@ -538,7 +542,7 @@ async function activate(context){
   const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id)});
   async function tools(){
     const rows=[];
-    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.desktop","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
       rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
       for(const id of ids){
         const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
@@ -551,6 +555,8 @@ async function activate(context){
   const commands={
     'ucli.tools':tools,
     'ucli.resumeModel':()=>models.resume(),
+    'ucli.desktop':()=>desktop.show(),
+    'ucli.revokeDesktop':()=>desktop.stop(),
     'ucli.browser':()=>isolated.open(),
     'ucli.voiceHotkeys':()=>voice.hotkeys(),
     'ucli.importVoice':()=>voice.importAudio(),
