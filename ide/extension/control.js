@@ -12,14 +12,14 @@ const REQUEST_LIMIT = 4096, RESPONSE_LIMIT = 1024 * 1024;
 const random = () => crypto.randomBytes(32).toString('hex');
 const isHex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const validId = id => typeof id === 'string' && /^[^\s\x00-\x1f\x7f]{1,256}$/u.test(id);
-const operations=['capabilities','list','inspect','focus','create','overview','events','watch','draft','output','page','click','fill','navigate'];
-const usage = 'Usage: node ucli-ide.js --session <file> capabilities | list | overview <projectId> | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | page <browserId> | click <browserId> <snapshot> <index> | fill <browserId> <snapshot> <index> <text> | navigate <browserId> <snapshot> <url> | draft <agentId> <requestId> <text>';
+const operations=['capabilities','tools','tool','list','inspect','focus','create','overview','events','watch','draft','output','page','click','fill','navigate'];
+const usage = 'Usage: node ucli-ide.js --session <file> capabilities | tools | tool <registrationId> | list | overview <projectId> | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | page <browserId> | click <browserId> <snapshot> <index> | fill <browserId> <snapshot> <index> <text> | navigate <browserId> <snapshot> <url> | draft <agentId> <requestId> <text>';
 
 function parse(args) {
   if (Array.isArray(args)) {
     const [action, target, projectId] = args;
-    if (['list','capabilities'].includes(action) && args.length === 1) return {action};
-    if (action==='overview' && args.length===2 && validId(target))return {action,id:target};
+    if (['list','capabilities','tools'].includes(action) && args.length === 1) return {action};
+    if (['overview','tool'].includes(action) && args.length===2 && validId(target))return {action,id:target};
     if (action === 'draft' && args.length === 4 && validId(target) && typeof projectId === 'string' &&
         /^[a-zA-Z0-9_-]{12,96}$/.test(projectId) && typeof args[3] === 'string' &&
         args[3].trim() && Buffer.byteLength(args[3]) <= 2048 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(args[3]))
@@ -216,7 +216,7 @@ async function request(file, args) {
   parse(args);
   const {id, token} = readDescriptor(file);
   const socket = net.createConnection(endpoint(id));
-  guard(socket, ['draft','output','click','fill','navigate','page'].includes(args[0]) ? 62000 : 12000);
+  guard(socket, ['tool','draft','output','click','fill','navigate','page'].includes(args[0]) ? 62000 : 12000);
   try {
     const challenge = await readLine(socket, 65);
     if (!isHex(challenge)) throw new Error('Invalid session challenge.');
