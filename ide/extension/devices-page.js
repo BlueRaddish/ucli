@@ -58,7 +58,7 @@ const html=`<!doctype html>
     <h2>Sent from this tab</h2>
     <div id="history"></div>
   </div>
-  <footer><p class="hint">Read status is shared with paired devices. Replies and reminder requests wait for approval in the editor.</p>
+  <footer><p class="hint">Read status is shared with paired devices. Replies and schedule changes wait for approval in the editor.</p>
     <button id="disconnect">Disconnect this tab</button>
   </footer>
 </section>
@@ -191,14 +191,18 @@ function mobile(){
     $('code').value='';
     connection('Awaiting approval');notice('');
   }
-  function alerts(data){
+  async function alerts(data){
     const unread=data.entries.filter(row=>!row.read&&!seen.has(row.id));
     if(!paired||!notifying){
       seen=new Set(data.entries.map(row=>row.id));return;
     }
     if(data.quiet)return;
     if(unread.length){
-      const text=unread.length+' new '+(unread.length===1?'update':'updates')+'.';
+      const result=await api({action:'claimAlerts',ids:unread.map(row=>row.id)});
+      if(result.quiet||!notifying)return;
+      const count=result.ids.length;
+      if(!count){seen=new Set(data.entries.map(row=>row.id));return;}
+      const text=count+' new '+(count===1?'update':'updates')+'.';
       notice(text);
       try{
         const toast=new Notification('UCLI · Project inbox',{body:text,tag:'ucli-device-inbox'});
@@ -222,7 +226,6 @@ function mobile(){
     $(row?'text':'time').focus();
   }
   function render(data){
-    alerts(data);
     paired=true;
     $('connect').hidden=true;$('board').hidden=false;
     $('project').textContent=data.project;$('device').textContent=data.name;
@@ -257,15 +260,28 @@ function mobile(){
       box.append(el('div',label+(row.every?' · Every '+row.every/3600000+' h':' · Once'),'meta'),
         el('h3',row.text),el('p',row.paused?'Paused':row.due?'Next · '+when(row.due):'Completed'));
       if(row.last)box.append(el('p','Last delivered to inbox · '+when(row.last.at),'hint'));
+      if(row.due){
+        const operation=row.paused?'resume':'pause';
+        const pending=data.requests.some(r=>r.kind==='change'&&r.target===row.id&&r.state==='pending');
+        if(pending)box.append(el('p','Change waiting for editor review','hint'));
+        else box.append(action(row.paused?'Request resume':'Request pause',()=>{
+          if(queued){notice('Resolve the queued request first.',true);return;}
+          if(!confirm('Ask the editor to '+operation+' “'+row.text+'” for all paired devices?'))return;
+          queued={action:'change',id:crypto.randomUUID(),target:row.id,due:row.due,revision:row.revision,operation};
+          $('outbox').hidden=false;$('problem').textContent='';void dispatch();
+        },operation+'-'+row.id));
+      }
       $('schedules').append(box);
     }
     if(!data.requests.length)$('history').append(el('p','No replies or reminder requests yet.','hint'));
     for(const row of data.requests){
       const box=el('article');
       const statuses={pending:'Waiting for editor review',claimed:'Check outcome in editor',applied:'Added to Agent draft',
-        dismissed:'Dismissed',closed:'Closed after review',scheduled:'Scheduled'};
+        dismissed:'Dismissed',closed:'Closed after review',scheduled:'Scheduled',paused:'Paused',resumed:'Resumed'};
       const title=messages.find(m=>m.id===row.target)?.title;
-      box.append(el('div',when(row.at),'meta'),el('h3',row.kind==='reply'?'Reply · '+(title||'Earlier update'):'Reminder'),
+      const detail=row.kind==='change'?(row.operation==='resume'?'Resume':'Pause')+' · '+
+        (schedule.find(s=>s.id===row.target)?.text||'Earlier schedule'):row.kind==='reply'?'Reply · '+(title||'Earlier update'):'Reminder';
+      box.append(el('div',when(row.at),'meta'),el('h3',detail),
         el('p',statuses[row.state]||'Unknown outcome'));
       $('history').append(box);
     }
@@ -281,6 +297,11 @@ function mobile(){
       if(data.pending)waiting(data);
       else{
         if($('connection').textContent==='Offline')notice('Reconnected.');
+        try{await alerts(data);}catch(e){
+          if(e.status===401)throw e;
+          if(key===secret)notice('Shared alert status unavailable. Check the inbox.',true);
+        }
+        if(key!==secret)return;
         render(data);
         if(queued&&data.requests.some(r=>r.id===queued.id)){
           queued=undefined;$('outbox').hidden=true;notice('Request received in UCLI.');

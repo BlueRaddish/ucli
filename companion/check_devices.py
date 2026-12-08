@@ -56,10 +56,13 @@ with tempfile.TemporaryDirectory(dir=OUT) as folder:
                 assert page.locator('#fingerprint').inner_text()==pending['check']
                 admin('approve',id=pending['id'])
                 expect(page.locator('#project')).to_have_text('Atlas · Field notes')
+                page.click('#alerts')
+                expect(page.locator('#alerts')).to_have_text('Mute alerts')
                 first=admin('publish',title='Review keyboard behavior',body='The worktree is ready for review.\nCheck Esc and Enter before merging.')
                 second=admin('publish',title='Build succeeded',body='143 checks passed. <img src=x onerror=alert(1)>')
                 page.click('#refresh')
                 expect(page.locator('#entries article')).to_have_count(2)
+                expect(page.locator('#notice')).to_contain_text('2 new updates')
                 assert not page.locator('#entries img').count()
                 assert desktop(page)
                 page.screenshot(path=OUT/'inbox-light.png',full_page=True)
@@ -88,6 +91,18 @@ with tempfile.TemporaryDirectory(dir=OUT) as folder:
                 admin('accept',id=view['requests'][0]['id'])
                 page.click('#refresh')
                 expect(page.locator('#schedules')).to_contain_text('Check the review queue')
+                for operation in ['pause','resume']:
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    page.get_by_text('Request '+operation,exact=True).click()
+                    expect(page.locator('#schedules')).to_contain_text('Change waiting for editor review')
+                    status=admin('status')
+                    row=status['requests'][0]
+                    assert row['operation']==operation and row['target']==status['jobs'][0]['id']
+                    assert status['jobs'][0]['paused']==(operation=='resume')
+                    admin('accept',id=row['id'])
+                    page.click('#refresh')
+                    expect(page.locator('#schedules')).to_contain_text('Request '+('resume' if operation=='pause' else 'pause'))
+                    assert admin('status')['jobs'][0]['paused']==(operation=='pause')
                 page.emulate_media(color_scheme='dark')
                 page.set_viewport_size({'width':320,'height':650})
                 assert desktop(page)
@@ -104,7 +119,7 @@ with tempfile.TemporaryDirectory(dir=OUT) as folder:
                 assert not page.locator('#entries article').count()
                 assert not errors,errors
                 print(OUT)
-                print('PASS: Chromium pairing, exact approval, literal text, shared read state, offline retry, scoped reply, reminder approval, narrow dark and wide layouts, revocation. No JS errors.')
+                print('PASS: Chromium pairing, exact approval, literal text, shared read state, offline retry, scoped reply, reminder approval, reviewed pause/resume, narrow dark and wide layouts, revocation. No JS errors.')
             except Exception:
                 print(errors)
                 page.screenshot(path=OUT/'failure.png',full_page=True)

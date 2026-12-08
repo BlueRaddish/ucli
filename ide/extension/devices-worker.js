@@ -114,6 +114,7 @@ function advance(state,now){
     const body=job.kind==='digest'?
       [job.text,'',reminders.length+' unread updates',...reminders.slice(0,8).map(x=>'• '+x.title)].join('\n'):job.text;
     const event=append(state,job.kind==='digest'?'Scheduled summary':'Reminder',body,now,job.kind,{jobId:job.id,due,skipped});
+    job.revision=(job.revision||0)+1;
     job.last={id:event.id,at:now,due,skipped};
     job.due=job.every?due+job.every:null;
     count++;
@@ -186,6 +187,12 @@ function createEngine(cfg,initial,save,clock=Date.now){
       }
       return mutate(next=>{
         if(m.action==='publish')return append(next,m.title,m.body,now,'editor');
+        if(m.action==='markRead'){
+          const row=next.entries.find(e=>e.id===m.id);
+          requireValue(row,'Update expired.');
+          row.read=true;
+          return {read:true};
+        }
         if(m.action==='withdraw'){
           const i=next.entries.findIndex(e=>e.id===m.id);
           requireValue(i!==-1,'Update expired.');
@@ -206,6 +213,7 @@ function createEngine(cfg,initial,save,clock=Date.now){
           else{
             requireValue(job.due!==null,'This one-time schedule has already run.');
             job.paused=m.action==='pause';
+            job.revision=(job.revision||0)+1;
           }
           return {ok:true};
         }
@@ -225,6 +233,14 @@ function createEngine(cfg,initial,save,clock=Date.now){
           }else if(m.action==='accept'&&row.kind==='reminder'){
             const job=addJob(next,{kind:'reminder',text:row.text,due:row.due,every:0},now);
             row.state='scheduled';row.jobId=job.id;
+          }else if(m.action==='accept'&&row.kind==='change'){
+            const job=next.jobs.find(j=>j.id===row.target);
+            requireValue(job&&job.due!==null&&(job.revision||0)===row.revision&&job.due===row.due&&
+              job.paused===(row.operation==='resume')&&['pause','resume'].includes(row.operation),
+              'Schedule changed. Dismiss this request and sync again.');
+            job.paused=row.operation==='pause';
+            job.revision=row.revision+1;
+            row.state=job.paused?'paused':'resumed';
           }else throw new Error('Unsupported device action.');
         }
         return {state:row.state,claim:row.claim};
@@ -255,24 +271,45 @@ function createEngine(cfg,initial,save,clock=Date.now){
       if(m.action==='sync')return {
         project:cfg.project,name:device.name,at:now,quiet:data.quiet==='mute'||quietAt(data.quiet,now),
         entries:data.entries.map(publicEntry),
-        jobs:data.jobs.map(({id,text,kind,due,every,paused,last})=>({id,text,kind,due,every,paused,last})),
-        requests:data.requests.filter(r=>r.device===device.id).map(({id,state,kind,target,at})=>({id,state,kind,target,at}))
+        jobs:data.jobs.map(({id,text,kind,due,every,paused,last,revision=0})=>({id,text,kind,due,every,paused,last,revision})),
+        requests:data.requests.filter(r=>r.device===device.id).map(({id,state,kind,target,at,operation})=>({id,state,kind,target,at,operation}))
       };
+      if(m.action==='claimAlerts'){
+        requireValue(Array.isArray(m.ids)&&m.ids.length<=100&&m.ids.every(isId));
+        if(data.quiet==='mute'||quietAt(data.quiet,now))return {quiet:true,ids:[]};
+        // Record dispatch, never claim proof that an OS banner was displayed.
+        const ids=new Set(m.ids);
+        const available=row=>ids.has(row.id)&&!row.read&&!row.alertAt;
+        if(!data.entries.some(available))return {ids:[]};
+        return mutate(next=>{
+          const rows=next.entries.filter(available);
+          for(const row of rows)row.alertAt=now;
+          return {ids:rows.map(row=>row.id)};
+        });
+      }
       if(m.action==='read'){
         const found=data.entries.find(e=>e.id===m.target);
         requireValue(found,'Update unavailable.');
         if(!found.read)await mutate(next=>{next.entries.find(e=>e.id===m.target).read=true;});
         return {read:true};
       }
-      requireValue(['reply','reminder'].includes(m.action)&&isId(m.id)&&readable(m.text,m.action==='reply'?2048:480));
+      const change=m.action==='change';
+      requireValue(isId(m.id)&&(change?
+        (['pause','resume'].includes(m.operation)&&Number.isSafeInteger(m.revision)&&m.revision>=0&&
+          m.text===undefined&&Number.isSafeInteger(m.due)&&isId(m.target)):
+        (['reply','reminder'].includes(m.action)&&readable(m.text,m.action==='reply'?2048:480))));
       const old=data.requests.find(r=>r.id===m.id);
       if(old){
-        requireValue(old.device===device.id&&old.kind===m.action&&old.text===m.text&&old.target===m.target&&old.due===m.due,
+        requireValue(old.device===device.id&&old.kind===m.action&&old.target===m.target&&old.due===m.due&&
+          (change?old.operation===m.operation&&old.revision===m.revision:old.text===m.text),
           'Request differs from the existing receipt.');
         return {id:old.id,state:old.state};
       }
       const target=data.entries.find(e=>e.id===m.target);
-      if(m.action==='reply')requireValue(target&&m.due===undefined,'Update unavailable.');
+      const job=change&&data.jobs.find(j=>j.id===m.target);
+      if(change)requireValue(job&&job.due===m.due&&(job.revision||0)===m.revision&&
+        job.paused===(m.operation==='resume'),'Schedule changed. Sync again.');
+      else if(m.action==='reply')requireValue(target&&m.due===undefined,'Update unavailable.');
       else requireValue(m.target===undefined&&Number.isSafeInteger(m.due)&&m.due>now&&m.due<=now+30*DAY,'Invalid reminder time.');
       // Do not evict any idempotency key while its device may still retry it.
       return mutate(next=>{
@@ -284,6 +321,8 @@ function createEngine(cfg,initial,save,clock=Date.now){
         }
         const row={id:m.id,device:device.id,name:device.name,kind:m.action,at:now,text:m.text,state:'pending',
           target:m.target,title:target?.title,due:m.due};
+        if(change)Object.assign(row,{text:job.text,title:m.operation==='pause'?'Pause schedule':'Resume schedule',
+          operation:m.operation,revision:m.revision});
         next.requests.unshift(row);
         return {id:row.id,state:row.state};
       });

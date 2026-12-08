@@ -84,7 +84,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const ok=await confirm(p,'Pair “'+label(row.name)+'”?',[
       'Check these characters on the requesting device · '+row.check,
       p.path,data.entries.length+' shared updates · '+data.jobs.length+' device schedules',
-      'This tab can see existing and future shared content, mark it read, and submit text or reminder requests. Requests require editor review. Access ends on revocation or service exit.'],'Pair this tab');
+      'This tab can see existing and future shared content, mark it read, and submit replies, reminders and schedule changes. Requests require editor review. Access ends on revocation or service exit.'],'Pair this tab');
     await call(p,info,ok?'approve':'decline',{id:row.id});
     say(ok?'Device paired. Only reviewed updates will be shared.':'Pairing declined.');
   }
@@ -141,7 +141,12 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
       {title:'Shared updates · '+p.name,placeHolder:'Inspect a shared copy or remove it from future syncs'});
     if(!choice)return;
     const {row}=choice;
-    if(await confirm(p,'Remove this shared copy?',[row.title,row.body,'Previously seen copies and any summary text on other devices cannot be erased.'],'Remove update'))
+    const answer=await ui.showInformationMessage(label(row.title),{modal:true,detail:row.body},
+      ...(row.read?[]:['Mark read on all devices']),'Remove update');
+    if(!answer)return;
+    ensure(p);
+    if(answer==='Mark read on all devices')return call(p,info,'markRead',{id:row.id});
+    if(answer==='Remove update'&&await confirm(p,'Remove this shared copy?',[row.title,row.body,'Previously seen copies and any summary text on other devices cannot be erased.'],'Remove update'))
       await call(p,info,'withdraw',{id:row.id});
   }
   async function schedules(p,info,data){
@@ -194,12 +199,17 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const entry=data.entries.find(e=>e.id===r.target);
     const prior=draft();
     if(r.kind==='reply')msg.push(entry?entry.title+'\n'+entry.body:'Original update removed.');
+    else if(r.kind==='change')msg.push(r.title+' · '+r.target+' · Next occurrence '+localTime(r.due),
+      r.operation==='resume'?'Missed work may be delivered on resume.':'Pausing affects all linked devices.');
     else msg.push('One-time reminder · '+localTime(r.due));
     msg.push(r.text);
     const actions=['Dismiss request'];
     if(r.state==='claimed')msg.push('An earlier append has no final receipt. Check the draft first. It cannot be automatically retried.');
     else if(r.kind==='reminder'&&r.due>Date.now())actions.unshift('Schedule reminder');
-    else if(entry){
+    else if(r.kind==='change'){
+      if(data.jobs.some(j=>j.id===r.target&&j.due===r.due&&(j.revision||0)===r.revision))actions.unshift(r.title);
+      else msg.push('The schedule has changed. Dismiss and request a new review.');
+    }else if(r.kind==='reply'&&entry){
       msg.push('This external text will be added to the current Agent draft. It will never be executed or sent automatically.');
       actions.unshift('Append to draft');
     }
@@ -207,7 +217,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     if(!answer)return;
     ensure(p);
     if(answer==='Dismiss request')return call(p,info,'dismiss',{id:r.id});
-    if(answer==='Schedule reminder')return call(p,info,'accept',{id:r.id});
+    if(answer==='Schedule reminder'||(r.kind==='change'&&answer===r.title))return call(p,info,'accept',{id:r.id});
     if(answer!=='Append to draft'||prior!==draft())throw new Error('The destination draft changed. Review again.');
     const {claim}=await call(p,info,'claim',{id:r.id});
     try{
