@@ -68,3 +68,36 @@ test('Node CLI checks syntax via stdin without executing source or returning sou
   c.abort();
   await assert.rejects(pending,/stopped|interrupted/);
 });
+
+const portable=require('../extension/desktopRequest');
+test('portable requests wait for a live matching grant and a reviewed non-overwriting receipt',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ucli-portable-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const p={id:'project-'+'a'.repeat(24),path:root};
+  const source=path.join(root,'ask.json'),dest=path.join(root,'answer.json');
+  const r=await portable.create(source,p.id,'diagnostics','app.js');
+  assert.equal(portable.pending(r,r.expires),false);
+  assert.equal(portable.pending(r,r.created-1),false);
+  await assert.rejects(portable.create(source,p.id,'diagnostics','app.js'),/EEXIST/);
+  await assert.rejects(portable.create(source,p.id,'metadata','../app.js'),/Invalid/);
+  const g={id:'grant',kind:'diagnostics',file:path.join(root,'app.js'),p,doc:{version:4}};
+  const grants=new Map(),receipts=new Map(),context={workspaceState:{
+    get:(key,fallback)=>receipts.get(key)||fallback,update:async(key,value)=>receipts.set(key,value)}};
+  let count=0;
+  const ui={showOpenDialog:async()=>[{scheme:'file',fsPath:source}],showSaveDialog:async()=>({scheme:'file',fsPath:dest}),
+    showWarningMessage:async(_,options,action)=>action};
+  const review=portable.createConnector({context,ui,project:()=>p,grants,validGrant:()=>true,
+    run:async(id,valid)=>{assert.equal(id,g.id);assert(valid());count++;return {version:4,value:{total:3}};}});
+  await assert.rejects(review(),/Waiting/);
+  grants.set(g.id,g);
+  ui.showWarningMessage=async()=>{grants.clear();return 'Review';};
+  await assert.rejects(review(),/revoked/);
+  assert.equal(count,0);
+  grants.set(g.id,g);
+  ui.showWarningMessage=async(_,options,action)=>action;
+  assert.equal(await review(),r.id);
+  await assert.rejects(review(),/already reviewed/);
+  assert.equal(count,1);
+  assert.deepEqual((await portable.inspect(r,dest)).value,{total:3});
+  await assert.rejects(portable.inspect({...r,file:'other.js'},dest),/match/);
+});

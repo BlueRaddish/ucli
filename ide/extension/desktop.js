@@ -133,9 +133,12 @@ function createDesktop(context,{project},vscode=require('vscode')){
       throw error;
     }finally{clearInterval(timer);active=undefined;}
   }
+  const review=require('./desktopRequest').createConnector({context,ui,grants,project,run,
+    validGrant:g=>available(g.p,g.doc)&&g.expires>Date.now()});
   async function show(){
     prune();
-    const rows=[{label:'Register a tool…',action:bind}];
+    const rows=[{label:'Register a tool…',action:bind},
+      {label:'Review a waiting request…',description:'Local JSON file · 15-minute expiry',action:review}];
     if(grants.size)rows.push({label:'Stop and revoke all tools',action:stop});
     for(const g of grants.values()){
       rows.push({label:description(g),description:'Until '+new Date(g.expires).toLocaleTimeString(),action:async()=>{
