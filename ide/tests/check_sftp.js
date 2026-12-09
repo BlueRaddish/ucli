@@ -25,7 +25,7 @@ async function check(){
   const env={SystemRoot:root,WINDIR:root,PATH:[path.join(usr,'bin'),path.join(root,'System32')].join(';'),
     HOME:cwd,USERPROFILE:cwd,TEMP:cwd,TMP:cwd,LANG:'C.UTF-8'};
   async function read(name){
-    assert.equal(path.basename(name),name);
+    assert.ok(/^(?:[a-z0-9 .-]+|job\/(?:status\.json|run-0001\/(?:receipt\.json|result\.txt)))$/.test(name)&&!name.includes('..'));
     let child,closed,spawnError;
     const start=args=>{
       assert.deepEqual(args.slice(-3),['-s','fixture.invalid','sftp']);
@@ -49,10 +49,36 @@ async function check(){
     await assert.rejects(read('binary.txt'),/UTF-8/);
     assert.deepEqual((await fs.readdir(cwd)).sort(),[...fixtures.keys()].sort());
     for(const [name,bytes] of fixtures)assert.deepEqual(await fs.readFile(path.join(cwd,name)),bytes);
+    const {parseStatus,related}=require('../extension/workerStatus');
+    const cli=path.resolve(__dirname,'../../worker/cli.js');
+    const run=async(...args)=>{
+      const {stdout}=await require('node:util').promisify(require('node:child_process').execFile)(
+        process.execPath,[cli,...args],{env,cwd,windowsHide:true,timeout:15000});
+      return JSON.parse(stdout);
+    };
+    const job=path.join(cwd,'job'),input=path.join(cwd,'synthetic.txt');
+    await fs.writeFile(input,'UCLI offline SFTP fixture.',{flag:'wx'});
+    const init=await run('init',job,'--input',input,'--mode','local');
+    const ready=parseStatus(await read('job/status.json'),init.jobId);
+    assert.equal(ready.status,'ready');
+    const plan=await run('review',job);
+    assert.equal(plan.text,'UCLI offline SFTP fixture.');
+    assert.equal(plan.job.mode,'local');
+    await run('run',job,'--approve',plan.approval);
+    const completed=parseStatus(await read('job/status.json'),ready.id);
+    assert.equal(completed.status,'finished');
+    const receipt=JSON.parse(await read(related('/job/status.json',completed.receipt).slice(1)));
+    const output=await read(related('/job/status.json',completed.result).slice(1));
+    assert.equal(receipt.jobId,init.jobId);
+    assert.equal(receipt.occurrence,1);
+    assert.equal(receipt.resultSha256,require('node:crypto').createHash('sha256').update(output).digest('hex'));
+    console.log('PASS · Separate worker process · SFTP status, exact receipt and result match');
   }finally{
     assert.equal(path.dirname(cwd),temp);
     assert.match(path.basename(cwd),/^ucli-sftp-[a-zA-Z0-9]+$/);
     for(const name of fixtures.keys())await fs.rm(path.join(cwd,name),{force:true});
+    await fs.rm(path.join(cwd,'synthetic.txt'),{force:true});
+    await fs.rm(path.join(cwd,'job'),{recursive:true,force:true});
     await fs.rmdir(cwd);
   }
   console.log('PASS · Git for Windows SFTP · exact 128 KiB UTF-8 read, oversized, missing and binary refusals · fixtures intact and removed');

@@ -15,6 +15,12 @@ The system OpenSSH client connects on port 22. UCLI passes `-F none` to skip SSH
 
 Snapshots and previews require a previously verified host key and working noninteractive authentication. Successful file reads are recorded for this window only. They establish a past read, never a persistent connection.
 
+## Inspect a worker
+
+Use a separately powered, owner-controlled machine. The checkout contains `worker/README.md` and `worker/cli.js`. Initialize a new job directory there, review the input and limits on that host, then approve that exact job. The local report counts text. The optional model path requires existing cloud-disabled Ollama weights. A scheduled job needs a persistent session with the worker running. The IDE never starts remote work or submits credentials from this view.
+
+Choose **Inspect worker** under the saved SSH host and enter the absolute path to `status.json`. Review the read before connecting. Check the job ID, latest occurrence, limits, missed count and last report. Refresh checks the same job. A stale heartbeat or unavailable host cannot confirm the outcome. Review a receipt or result using a separate SFTP read. Files are untrusted snapshots. Use the worker's local status command to recheck the stored result. The Windows acceptance test uses a real local SFTP subsystem over pipes without an authenticated network hop.
+
 ## Preview lifetime
 
 Choose a remote port from 1 to 65535 and a free local port from 1024 to 65535. For example, local port 4901 can reach port 3000 on the remote host. UCLI claims the exact local port on 127.0.0.1 before opening the integrated browser. An occupied port stops the operation. Each accepted loopback connection uses a separate OpenSSH stream to the chosen remote loopback port. The preview starts at HTTP. Use a trusted development server because other local programs can access that listener too.

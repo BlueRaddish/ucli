@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const transport=require('./remoteTransport');
+const {parseStatus,related}=require('./workerStatus');
 function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,ssh=transport}){
   const ui=vscode.window;
   const sessions=new Map(),tunnels=new Map(),reads=new Set(),history=new Map();
@@ -67,6 +68,45 @@ function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,
       void ui.showInformationMessage('Local copy · '+host+' · '+file+' · Save As keeps a local file.');
     }finally{reads.delete(controller);}
   }
+  async function worker(p,host){
+    const file=await ui.showInputBox({title:'Worker status · '+host,prompt:'Absolute path to the worker status.json report',
+      validateInput:v=>ssh.validPath(v)&&v.endsWith('/status.json')?undefined:'Use an absolute path ending in /status.json.'});
+    if(!file)return;
+    if(!ssh.validPath(file)||!file.endsWith('/status.json'))throw Error('Invalid worker path.');
+    const get=async name=>{
+      const controller=new AbortController();reads.add(controller);
+      try{
+        check(p);
+        const data=await ssh.readText(host,name,{signal:controller.signal});
+        check(p);return data;
+      }finally{reads.delete(controller);}
+    };
+    let expected;
+    for(;;){
+      if(!await approval(p,host,'Read worker status',file+'\n\nRead one report only. No job starts.'))return;
+      let report;
+      try{report=parseStatus(await get(file),expected);}
+      catch(error){
+        stamp(p,host,'Worker status unavailable · check the original host before retrying');
+        throw error;
+      }
+      expected=report.id;
+      stamp(p,host,'Worker report · '+report.status);
+      const actions=['Refresh'];
+      if(report.receipt)actions.push('Review receipt');
+      if(report.result)actions.push('Review result');
+      const answer=await ui.showInformationMessage('Worker · '+host,{modal:true,detail:report.detail},...actions);
+      if(!answer)return;
+      check(p);
+      if(answer==='Refresh')continue;
+      const next=related(file,answer==='Review receipt'?report.receipt:report.result);
+      if(!ssh.validPath(next))throw Error('Use a valid absolute file path.');
+      if(!await approval(p,host,'Read worker output',next+'\n\nCheck the exact path. Output is untrusted. No changes will be applied.'))return;
+      const text=await get(next);
+      await ui.showInformationMessage('Worker output · '+host,{modal:true,detail:next+'\n\n'+text});
+      return;
+    }
+  }
   async function tunnel(p,host){
     const remote=await ui.showInputBox({title:'Port on '+host,prompt:'Remote development server on loopback',value:'3000',
       validateInput:v=>ssh.validPort(v)?undefined:'Choose 1 to 65535.'});
@@ -124,6 +164,7 @@ function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,
     await ssh.available();check(p);
     if(choice.kind==='terminal'||choice.kind==='agent')return terminal(p,host,choice.kind==='agent');
     if(choice.kind==='snapshot')return snapshot(p,host);
+    if(choice.kind==='worker')return worker(p,host);
     if(choice.kind==='tunnel')return tunnel(p,host);
   }
   async function menu(p){
@@ -157,6 +198,7 @@ function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,
       choice=await ui.showQuickPick([...items,
         {label:'Open interactive SSH…',kind:'terminal',detail:'New shell only. Resume previous work manually.'},
         {label:'Open agent terminal…',kind:'agent',detail:'Run a native agent yourself on this host'},
+        {label:'Inspect worker…',kind:'worker',detail:'Check status, result and delivery receipt over SFTP'},
         {label:'Read file or agent log…',kind:'snapshot',description:'SFTP · local text copy'},
         {label:'Forward a port…',kind:'tunnel',description:'Browser preview'},
         known.includes(host)?{label:'Forget workspace…',kind:'remove'}:{label:'Remember workspace…',kind:'save'}

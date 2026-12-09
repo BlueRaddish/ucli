@@ -29,10 +29,10 @@ function fake(){
       const t={options,count:0,show(){this.count++;},dispose(){state.terminalClosed(this);}};
       terminals.push(t);return t;
     },
-    async showInformationMessage(){},async showTextDocument(doc){state.doc=doc;}
+    async showInformationMessage(title,options){state.display=options?.detail;return state.choices?.shift();},async showTextDocument(doc){state.doc=doc;}
   };
   const vscode={env:{},window:ui,ViewColumn:{Active:1},workspace:{openTextDocument:async doc=>doc}};
-  const ssh={...transport,available:async()=>{},readText:async(host,file)=>{reads.push({host,file});return 'read result';},
+  const ssh={...transport,available:async()=>{},readText:async(host,file)=>{reads.push({host,file});return state.values?.shift()||'read result';},
     forward:async(host,remote,local)=>{
       const stream={host,remote,local,url:'http://127.0.0.1:'+local+'/',close(){this.closed=true;}};
       streams.push(stream);return stream;
@@ -96,4 +96,36 @@ test('preview owns its exact tab, closes on failure, cancellation or disposal, a
   await assert.rejects(s.run(['tunnel'],[...args]),/changed/);
   assert.equal(s.streams.length,3);
   s.dispose();assert.ok(s.streams[2].closed);
+});
+
+const {parseStatus,related}=require('../extension/workerStatus');
+const when=Date.now();
+const report={schema:'ucli-worker/v1',jobId:require('node:crypto').randomUUID(),mode:'local',
+  state:'finished',heartbeatAt:new Date(when).toISOString(),staleAfterMs:30000,occurrence:1,total:1,nextAt:null,
+  missed:0,maxTokens:0,maxTotalTokens:0,receipt:'run-0001/receipt.json',result:'run-0001/result.txt'};
+test('worker inspection reviews a report and fetches only the approved occurrence result',async()=>{
+  const s=fake();
+  s.values=[JSON.stringify(report),'Saved offline results'];
+  s.choices=['Review result'];
+  await s.run(['workspace','worker'],['demo','/jobs/plan/status.json']);
+  assert.deepEqual(s.reads.map(r=>r.file),['/jobs/plan/status.json','/jobs/plan/run-0001/result.txt']);
+  assert.match(s.display,/Saved offline results/);
+  assert.equal(s.terminals.length,0);
+  s.dispose();
+});
+test('worker report binds job and occurrence, rejects stale claims or paths outside the job',async()=>{
+  const running=JSON.stringify({...report,state:'running',result:null,receipt:null});
+  assert.equal(parseStatus(running,report.jobId,when).status,'running');
+  assert.equal(parseStatus(running,report.jobId,when+30000).stale,true);
+  assert.equal(parseStatus(running,report.jobId,when-1).stale,true);
+  assert.throws(()=>parseStatus(running,'another'),/another job/);
+  assert.throws(()=>parseStatus(JSON.stringify({...report,receipt:'run-0002/receipt.json'})),/occurrence/);
+  assert.throws(()=>related('/job/status.json','../other.txt'));
+  const s=fake();
+  s.values=[running,JSON.stringify({...report,jobId:require('node:crypto').randomUUID()})];
+  s.choices=['Refresh'];
+  await assert.rejects(s.run(['workspace','worker'],['demo','/job/status.json']),/another job/);
+  assert.equal(s.reads.length,2);
+  assert.equal(s.terminals.length,0);
+  s.dispose();
 });
