@@ -49,7 +49,10 @@ or the window loses focus.
 tools using this chord, including standalone Murmur, before enabling it.
 The helper checks only Ctrl, Windows, Shift, Alt and the Windows last-input
 timestamp. It leaves normal key delivery to Windows. Extra input, including
-mouse movement, can cancel a held shortcut. Windows may reserve shortcuts or
+mouse movement, can cancel a held shortcut or interrupt a sequence between
+taps. **Stop** or Escape also clears a pending gesture before it can open
+the microphone. A separate single hold leaves continuous capture running.
+Windows may reserve shortcuts or
 handle them before UCLI. No typed characters are collected. The helper adds
 a tray icon. Capture initiated by the global shortcut can continue when another
 app has focus. Use the tray menu, disable the shortcut in Voice, close the tab,
@@ -114,6 +117,21 @@ Closing Voice or changing projects cancels the active request.
 Run `node --test ide/tests/voice.test.js` for synthetic input and controlled
 process streams. The fixtures also exercise reviewed document edits, exact
 alert and conversation bindings, local previews and isolated model cancellation.
+On Windows, run `node ide/tests/check_speech.js --acceptance` with an installed
+English speaking voice and compatible offline dictation language. Windows
+synthesizes a fixed sample into an in-memory WAV and recognizes its text.
+The test compiles the same C# modifier filter and audio lock used by Voice.
+It supplies synthetic modifier states and times, including a wrapping
+Windows tick counter. Two threads compete for an isolated test mutex.
+
+The resulting events drive the real Voice controller through holds, shortcut
+conflicts, double taps and both triple-tap modes. A simulated disconnect
+retains the generated PCM. Two native recognition retries check project
+vocabulary and uncorrected text before a reviewed selection replacement
+and draft append in a disposable editor fixture. The test never starts
+the global listener, opens a microphone, sends keystrokes or plays audio.
+The separate `--fixture` mode writes only the generated WAV for editor QA.
+
 Physical acceptance still needs a Windows dictation language,
 microphone permission, a local input and an installed speaking voice. Verify
 device removal, global shortcut collisions, a partial hold, five-minute

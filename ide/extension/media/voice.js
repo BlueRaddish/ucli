@@ -25,7 +25,7 @@ function controls(){
   q('#reply').disabled=busy||state.muted;
   q('#alert').hidden=!state.canReadAlerts;
   q('#alert').disabled=busy||state.muted;
-  q('#stop').disabled=q('#cancel').disabled=!busy;
+  q('#stop').disabled=q('#cancel').disabled=!busy&&state.stage!=='pending';
   for(const id of ['mic','input','import','destination','clear','vocabulary','accept','next','context'])q('#'+id).disabled=busy;
   q('#recent').disabled=busy||!state.history;
   q('#retry').disabled=busy||!state.hasAudio;

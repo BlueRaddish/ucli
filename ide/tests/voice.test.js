@@ -1,10 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {EventEmitter}=require('node:events');
-const {PassThrough}=require('node:stream');
 const path=require('node:path');
-const Module=require('node:module');
+const {fakeHost,codeFixture,destination,gestureClock}=require('./voice-fixture');
 const core=require('../extension/voice-core');
 
 function clock(){
@@ -84,54 +82,6 @@ test('assistant command recognition accepts only reviewed fixed navigation targe
     assert.equal(core.assistantAction(raw),undefined);
 });
 
-function fakeHost(config={}){
-  const state=new Map(),calls=[],messages=[],children=[],drafts=[];
-  const results={consent:undefined,choice:undefined};
-  let owner={name:'Demo',id:'project-1',path:'C:/test'},current=owner;
-  const hooks={};
-  const bind=name=>fn=>{hooks[name]=fn;return {dispose(){}};};
-  const panel={visible:true,viewColumn:1,reveal(){this.visible=true;},dispose(){hooks.closed();},
-    onDidChangeViewState:bind('visible'),onDidDispose:bind('closed'),webview:{
-      asWebviewUri:s=>s,cspSource:'vscode-webview:',onDidReceiveMessage:bind('message'),
-      postMessage:m=>{messages.push(m);return Promise.resolve(true);}
-    }};
-  const editor={window:{
-    createWebviewPanel(){return panel;},onDidChangeWindowState:bind('focus'),
-    state:{focused:true},
-    showQuickPick:async options=>results.choice?.(options),
-    showInputBox:async options=>results.input?.(options),
-    showWarningMessage:async()=>results.consent,showInformationMessage:async(...args)=>results.review?results.review(...args):results.consent
-  },workspace:{isTrusted:true},env:{},commands:{executeCommand:async name=>calls.push(name)},
-  ViewColumn:{Active:1},Uri:{joinPath:(...parts)=>path.join(...parts)}};
-  config.setup?.(editor);
-  const load=Module._load;
-  let createVoice;
-  try{
-    Module._load=function(name,...args){return name==='vscode'?editor:load.call(this,name,...args);};
-    ({createVoice}=require('../extension/voice'));
-  }finally{
-    Module._load=load;delete require.cache[require.resolve('../extension/voice')];
-  }
-  const context={extensionUri:'extension',subscriptions:[],workspaceState:{
-    get:(k,d)=>state.has(k)?state.get(k):d,update:async(k,v)=>state.set(k,v)
-  }};
-  const events=config.events||[{id:'alert1',projectId:'project-1',title:'Ready',source:'Test',unread:true,at:100}];
-  const voice=createVoice(context,{project:()=>current,projects:{onChange:bind('project')},
-    appendDraft:async (...args)=>drafts.push(args),models:config.models||{status:()=>({enabled:false})},
-    openAlert:async id=>calls.push(id),snapshot:config.snapshot,
-    activity:{list:()=>events.map(e=>({...e}))},launch(kind){
-      const child=new EventEmitter();
-      Object.assign(child,{kind,stdin:new PassThrough(),stdout:new PassThrough(),
-        kill(){child.killed=true;},line(text){child.stdout.write(text+'\n');},
-        close(code=0){child.stdout.end();child.emit('close',code);}});
-      children.push(child);return child;
-    }});
-  voice.home();
-  const send=(type,extra={})=>hooks.message({type,...extra});
-  return {hooks,results,send,state,voice,panel,calls,drafts,children,messages,events,editor,
-    last:()=>messages.at(-1),switchProject(){current={...owner,id:'project-2'};hooks.project();},
-    changeAlert(){events[0].turnId='a newer turn';},end(){panel.dispose();}};
-}
 test('synthetic audio completes locally and cannot submit a draft before user review',async t=>{
   const h=fakeHost();t.after(h.end);
   await h.send('ready');assert.equal(h.children.length,0);
@@ -186,21 +136,6 @@ test('global gestures require explicit consent and detach on project change',{sk
   h.switchProject();assert(h.children[0].killed);assert(!h.last().hotkeys);
 });
 
-function codeFixture(t){
-  const uri={scheme:'file',fsPath:'C:/test/src/name.js'},applied=[];
-  const selection={start:{line:0,character:4},end:{line:0,character:7}};
-  const doc={version:3,uri,getText:()=> 'old',offsetAt:p=>p.character};
-  const h=fakeHost({setup:editor=>{
-    editor.window.activeTextEditor={document:doc,selection,selections:[selection]};
-    editor.workspace.getWorkspaceFolder=()=>({uri:{fsPath:'C:/test'}});
-    editor.workspace.textDocuments=[doc];
-    editor.WorkspaceEdit=class{replace(...change){this.change=change;}};
-    editor.workspace.applyEdit=async edit=>{applied.push(edit.change);return true;};
-  }});
-  t.after(h.end);
-  return {h,uri,applied,doc,selection};
-}
-const destination=(h,value)=>h.send('destination',{destination:value});
 test('editor insertion needs review, keeps the captured selection and consumes it once',async t=>{
   const {h,uri,applied,selection}=codeFixture(t);
   await destination(h,'editor');assert.match(h.last().targetLabel,/name\.js/);
@@ -357,6 +292,7 @@ test('Voice page exposes each reviewed output, restores an exact original and pr
     render({destination:value});
     q('#use').onclick();assert.equal(messages.at(-1).type,value==='review'?'keep':value);
   }
+  render({stage:'pending'});assert(!q('#stop').disabled);assert(!q('#cancel').disabled);
   render({busy:true,stage:'model'});assert(q('#use').disabled);assert(!q('#stop').disabled);
   q('#stop').onclick();assert.equal(messages.at(-1).type,'stop');
 });
@@ -376,4 +312,103 @@ test('changing an optional project note during review blocks model dispatch',asy
   await h.send('context');await h.send('edit',{text:'Q'});
   h.results.review=()=>{note.text='Changed context';return 'Continue';};
   await h.send('conversation');assert.equal(sent.length,0);assert.match(h.last().detail,/changed/);
+});
+
+test('Stop, Escape, hide and blur disarm pending local gestures before the 300 ms capture delay',async t=>{
+  const clock=gestureClock(),h=fakeHost({gestureClock:clock});t.after(h.end);
+  const down=async()=>{
+    await h.send('gesture',{event:'down'});assert.equal(h.last().stage,'pending');
+  };
+  await down();clock.to(299);h.voice.stop();clock.to(400);
+  assert.equal(h.last().stage,'idle');
+  await down();clock.to(500);await h.send('cancel');clock.to(1000);
+  await down();h.panel.visible=false;h.hooks.visible();clock.to(1400);
+  assert.equal(h.last().stage,'idle');h.panel.visible=true;
+  await down();h.hooks.focus({focused:false});clock.to(1900);
+  assert.equal(h.last().stage,'idle');assert.equal(h.children.length,0);
+  await down();clock.to(2200);assert.equal(h.children.length,1);
+  await h.send('gesture',{event:'up'});assert(h.children[0].killed);
+  h.children[0].line('READY');assert.equal(h.last().stage,'idle');
+});
+
+test('pending global taps cannot restart recording after cancellation and unrelated holds leave a toggle alone',
+  {skip:process.platform!=='win32'},async t=>{
+    const clock=gestureClock(),h=fakeHost({gestureClock:clock});t.after(h.end);
+    h.results.consent='Enable for this tab';
+    await h.voice.hotkeys();
+    const listener=h.children[0];listener.line('READY');
+    const tap=at=>{clock.to(at);listener.line('down');clock.to(at+45);listener.line('up');};
+    tap(0);tap(90);await h.send('cancel');clock.to(500);
+    assert.equal(h.children.length,1);
+    tap(600);tap(690);clock.to(1035);
+    const recording=h.children[1];recording.line('READY');
+    assert.equal(h.last().stage,'listening');
+    listener.line('down');clock.to(1400);listener.line('invalid');
+    assert(!recording.killed);assert(!recording.stdin.writableEnded);
+    listener.line('down');clock.to(1750);listener.line('up');
+    assert(!recording.stdin.writableEnded);
+    await h.send('stop');assert(recording.stdin.writableEnded);
+    recording.close();assert.equal(h.last().stage,'idle');
+  });
+
+test('busy and missing audio inputs never enter Listening or overwrite the retained retry audio',async t=>{
+  const h=fakeHost();t.after(h.end);
+  await h.send('mic');const first=h.children[0];
+  first.line('READY');first.line('PCM AAA=');first.close(1);
+  assert(h.last().hasAudio);
+  const prior=h.messages.length;
+  for(const reason of ['BUSY','MISSING']){
+    await h.send('mic');const child=h.children.at(-1);
+    child.line(reason);assert(child.killed);child.line('READY');child.close();
+    assert.equal(h.last().stage,'idle');assert(h.last().hasAudio);
+  }
+  assert(!h.messages.slice(prior).some(m=>m.stage==='listening'));
+  await h.send('retry');const retry=h.children.at(-1);
+  assert.deepEqual(retry.stdin.read(),core.encodePCM(Buffer.alloc(2)));
+});
+
+test('a synthetic microphone selection stays bound and device reordering requires fresh review',async t=>{
+  const h=fakeHost();t.after(h.end);
+  h.results.choice=rows=>rows[1];
+  const loading=h.send('input');const list=h.children.at(-1);
+  const name=Buffer.from('Synthetic headset').toString('base64');
+  list.line('INPUT 4 '+name);list.close();await loading;
+  assert.equal(h.last().input,'Synthetic headset');
+  await h.send('mic');const capture=h.children.at(-1);
+  assert.equal(capture.stdin.read().toString(),'4 '+name+'\n');
+  capture.line('MISSING');capture.close();
+  assert.match(h.last().detail,/Select a microphone again/);
+  assert.equal(h.children.length,2);
+});
+
+test('a damaged microphone packet retains only the preceding complete samples for explicit retry',async t=>{
+  const h=fakeHost();t.after(h.end);
+  await h.send('mic');const capture=h.children[0];
+  capture.line('READY');capture.line('PCM AQI=');capture.line('PCM AQID');
+  assert(capture.killed);assert(h.last().hasAudio);
+  assert.match(h.last().detail,/incomplete audio.*Retry audio/);
+  capture.close();assert.equal(h.children.length,1);
+  await h.send('retry');const retry=h.children[1];
+  assert.deepEqual(retry.stdin.read(),core.encodePCM(Buffer.from([1,2])));
+});
+
+test('the five minute buffer ceiling stops once and excludes late data',async t=>{
+  const h=fakeHost();t.after(h.end);
+  await h.send('mic');const capture=h.children[0];capture.line('READY');
+  const frame='PCM '+Buffer.alloc(3200).toString('base64');
+  for(let i=0;i<core.MAX_MS/100;i++)capture.line(frame);
+  assert(capture.stdin.writableEnded);
+  assert.equal(capture.stdin.read().toString(),'default\nstop\n');
+  capture.line('PCM AQI=');capture.close();
+  const wave=h.children[1].stdin.read();
+  assert.equal(wave.length,44+core.MAX_MS*32);assert.equal(wave.readUInt16LE(wave.length-2),0);
+  assert.equal(h.children.length,2);
+});
+
+test('a delayed hold from an earlier recording cannot arm a new take after Stop',async t=>{
+  const clock=gestureClock(),h=fakeHost({gestureClock:clock});t.after(h.end);
+  await h.send('mic');const original=h.children[0];original.line('READY');
+  await h.send('gesture',{event:'down'});clock.to(200);
+  await h.send('stop');original.close();clock.to(400);
+  assert.equal(h.children.length,1);assert.equal(h.last().stage,'idle');
 });

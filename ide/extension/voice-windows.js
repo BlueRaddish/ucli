@@ -126,11 +126,15 @@ public static class UcliCapture {
         Console.WriteLine("MISSING");return;
       }
     }
-    using(var gate=new Mutex(false,@"Local\UCLI-Voice-Audio")){
+    if(!TryExclusive(@"Local\UCLI-Voice-Audio",delegate{Capture(index);}))
+      Console.WriteLine("BUSY");
+  }
+  public static bool TryExclusive(string name,Action record){
+    using(var gate=new Mutex(false,name)){
       bool owned;
       try{owned=gate.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
-      if(!owned){Console.WriteLine("BUSY");return;}
-      try{Capture(index);}finally{gate.ReleaseMutex();}
+      if(!owned)return false;
+      try{record();return true;}finally{gate.ReleaseMutex();}
     }
   }
   static void Capture(uint index){
@@ -193,6 +197,31 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+// This state machine consumes modifier snapshots only. It can also be driven
+// without installing the tray, reading real key state or opening a microphone.
+public sealed class UcliChord {
+  bool initialized,priorDown,priorCtrl,priorWin,recentRelease;
+  bool blocked=true;
+  uint previousInput,releasedAt;
+  public string Sample(bool ctrl,bool win,bool conflict,uint lastInput,uint now){
+    bool down=ctrl&&win;
+    bool extra=conflict||(initialized&&previousInput!=lastInput&&ctrl==priorCtrl&&win==priorWin);
+    string result=null;
+    if(recentRelease&&unchecked(now-releasedAt)>=300)recentRelease=false;
+    if(initialized&&!blocked){
+      if(extra&&(priorDown||down||recentRelease)){
+        result="invalid";blocked=true;recentRelease=false;
+      }else if(down!=priorDown){
+        result=down?"down":"up";
+        recentRelease=!down;
+        if(recentRelease)releasedAt=now;
+      }
+    }
+    if(!ctrl&&!win)blocked=false;
+    initialized=true;previousInput=lastInput;priorDown=down;priorCtrl=ctrl;priorWin=win;
+    return result;
+  }
+}
 public static class UcliGesture {
   [StructLayout(LayoutKind.Sequential)]
   struct LastInput { public uint size,time; }
@@ -230,7 +259,7 @@ public static class UcliGesture {
       tray.Visible=true;
       string previousDisplay="idle";
       var input=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
-      bool initialized=false,priorDown=false,blocked=true,priorCtrl=false,priorWin=false;
+      var chord=new UcliChord();
       timer.Interval=15;
       timer.Tick+=delegate{
         if(closing){Application.ExitThread();return;}
@@ -242,20 +271,9 @@ public static class UcliGesture {
             display=="pending"?"UCLI Voice · Waiting":"UCLI Voice · Ctrl + Win enabled";
         }
         bool ctrl=Held(0x11), win=Held(0x5B)||Held(0x5C);
-        bool down=ctrl&&win;
-        uint before=input.time;
         if(!GetLastInputInfo(ref input)){Application.ExitThread();return;}
-        bool extra=Held(0x10)||Held(0x12)||
-          (initialized&&before!=input.time&&ctrl==priorCtrl&&win==priorWin);
-        if(initialized&&!blocked){
-          if(extra && (priorDown||down)){
-            Console.WriteLine("invalid");blocked=true;
-          }else if(down!=priorDown){
-            Console.WriteLine(down?"down":"up");
-          }
-        }
-        if(!ctrl&&!win)blocked=false;
-        initialized=true;priorDown=down;priorCtrl=ctrl;priorWin=win;
+        string transition=chord.Sample(ctrl,win,Held(0x10)||Held(0x12),input.time,unchecked((uint)Environment.TickCount));
+        if(transition!=null)Console.WriteLine(transition);
       };
       timer.Start();
       Console.WriteLine("READY");

@@ -22,14 +22,14 @@ function helper(program){
   return child;
 }
 
-function createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,launch=helper}){
+function createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,launch=helper,gestureClock}){
   const ui=vscode.window;
   let panel,owner,job,keys,input=DEFAULT,destination='review',history=[],lastWave,revision=0;
   let text='',muted=false,pending=false,choosing=false,disposed=false;
   let target,draft,question,previousTake,selectedNote,exchange,wordsEnabled=true;
   const spoken=new Set();
-  const local=gesture(action=>trigger(action,false));
-  const globalChord=gesture(action=>trigger(action,true));
+  const local=gesture(action=>trigger(action,false),gestureClock);
+  const globalChord=gesture(action=>trigger(action,true),gestureClock);
   const key=()=> 'ucli.voice.words.v1.'+owner.id;
   const vocabulary=()=>{
     const stored=context.workspaceState.get(key(),[]);
@@ -68,6 +68,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     post(detail,{value:text});return true;
   }
   function cancel(detail='Stopped. The previous transcript is unchanged.'){
+    local.reset();globalChord.reset();
     const old=job;job=undefined;
     if(old){
       clearTimeout(old.timer);clearTimeout(old.kill);clearInterval(old.watchQuiet);
@@ -81,9 +82,12 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     pending=false;post(detail);
   }
   function stop(){
-    if(!job)return;
+    if(!job){if(pending)cancel('Shortcut cancelled.');return;}
     if(job.kind!=='capture'||!job.ready)return cancel();
     if(job.kill)return;
+    // A second gesture may already be counting taps while recording. A
+    // deliberate stop must not let its timer start a new take afterwards.
+    local.reset();globalChord.reset();pending=false;
     const task=job;
     task.child.stdin.end('stop\n');
     post('Finishing the recording…');
@@ -94,7 +98,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(job)throw new Error('Stop the current voice action first.');
     const child=launch(kind);
     const task=job={kind,child,ready:false};
-    const fail=detail=>{if(job===task)cancel(detail);};
+    const fail=detail=>{if(job===task)interrupt(detail);};
     child.once('error',()=>fail('Windows speech could not start. Check PowerShell and your installed speech language.'));
     child.once('close',code=>{
       if(job!==task)return;
@@ -132,7 +136,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     post('Transcribing '+origin+' on this computer…');
     task.child.stdin.end(lastWave);
   }
-  function capture(source){
+  function capture(source,held=false){
     check();
     if(job||choosing||(!panel.visible&&source!=='global'))return;
     const chunks=[];
@@ -155,7 +159,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       transcribe('the recording');
     },MAX_MS+15000);
     task.partial=()=>size?encodePCM(Buffer.concat(chunks,size)):undefined;
-    task.source=source;
+    task.source=source;task.held=held;
     task.child.stdin.write(input.token+'\n');
     post('Opening microphone… Wait for Listening.');
   }
@@ -232,18 +236,18 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
 
 
   function trigger(action,global){
-    pending=false;
-    if(!panel||!owner||owner.id!==project()?.id||choosing||!trusted()||(global&&!keys?.ready))return;
     const source=global?'global':'space';
+    if(pending===source)pending=false;
+    if(!panel||!owner||owner.id!==project()?.id||choosing||!trusted()||(global&&!keys?.ready))return;
     try{
       if(action==='pending'){
-        if(!job){pending=true;post('Hold to record · Double-tap to toggle');}
+        if(!job){pending=source;post('Hold to record · Double-tap to toggle');}
       }else if(action==='idle'){
         if(!job)post('Microphone off');
-      }else if(action==='hold'&&!job)capture(source);
-      else if(action==='release'&&job?.kind==='capture'&&job.source===source)stop();
+      }else if(action==='hold'&&!job)capture(source,true);
+      else if(action==='release'&&job?.held&&job.source===source)stop();
       else if(action==='cancel'){
-        if(job?.source===source)cancel('Shortcut cancelled. No new audio was kept.');
+        if(job?.held&&job.source===source)cancel('Shortcut cancelled. No new audio was kept.');
         else if(!job)post('Shortcut cancelled.');
       }else if(action==='double'||action==='triple'&&destination==='assistant'){
         if(job?.kind==='capture')stop();
@@ -587,6 +591,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     view.onDidChangeViewState(()=>{
       if(panel!==view||view.visible)return;
       local.reset();
+      if(pending==='space'){pending=false;post('Microphone off');}
       if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when Voice was hidden.');
     });
     view.onDidDispose(()=>{if(panel===view){panel=undefined;reset();}});
@@ -611,6 +616,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   }),ui.onDidChangeWindowState(w=>{
     if(!w.focused){
       local.reset();
+      if(pending==='space'){pending=false;post('Microphone off');}
       if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});

@@ -38,3 +38,8 @@ if(process.argv.includes('--fixture')){
   fs.mkdirSync(folder,{recursive:true});
   fs.writeFileSync(path.join(folder,'generated-qa-speech.wav'),wave);
 }
+if(process.argv.includes('--acceptance')){
+  require('./voice-windows-check').verify({powershell,wave,transcribe}).catch(error=>{
+    console.error(error);process.exitCode=1;
+  });
+}
