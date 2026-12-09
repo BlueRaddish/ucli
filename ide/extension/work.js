@@ -107,4 +107,5 @@ function commandTracker(context, {activity, refresh}) {
   }
   return {start, get:turn => live.get(turn)};
 }
-module.exports = {createInbox, evidence, commandTracker};
+const {createNativeWork}=require('./workNative');
+module.exports = {createInbox, evidence, commandTracker, createNativeWork};

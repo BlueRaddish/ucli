@@ -1,6 +1,7 @@
 'use strict';
 // Per-launch Claude Code command hook. Never emit stdout, read transcripts,
 // or forward prompt, tool arguments, notification text or response content.
+const {observe}=require('../workNativeFields');
 const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -20,9 +21,19 @@ function relativeFile(root, file) {
   return relative.split(path.sep).join('/');
 }
 
-function summarize(input, root) {
-  if (!input || input.agent_id) return;
+function summarize(input, root, team = false) {
+  if (!input) return;
   const brief = {sessionId:input.session_id, turnId:input.prompt_id || input.turn_id || ''};
+  const native=observe(input,team);
+  if(native){
+    const result={...brief,kind:'native',native};
+    if(native.kind==='permission'&&['Edit','Write','Read','MultiEdit','NotebookEdit'].includes(native.tool)){
+      const target=input.tool_input?.file_path||input.tool_input?.notebook_path;
+      if(typeof target==='string'&&path.isAbsolute(target))result.file=relativeFile(root,target);
+    }
+    return result;
+  }
+  if(input.agent_id)return;
   switch (input.hook_event_name) {
     case 'UserPromptSubmit': return {...brief, kind:'prompt'};
     case 'Stop': return {...brief, kind:'stop'};
@@ -55,7 +66,7 @@ async function run() {
     if (size > 8 * 1024 * 1024) throw new Error('Hook envelope exceeds limit');
     chunks.push(chunk);
   }
-  const payload = summarize(JSON.parse(Buffer.concat(chunks).toString('utf8')), root);
+  const payload = summarize(JSON.parse(Buffer.concat(chunks).toString('utf8')), root,process.argv[5]==='team');
   if (!payload) return;
   await new Promise((resolve, reject) => {
     const socket = net.createConnection(endpoint);

@@ -6,6 +6,7 @@ const net = require('node:net');
 const crypto = require('node:crypto');
 const {tools, edits, relativeFile} = require('./hooks/claude');
 
+const nativeFields=require('./workNativeFields');
 const KEY = 'ucli.activity.v1';
 const LIMIT = 300;
 const states = new Set(['running', 'waiting', 'ended', 'failed', 'result', 'log']);
@@ -27,6 +28,11 @@ function cleanEvent(event) {
     detail:typeof event.detail === 'string' ? event.detail.slice(0, 1500) : '',
     at:new Date(event.at ?? Date.now()).toISOString(), unread:alerts.has(state)
   };
+  if(event.native!==undefined){
+    const meta=nativeFields.clean(event.native);
+    if(!meta||result.source!=='Claude Code')throw new Error('Unsupported native observation.');
+    result.native=meta;
+  }
   if (event.file !== undefined) {
     if (typeof event.file !== 'string' || event.file.length > 512 || /[:\x00-\x1f]/.test(event.file) ||
         event.file.split(/[\\/]/).some(part => !part || part === '..' || part === '.'))
@@ -48,7 +54,7 @@ const labels = new Map([
   ['failure', ['failed', 'Turn failed']]
 ]);
 
-function claudeReceiver({projectId, paneId, cwd}, record) {
+function claudeReceiver({projectId, paneId, cwd, nativeTeam}, record) {
   // prompt_id is absent on some client versions. Use a local generation for
   // deduplication only, leaving the actual turn ID unknown in the inspector.
   let generation = 0, currentSession, currentTurn;
@@ -57,6 +63,17 @@ function claudeReceiver({projectId, paneId, cwd}, record) {
     if (!/^[\w.-]{1,128}$/.test(identity(sessionId,'native session')) ||
         ![turnId, toolId].every(id => typeof id === 'string' && /^[\w.-]{0,128}$/.test(id)))
       throw new Error('Malformed native activity identifiers.');
+    if(kind==='native'){
+      const native=nativeFields.clean(payload.native);
+      if(!native||!nativeFields.allowed(native,nativeTeam))throw new Error('Unsupported native activity.');
+      if(currentSession&&(currentSession!==sessionId||(currentTurn&&turnId&&currentTurn!==turnId)))return;
+      const file=native.kind==='permission'?relativeFile(cwd,payload.file):undefined;
+      // PermissionRequest has no native tool_use_id. Keep each observation
+      // distinct without representing this local alert ID as a native ID.
+      await record({id:'claude-'+crypto.randomUUID(),projectId,paneId,sessionId,turnId,source:'Claude Code',
+        ...nativeFields.describe(native),native,file});
+      return;
+    }
     const tool = tools.includes(kind);
     if (!tool && !labels.has(kind)) throw new Error('Unsupported native event.');
     if (kind === 'prompt') {
@@ -140,8 +157,9 @@ async function openHook(options, record) {
     });
     const command = {type:'command', command:node, timeout:4,
       args:[path.join(__dirname,'hooks','claude.js'), endpoint, options.cwd, nonce]};
+    if(options.nativeTeam)command.args.push('team');
     const hooks = {};
-    for (const kind of ['UserPromptSubmit','Notification','Stop','StopFailure','PostToolUse']) {
+    for (const kind of ['UserPromptSubmit','Notification','Stop','StopFailure','PostToolUse','PermissionRequest',...(options.nativeTeam?['SubagentStart','SubagentStop','TeammateIdle','TaskCreated','TaskCompleted']:[])]) {
       const entry = {hooks:[command]};
       if (kind === 'Notification') entry.matcher = 'permission_prompt|idle_prompt|elicitation_dialog';
       if (kind === 'PostToolUse') entry.matcher = tools.join('|');
@@ -158,7 +176,8 @@ async function openHook(options, record) {
 function createActivity(context, onChange = () => {}) {
   const store = context.workspaceState;
   const hooks = new Map();
-  let events = store.get(KEY, []).slice(0,LIMIT);
+  let events = store.get(KEY, []).slice(0,LIMIT).map(event=>event.native?
+    {...event,native:nativeFields.clean(event.native)}:event);
   let pending = Promise.resolve();
   // Serialize all mutations, including read receipts. Publish only after the
   // workspace store acknowledges a change. A failed update must not poison the queue.
@@ -200,7 +219,7 @@ function createActivity(context, onChange = () => {}) {
       return {...event,unread:false};
     });
   }
-  async function prepareClaude({projectId,paneId,cwd}) {
+  async function prepareClaude({projectId,paneId,cwd,nativeTeam=false}) {
     identity(projectId,'project');
     identity(paneId,'pane');
     if (!path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error('Select a local project folder.');
@@ -208,7 +227,7 @@ function createActivity(context, onChange = () => {}) {
     const pendingHook = {close() {}};
     hooks.set(paneId, pendingHook);
     try {
-      const hook = await openHook({projectId,paneId,cwd},record);
+      const hook = await openHook({projectId,paneId,cwd,nativeTeam:nativeTeam===true},record);
       if (hooks.get(paneId) !== pendingHook) {
         hook.close();
         throw new Error('The pane closed before launch.');
