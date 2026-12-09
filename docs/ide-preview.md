@@ -1,4 +1,4 @@
-# UCLI 0.7.0 development preview
+# UCLI 0.8.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -27,6 +27,14 @@ Choose **External Sessions → Add session files**. Select up to 12 cly snapshot
 - [Workflow Board](ide-workflows.md) supports independent tasks, prerequisites, worktrees, reviewed shell commands, evidence and manual handoffs. Use the original agent terminal for approvals.
 - **Publish Note to PARA** uses a local `~/bin/para-write` installation, its validator, Bash and a mounted vault. Choose an ordinary Assistant note and the owning project README. Review the prepared Markdown and unique Inbox destination before publishing. Reopening that note revision checks Drive without resubmission. If the outcome is uncertain, resolve the destination manually. Private reply notes are excluded. Avoid concurrent publication from separate windows.
 
+## Review a desktop tool
+
+Choose **Desktop Tools → Register a tool**. Pick an open project file and a read-only action. Diagnostics returns cached counts. Saved file details returns size and modification time. JavaScript syntax checks use the standard local Node.js installation with `--check` on stdin. Files ending in .mjs use ES module syntax. The .js and .cjs checks assume CommonJS. No script runs. A syntax result covers parsing only.
+
+Registration lasts ten minutes at most. Each run requires confirmation. An open local control session can list tool IDs and request a run. It receives only the approved result. Changes during review invalidate the request. **Stop and Revoke Desktop Tools** cancels pending operations and removes all registrations. Desktop Tools keeps the latest 50 review decisions in memory for this window. A result ready for the caller does not prove the program received it. Revoking cannot withdraw an already shared result.
+
+Use [Search memory](ide-memory.md) under Notes for scoped content search and excerpt review. In Schedules, inspect a saved job, its time zone and manual receipts, and review missed occurrences. Model summaries require a separate review. For a reusable multi-step handoff, choose **Delivery plan** on the Workflow Board, supply the required brief, connect named outputs and check the plan.
+
 ## Inspect, dictate and transfer
 
 **Pick Element from HTML Snapshot** opens a static representation of a project HTML file up to 1 MiB. Click a node, inspect its structural selector and text, remove anything sensitive, then append it to the draft. Up to 3,500 nodes and 32 levels are rendered. Scripts, network loads and form values are disabled. A snapshot cannot access a signed-in browser, live styles, console or changing state.
@@ -50,6 +58,8 @@ Enable local control in one trusted window first. Keep its session descriptor pr
 ```powershell
 node ide/extension/ucli-ide.js complete
 node ide/extension/ucli-ide.js capabilities
+node ide/extension/ucli-ide.js tools
+node ide/extension/ucli-ide.js tool REGISTRATION_ID
 node ide/extension/ucli-ide.js overview PROJECT_ID
 node ide/extension/ucli-ide.js page BROWSER_ID
 node ide/extension/ucli-ide.js click BROWSER_ID SNAPSHOT_ID 2
@@ -67,7 +77,7 @@ node ide/extension/ucli-ide.js draft AGENT_ID unique_request_001 "Review the lat
 
 **events** returns retained event IDs, state, time and project/pane IDs. **watch** polls for changes every 1.5 seconds until closure or interruption. **output** requires a separate confirmation of the exact tracked shell output. **draft** accepts up to 2 KiB, requires a one-use request ID of 12–96 letters, digits, underscores or hyphens, and asks for approval in the editor. It appends to the active project's Agent draft without submission. CLI arguments may appear in process listings or shell history. Omit secrets. No shell input or provider send is exposed.
 
-## Combined acceptance pass for later
+## Repeatable acceptance checks
 
 1. Build, run the Node suites, then run the private Windows editor harness. Repeat switch, restore, stale target and cancelled command cases with the new commands visible in narrow, light and dark layouts.
 2. Use synthetic exports, same-name projects and a deliberately mismatched session. Verify drafts and reviewed output cannot cross projects, stale IDs or cancelled approvals. Test reminder snooze, quiet hours, watch expiry, restart and receipt reconciliation with a disposable workspace.

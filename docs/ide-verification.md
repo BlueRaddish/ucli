@@ -1,5 +1,17 @@
 # IDE verification
 
+## Windows development preview 0.8.0
+
+December 20, 2026. Repeat the 0.7.0 commands below from this checkout. Node passed 194 tests with no skips. With generated WAV input, VSCodium passed 134 checks at `.build/ide/qa-20261220T001438/receipt.json`. The run used a disposable workspace on a separate desktop. Foreground windows and clipboard were preserved.
+
+- Registered a single desktop action, approved its result from local control and denied replay after revocation. Separate tests invoked Node's real parser and interrupted an active check.
+- Searched a session note, reviewed one matching line and cancelled without changing the Agent draft. An isolated copy of the PARA validator rejected a blank tag field in the old note template. Removing that field allowed preparation. Live publication from the editor remains unverified.
+- Created, ran and inspected a local schedule. The first attempt stalled on a Save dialog for an untitled report. Assistant reports now open read-only. The test checks for a clean document and closes it. Temporary storage tests raced two claims and checked missed-run recovery.
+- Exercised named workflow inputs and connections, preflight checks and list/map switching.
+- Chromium verified reviewed pause and resume, alert notices and reply retry. Android API 35 passed installation, two launches, pairing, sync, read and revocation on the separate Devices build. Physical devices, background OS delivery and distribution are outstanding.
+
+The [roadmap](ide-roadmap.md) describes the local acceptance scope. The 0.7.0 limitations for real subscriptions, paid traffic, physical audio, remote hosts and independent deployment still apply.
+
 ## Windows development preview 0.7.0
 
 December 19–20, 2026. Run from the repository root on a prepared Windows host. The speech option generates a short local WAV using the installed Windows synthesizer. The editor passes it through the offline recognizer without using the microphone or playing audio.

@@ -1,6 +1,6 @@
 # UCLI — what to build next
 
-December 19, 2026 · Proposed build order · Windows first
+December 20, 2026 · Proposed build order · Windows first
 
 **Project and attention milestone** — Leave two projects open. While you edit one, an agent in the other asks a question. See which agent needs you, jump to its exact terminal, inspect the change, then return to your draft. No new model connection is required.
 
@@ -31,7 +31,7 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.7.0
+## Development preview · 0.8.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
@@ -41,13 +41,13 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 | 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Verified native replies and approvals, child process attribution |
 | 4 | Codex, Claude Code, Ollama and paid Anthropic API selectors, reviewed sends, history, Codex resume and stop | Actual account and provider verification, live sends and full CLI parity |
 | 5 | Project presets, effort and token choices, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
-| 6 | Git worktrees, workflow map, parallel review terminals, evidence gates and retry | Native teams and unattended execution |
-| 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use click, fill and navigation | Wider tool support and review with signed-in test sites |
+| 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Native teams and unattended execution |
+| 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use web actions and reviewed desktop tools | Wider tool support and review with signed-in test sites |
 | 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, Promptify and read-aloud | Hardware verification, realtime and phone microphones |
-| 9 | Local schedules, selectable sources and instructions, saved briefings, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
-| 10 | SSH terminals, port forwarding, file transfers, paired browser tabs, 24-hour local worker and separate offline and paired development APKs | Hosted execution, push notifications, release signing and physical device checks |
+| 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
+| 10 | SSH terminals, port forwarding, file transfers, paired schedule requests, 24-hour local worker and separate offline and paired development APKs | Hosted execution, push notifications, release signing and physical device checks |
 
-**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
+**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Desktop tools are read-only and bound to one open file. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
 
 ## 1. Find the agent that needs you
 
@@ -79,7 +79,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.7.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
+**0.8.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
@@ -126,8 +126,8 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 - [x] **43 · Give parallel edits separate Git worktrees** (C13). Name the branch and base for each task. Review changes before merging and protect dirty worktrees during cleanup.
 - [ ] **44 · Show native agent teams as panes** (C24). Start with a supported team integration. Identify each member, assigned task, current state and requests for attention. Keep the native coordinator in control.
-- [ ] **45 · Define a reusable workflow.** Use Input → Agent → Tools → Result → Delivery. Name reusable inputs, expected outputs, permitted tools, account constraints and destinations.
-- [ ] **46 · Edit the workflow visually.** Connect named outputs to downstream inputs, inspect the same plan as a list and catch missing inputs, incompatible tools or cycles before execution.
+- [x] **45 · Define a reusable workflow.** Use Input → Agent → Tools → Result → Delivery. Name reusable inputs, expected outputs, permitted tools, account constraints and destinations.
+- [x] **46 · Edit the workflow visually.** Connect named outputs to downstream inputs, inspect the same plan as a list and catch missing inputs, incompatible tools or cycles before execution.
 - [x] **47 · Run dependent tasks.** Launch independent steps in parallel up to a chosen limit. Keep blocked steps waiting for their prerequisites and persist progress if the editor closes.
 - [x] **48 · Hand work to a different agent.** Pass selected files, patches, decisions and remaining questions to a reviewer or implementer. Preview exactly what crosses provider or account boundaries.
 - [x] **49 · Verify results per task.** Attach a test, artifact check or review requirement. Show evidence, failures and skipped checks. A finished agent turn alone cannot satisfy the requirement.
@@ -137,14 +137,14 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 7. Work with web pages and desktop tools
 
-**0.7.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.8.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
 - [x] **53 · Let an agent inspect a chosen browser pane** (C14). Grant scoped read access to a page snapshot, screenshot and console errors. Show the captured target and exclude unrelated tabs.
 - [x] **54 · Allow scoped browser actions** (C14). Support navigation, click and fill on the authorized page. Recheck the target after navigation and stop on an expired grant or unexpected destination.
-- [ ] **55 · Connect desktop tools.** Register supported app APIs, CLI commands and native integrations with explicit scopes. Prefer background execution that preserves foreground typing, focus and clipboard.
-- [ ] **56 · Review and stop tool use.** Show the requested action, target, permission decision and observed result. Revoke a grant, interrupt further actions and surface uncertain side effects before retrying.
+- [x] **55 · Connect desktop tools.** Register supported app APIs, CLI commands and native integrations with explicit scopes. Prefer background execution that preserves foreground typing, focus and clipboard.
+- [x] **56 · Review and stop tool use.** Show the requested action, target, permission decision and observed result. Revoke a grant, interrupt further actions and surface uncertain side effects before retrying.
 
 **Try it** — Pick a broken button on a local preview, attach it to a draft, then grant inspection of that pane only. A second signed-in profile must stay inaccessible and typing in the editor must continue uninterrupted.
 
@@ -166,13 +166,13 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 ## 9. Manage memory and recurring work
 
 - [x] **67 · Give everyday work a home.** Show AI tasks, personal checklists, upcoming schedules and recent notes together, filterable by project. Keep the code editor one action away.
-- [ ] **68 · Browse the second brain.** Search project notes, session memories, digests and linked PARA material. Open the original source and preview selected excerpts before attaching them to a prompt.
+- [x] **68 · Browse the second brain.** Search project notes, session memories, digests and linked PARA material. Open the original source and preview selected excerpts before attaching them to a prompt.
 - [x] **69 · Turn decisions into checklist items.** Capture an action from a note or run, retain its source and due date, and support completion, undo and recovery of an interrupted edit.
 - [ ] **70 · Publish memory once.** Preview proposed updates, deduplicate by source and use the canonical write path. Read back the result, flag missing coverage and recover partial failures without duplicate entries.
-- [ ] **71 · Inspect a scheduled job.** Show its full prompt, inputs, model, execution host, time zone, next occurrence, last result and run logs. Explain missing connections and offer targeted repair.
-- [ ] **72 · Edit and run schedules.** Change timing, prompt or provider. Pause, resume or run now, and verify the saved configuration. Prevent two schedulers from claiming the same occurrence.
+- [x] **71 · Inspect a scheduled job.** Show its full prompt, inputs, model, execution host, time zone, next occurrence, last result and run logs. Explain missing connections and offer targeted repair.
+- [x] **72 · Edit and run schedules.** Change timing, prompt or provider. Pause, resume or run now, and verify the saved configuration. Prevent two schedulers from claiming the same occurrence.
 - [ ] **73 · Generate a digest or briefing.** Select sources, model and delivery destination. Preview the result, trace claims back to inputs and show missing sources or incomplete sections.
-- [ ] **74 · Recover recurring work.** Distinguish a failed generation from a failed delivery. Retry only the missing step, recover missed occurrences explicitly and keep the previous good result accessible.
+- [x] **74 · Recover recurring work.** Distinguish a failed generation from a failed delivery. Retry only the missing step, recover missed occurrences explicitly and keep the previous good result accessible.
 
 **Try it** — Turn a note into a task and run a morning digest. Interrupt delivery after generation, then retry. Expect one publication, one task and a visible source trail.
 
@@ -185,7 +185,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [ ] **79 · Run an agent while the PC is off** (C22). Give a remote worker its own authorized workspace, execution credentials, logs and durable results. Reconnect to that run and report worker loss honestly.
 - [ ] **80 · Run schedules independently of the desktop.** Let an eligible remote worker claim a scheduled occurrence while personal devices are offline. Show cost limits, missed runs and delivery receipts.
 - [ ] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.
-- [ ] **82 · Manage work from a phone.** Read summaries, inspect results, reply to the correct alert and manage schedules in a narrow screen. Show last sync and prevent duplicate actions after reconnect.
+- [x] **82 · Manage work from a phone.** Read summaries, inspect results, reply to the correct alert and manage schedules in a narrow screen. Show last sync and prevent duplicate actions after reconnect.
 - [ ] **83 · Deliver to the available device.** Route selected results to the desktop, phone, inbox or opted-in voice endpoint. Respect quiet hours and share read state to prevent duplicate interruptions.
 - [ ] **84 · Package the Android app.** Provide a signed APK, visible pairing, update and revocation flows. Test installation, offline recovery, notifications and sync on a physical device.
 
