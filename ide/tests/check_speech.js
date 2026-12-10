@@ -39,6 +39,13 @@ if(process.argv.includes('--fixture')){
   fs.writeFileSync(path.join(folder,'generated-qa-speech.wav'),wave);
 }
 if(process.argv.includes('--acceptance')){
+  const live=powershell(require('../extension/voice-windows').liveFixture,wave).toString('utf8').trim().split(/\r?\n/);
+  assert.equal(live[0],'READY');
+  assert(live.some(line=>line.startsWith('PART ')));
+  assert(live.at(-1).startsWith('TEXT '));
+  const phrase=Buffer.from(live.at(-1).slice(5),'base64').toString('utf8');
+  assert.match(phrase,/morning|test/i);
+  console.log('PASS · Windows live captions and final phrase from generated audio');
   require('./voice-windows-check').verify({powershell,wave,transcribe}).catch(error=>{
     console.error(error);process.exitCode=1;
   });

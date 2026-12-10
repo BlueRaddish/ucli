@@ -412,3 +412,30 @@ test('a delayed hold from an earlier recording cannot arm a new take after Stop'
   await h.send('stop');original.close();clock.to(400);
   assert.equal(h.children.length,1);assert.equal(h.last().stage,'idle');
 });
+
+test('live phrase needs explicit consent, holds interim captions apart and never sends automatically',async t=>{
+  const h=fakeHost();t.after(h.end);
+  await destination(h,'conversation');
+  await h.send('live');
+  assert.equal(h.children.length,0);
+  h.results.consent='Listen';
+  await h.send('live');
+  const child=h.children[0];
+  assert.equal(child.kind,'live');
+  child.line('READY');
+  assert.equal(h.last().stage,'listening');
+  child.line('PART '+Buffer.from('a tentative phrase').toString('base64'));
+  assert.equal(h.last().caption,'a tentative phrase');
+  assert.equal(h.last().value,undefined);
+  child.line('TEXT '+Buffer.from('review this').toString('base64'));
+  child.close();
+  assert.equal(h.last().value,'review this');
+  assert.equal(h.last().busy,false);
+  assert.equal(h.drafts.length,0);
+  await h.send('live');
+  h.hooks.focus({focused:false});
+  assert(h.children[1].killed);
+  h.children[1].line('TEXT '+Buffer.from('stale').toString('base64'));
+  h.children[1].close();
+  assert(!h.messages.some(m=>m.value?.includes('stale')));
+});

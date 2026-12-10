@@ -285,4 +285,56 @@ public static class UcliGesture {
 `;
 const hotkeys=header+"Add-Type -TypeDefinition @'\n"+gestureSource+
   "\n'@ -ReferencedAssemblies 'System.Drawing','System.Windows.Forms'\n[UcliGesture]::Start()";
-module.exports={inputs,capture,transcribe,speak,hotkeys,waveSource,gestureSource};
+
+// One bounded live phrase. The fixture path can never open a microphone.
+function phraseScript(fixture){
+  const source=fixture?
+    '$stream=[IO.MemoryStream]::new();[Console]::OpenStandardInput().CopyTo($stream);$stream.Position=0;$r.SetInputToWaveStream($stream)':
+    '$r.SetInputToDefaultAudioDevice()';
+  return speech+String.raw`
+$gate=[Threading.Mutex]::new($false,'Local\UCLI-Voice-Audio')
+try { $ok=$gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ok=$true }
+if(!$ok){ [Console]::WriteLine('BUSY');exit 2 }
+$stream=$null
+$r=$null
+try {
+  $r=[System.Speech.Recognition.SpeechRecognitionEngine]::new()
+  $r.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+  $r.InitialSilenceTimeout=[TimeSpan]::FromSeconds(8)
+  $r.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(900)
+  $r.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(1250)
+  `+source+String.raw`
+  $null=Register-ObjectEvent -InputObject $r -EventName SpeechHypothesized -SourceIdentifier hypothesis
+  $null=Register-ObjectEvent -InputObject $r -EventName RecognizeCompleted -SourceIdentifier done
+  $r.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Single)
+  [Console]::WriteLine('READY')
+  $complete=$false
+  while(!$complete){
+    $null=Wait-Event -Timeout 1
+    foreach($row in @(Get-Event)){
+      $prefix='PART '
+      if($row.SourceIdentifier -eq 'done'){
+        $complete=$true
+        if($row.SourceEventArgs.Error){throw 'Recognition failed.'}
+        $prefix='TEXT '
+      }
+      if($row.SourceEventArgs.Result -and $row.SourceEventArgs.Result.Text){
+        $bytes=[Text.Encoding]::UTF8.GetBytes($row.SourceEventArgs.Result.Text)
+        [Console]::WriteLine($prefix+[Convert]::ToBase64String($bytes))
+      }
+      Remove-Event -EventIdentifier $row.EventIdentifier
+    }
+  }
+} finally {
+  Unregister-Event -SourceIdentifier hypothesis -ErrorAction SilentlyContinue
+  Unregister-Event -SourceIdentifier done -ErrorAction SilentlyContinue
+  if($r){$r.SetInputToNull();$r.Dispose()}
+  if($stream){$stream.Dispose()}
+  $gate.ReleaseMutex()
+  $gate.Dispose()
+}
+`;
+}
+const live=phraseScript(false),liveFixture=phraseScript(true).replace(
+  String.raw`'Local\UCLI-Voice-Audio'`,"('Local\\UCLI-Voice-Fixture-'+[Guid]::NewGuid().ToString('N'))");
+module.exports={live,liveFixture,inputs,capture,transcribe,speak,hotkeys,waveSource,gestureSource};

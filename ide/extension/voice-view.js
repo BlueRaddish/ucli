@@ -39,6 +39,11 @@ module.exports=(nonce,source,asset)=>`<!doctype html>
     <button id="keys" class="quiet" aria-pressed="false">Ctrl + Win off</button>
   </div>
   <p id="target" hidden></p>
+  <div id="live-mode" hidden>
+    <button id="live">Live phrase…</button>
+    <span>Windows default input · Stops after one phrase</span>
+    <p id="caption" aria-live="polite" hidden></p>
+  </div>
   <p id="commands" hidden>Try “what needs me”, “open reminders”, “open notes”, “show schedules”, “open inbox” or “open agent”. Review each command before it opens.</p>
   <div class="editor">
     <textarea placeholder="Speak, import a recording or type here…" maxlength="32000" aria-label="Editable transcript"></textarea>

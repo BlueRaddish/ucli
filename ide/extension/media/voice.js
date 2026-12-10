@@ -11,6 +11,11 @@ function controls(){
   const active=state.destination||'review';
   q('#use').textContent=options[active][0];
   q('#keep').hidden=active==='review';
+  q('#live-mode').hidden=active!=='conversation';
+  q('#live').disabled=busy;
+  q('#caption').hidden=!state.caption;
+  q('#caption').textContent=state.caption||'';
+  editor.readOnly=!!state.live;
   q('#commands').hidden=active!=='assistant';
   q('#target').hidden=!state.targetLabel;
   q('#target').textContent=state.targetLabel||'';
@@ -33,7 +38,7 @@ function controls(){
 }
 function edit(){send('edit',{text:editor.value});controls();}
 editor.addEventListener('input',edit);
-for(const id of ['mic','stop','cancel','read','alert','reply','keep','recent','input','import','retry','vocabulary','keys','mute','clear','promptify','context','next'])
+for(const id of ['live','mic','stop','cancel','read','alert','reply','keep','recent','input','import','retry','vocabulary','keys','mute','clear','promptify','context','next'])
   q('#'+id).onclick=()=>send(id);
 q('#use').onclick=()=>send(options[state.destination||'review'][1]);
 q('#destination').onchange=event=>send('destination',{destination:event.target.value});

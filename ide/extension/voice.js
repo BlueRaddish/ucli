@@ -42,7 +42,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   }
   function post(detail,extra={}){
     if(!panel||!owner)return;
-    const listening=job?.kind==='capture'&&job.ready;
+    const listening=['live','capture'].includes(job?.kind)&&job.ready;
     const stage=listening?'listening':pending?'pending':job?.kind||'idle';
     const indicator=listening?'listening':pending||stage==='capture'?'pending':'idle';
     if(keys?.ready&&keys.indicator!==indicator&&!keys.child.stdin.destroyed){
@@ -50,9 +50,9 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     }
     const targetLabel={editor:target?.label||'Open Voice from a single project cursor or selection (up to 4,000 characters).',
       draft:draft?.title||'Select a conversation first.',question:question?.title||'Choose an unread question first.',
-      conversation:'Reviewed model turn · May use credits · Read aloud when unmuted'}[destination];
-    panel.webview.postMessage({detail,stage,targetLabel,wordsEnabled,hasNote:!!selectedNote,
-      exchange:exchange?.answer||'',canBindAlert:!!activity&&!!openAlert,busy:!!job,project:owner.name,input:input.label,destination,
+      conversation:'Local speech · '+(models?.status?.()?.label||'Choose a model')+' · Model turns may use credits · Read aloud when unmuted'}[destination];
+    panel.webview.postMessage({detail,stage,targetLabel,live:job?.source==='live',wordsEnabled,hasNote:!!selectedNote,
+      exchange:job?.preview||exchange?.answer||'',canBindAlert:!!activity&&!!openAlert,busy:!!job,project:owner.name,input:input.label,destination,
       hotkeys:!!keys?.ready,enabling:!!keys&&!keys.ready,hasAudio:!!lastWave,muted,
       vocabulary:vocabulary().length,history:history.length,canReadAlerts:!!activity,...extra});
   }
@@ -71,7 +71,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     local.reset();globalChord.reset();
     const old=job;job=undefined;
     if(old){
-      clearTimeout(old.timer);clearTimeout(old.kill);clearInterval(old.watchQuiet);
+      clearInterval(old.replyTimer);clearTimeout(old.timer);clearTimeout(old.kill);clearInterval(old.watchQuiet);
       if(old.kind==='inputs')old.resolve?.([]);
       old.child?.kill();
       if(old.controller){
@@ -83,6 +83,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   }
   function stop(){
     if(!job){if(pending)cancel('Shortcut cancelled.');return;}
+    if(job.kind==='live')return cancel('Live captions stopped. No phrase was sent.');
     if(job.kind!=='capture'||!job.ready)return cancel();
     if(job.kill)return;
     // A second gesture may already be counting taps while recording. A
@@ -135,6 +136,36 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     },MAX_MS);
     post('Transcribing '+origin+' on this computer…');
     task.child.stdin.end(lastWave);
+  }
+  async function livePhrase(view,wave){
+    check(view);
+    if(!wave){
+      if(destination!=='conversation'||input.token!=='default')throw Error('Choose Spoken conversation and Windows default microphone first.');
+      if(await ui.showWarningMessage('Listen for one live phrase?',{modal:true,
+        detail:'Uses Windows default microphone and local recognition for up to 45 seconds. Partial captions are temporary. Stop to discard. No audio is saved. Review the text before sending a model turn.'},'Listen')!=='Listen')return;
+      check(view);
+      if(!view.visible||!ui.state?.focused||destination!=='conversation'||input.token!=='default')return post('Live phrase cancelled. Microphone off.');
+    }
+    const base=text,initial=revision;
+    let final='';
+    const task=run(wave?'liveFixture':'live',(line,active)=>{
+      if(line==='READY'){
+        active.ready=true;
+        post(wave?'Playing generated speech into the recognizer.':'Listening · one live phrase');
+        return;
+      }
+      if(!line.startsWith('TEXT ')&&!line.startsWith('PART '))return;
+      const part=Buffer.from(line.slice(5),'base64').toString('utf8').slice(0,4096).trim();
+      if(line.startsWith('TEXT '))final=part;
+      else post('Live captions · not sent',{caption:part});
+    },code=>{
+      if(code!==0||!final)return post('Live phrase unavailable. Return to local recording or retry.');
+      if(revision!==initial)return post('The transcript changed. Live phrase discarded.');
+      addChunk(wordsEnabled?applyVocabulary(final,vocabulary()):final,'Microphone off · review this phrase before a model turn.',base);
+    },45000);
+    task.source='live';
+    task.child.stdin.end(wave);
+    post('Starting Windows live recognition…');
   }
   function capture(source,held=false){
     check();
@@ -262,7 +293,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     const old=keys;keys=undefined;
     globalChord.reset();pending=false;
     if(job?.source==='global')cancel();
-    if(old){clearTimeout(old.timer);old.child.kill();}
+    if(old){clearInterval(old.replyTimer);clearTimeout(old.timer);old.child.kill();}
     post(detail);
   }
   async function toggleKeys(view){
@@ -470,8 +501,18 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       throw new Error('Transcript, note or model changed. Review the request again.');
     selectedNote=undefined;
     const controller=new AbortController(),task=job={kind:'model',controller};
+    const conversationId='voice-'+crypto.randomUUID();
+    if(conversation&&models.messages)task.replyTimer=setInterval(()=>{
+      if(job!==task||owner?.id!==project()?.id||!trusted())return;
+      const reply=models.messages(conversationId)[0]?.answer;
+      if(reply&&reply!==task.preview){
+        task.preview=reply.slice(0,LIMIT);
+        post('Reply in progress · Stop cancels local listening');
+      }
+    },200);
     post('Model review · '+route.label+' · Stop cancels this turn');
     const finish=()=>{
+      clearInterval(task.replyTimer);
       if(job!==task)return;
       job=undefined;
       if(panel!==view||owner?.id!==project()?.id||!trusted())return;
@@ -489,7 +530,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       }
     };
     try{
-      await models.send({text:payload,projectId:owner.id,conversationId:'voice-'+crypto.randomUUID(),
+      await models.send({text:payload,projectId:owner.id,conversationId,
         signal:controller.signal,onFinish:answer=>{if(job===task)task.answer=answer;},onSettled:finish});
     }catch(error){finish();throw error;}
   }
@@ -526,6 +567,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(job||choosing)return;
     choosing=true;
     try{
+      if(type==='live')return await livePhrase(view);
       if(type==='input')return await chooseInput(view);
       if(type==='keys')return await toggleKeys(view);
       if(type==='import')return await importFile(view);
@@ -592,7 +634,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       if(panel!==view||view.visible)return;
       local.reset();
       if(pending==='space'){pending=false;post('Microphone off');}
-      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when Voice was hidden.');
+      if(job&&job.source!=='global'&&['live','liveFixture','capture','speak'].includes(job.kind))interrupt('Stopped when Voice was hidden.');
     });
     view.onDidDispose(()=>{if(panel===view){panel=undefined;reset();}});
     view.webview.onDidReceiveMessage(async msg=>{
@@ -617,11 +659,17 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(!w.focused){
       local.reset();
       if(pending==='space'){pending=false;post('Microphone off');}
-      if(job&&job.source!=='global'&&['capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
+      if(job&&job.source!=='global'&&['live','liveFixture','capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
   return {home,stop,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
     importAudio:async()=>{home();await action(panel,'import');},
+    liveFixture:async uri=>{
+      if(!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');
+      const fixture=path.join(process.env.UCLI_IDE_QA_DIR,'qa.wav');
+      if(uri.scheme!=='file'||path.relative(fixture,uri.fsPath)!=='')throw Error('Expected generated QA audio.');
+      await livePhrase(panel,normalizeWav(await fs.readFile(fixture)));
+    },
     importFixture:async uri=>{
       if(!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');
       await importFile(panel,uri);

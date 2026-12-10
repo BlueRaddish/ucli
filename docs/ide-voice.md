@@ -6,6 +6,12 @@ actual capture status and the destination stay above the editable transcript.
 A narrow editor wraps the same controls instead of hiding them in a menu.
 The text remains available while you compare a proposed rewrite.
 
+## Live captions for one phrase
+
+In **Spoken conversation**, choose **Windows default microphone** and then **Live phrase**. Confirm **Listen**. The panel displays tentative words during recognition. Windows stops after the first phrase or a 45-second timeout. Stop, loss of focus or closing the panel discards the partial phrase. No audio file is saved. Use **Record** for a take that can be retried.
+
+The final text goes into the editable transcript. Choosing **Review turn** shows the selected model and credit warning. A model request still needs approval. Replies can stream into the panel during the turn. The microphone stays off during playback and a new recording requires another action. This is turn-based voice with live captions. Continuous duplex audio and remote realtime streaming remain open.
+
 ## Record and review
 
 1. Use the Windows default input or choose a listed microphone, headset or
