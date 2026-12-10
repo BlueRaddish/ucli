@@ -5,9 +5,11 @@ const ollama = require('./models-ollama');
 const {compare,observed,pool} = require('./models-routing');
 const {plan} = require('./models-planner');
 const {createWaits,resetTime} = require('./models-wait');
+const {createDiagnostics,inspect}=require('./models-diagnostics');
 const {createProviders,pinned,native,display,accountTag,permission} = require('./models-providers');
 const ui = vscode.window;
 const limits = [512, 2048, 4096, 8192];
+const policies={all:'All reviewed routes',noAPI:'Subscriptions and local models',local:'Local Ollama only'};
 const effortName = value => value == null ? 'model default' :
   typeof value === 'boolean' ? (value ? 'on' : 'off') : value;
 const size = item => (item.size / 1024 ** 3).toFixed(2) + ' GiB';
@@ -22,24 +24,51 @@ const pin = (item, effort, limit, source) =>
   ({name:item.name,digest:item.digest,effort:effort ?? null,efforts:item.efforts,context:item.context,limit,source});
 
 function createRoutes(context, {project, refresh, ensure}) {
-  const providers = createProviders(context,{project,refresh,ensure});
+  const reports=createDiagnostics();
+  const providers = createProviders(context,{project,refresh,ensure,observe:reports.update});
   const waits = createWaits(context,{ensure,project,refresh,ui});
   const shutdown = new AbortController();
   context.subscriptions.push({dispose(){shutdown.abort();}});
   const key = id => 'ucli.ide.models.routes.v1.' + id;
   const cache = new Map();
-  let lastCheck, picking = false;
+  let picking = false;
   function state(id) {
     if (!cache.has(id)) {
       const saved = context.workspaceState.get(key(id));
       const route = valid(saved?.route) ? saved.route : undefined;
       const presets = Array.isArray(saved?.presets) ?
         saved.presets.filter(p => typeof p?.title === 'string' && valid(p.route)).slice(0,16) : [];
-      cache.set(id, {route,presets});
+      const policy=saved?.policy===undefined?'all':Object.hasOwn(policies,saved.policy)?saved.policy:'local';
+      cache.set(id, {route,presets,policy});
     }
     return cache.get(id);
   }
   function current(id) { return id && state(id).route; }
+  function allowed(id,provider){
+    const policy=state(id).policy;
+    return !provider||provider==='ollama'||policy==='all'||policy==='noAPI'&&native(provider);
+  }
+  function requireAllowed(id,provider){
+    if(!allowed(id,provider))throw new Error('Blocked by project model permissions. Review the policy in the model picker.');
+  }
+  async function permissions(id){
+    const prior=state(id).policy;
+    const options=Object.entries(policies).map(([policy,label])=>({policy,label,
+      description:policy===prior?'Current':'',detail:policy==='all'?'Allows explicitly confirmed paid API requests':
+        policy==='local'?'Blocks integrated native profiles and APIs':'Blocks direct API keys. Subscription overages may apply.'}));
+    const picked=await ui.showQuickPick(options,{title:'Project model permissions · '+project().name,
+      placeHolder:'Restrict integrated model checks and sends. Independent terminals remain outside this policy.'});
+    if(!picked||picked.policy===prior)return;
+    ensure(id);
+    const confirmed=await ui.showWarningMessage('Change project model permissions?',{modal:true,detail:[
+      policies[prior]+' → '+picked.label,picked.detail,
+      'All model sends still require review. No new tools are granted. Existing presets stay saved.',
+      picked.policy!=='all'?'The in-memory API key for this project will be discarded.':''
+    ].filter(Boolean).join('\n\n')},'Change permissions');
+    if(confirmed!=='Change permissions')return;
+    await save(id,{policy:picked.policy});
+    if(picked.policy!=='all')providers.clearKey(id);
+  }
   async function save(id, changes) {
     ensure(id);
     const next = {...state(id), ...changes};
@@ -54,15 +83,24 @@ function createRoutes(context, {project, refresh, ensure}) {
 
   async function check(id,signal) {
     ensure(id);
+    reports.update(id,'ollama',{check:'checking'});
     try {
-      const catalog = await ollama.catalog(signal);
+      const catalog = await ollama.catalog(signal,version=>reports.update(id,'ollama',{application:'responded',version}));
       ensure(id);
-      lastCheck = catalog;
+      reports.update(id,'ollama',{check:'passed',application:'responded',version:catalog.version,items:catalog.items});
       return catalog;
     } catch (e) {
-      if (!signal?.aborted) lastCheck = {error:e.message, checkedAt:Date.now()};
+      reports.update(id,'ollama',{check:signal?.aborted?'cancelled':e.message.includes('cloud disabled')?'disabled':'failed'});
       throw e;
     }
+  }
+  async function inspectLocal(id,item,signal){
+    ensure(id);
+    const info=await ollama.inspect(item,signal);
+    ensure(id);
+    const cached=reports.get(id,'ollama')?.items?.find(i=>i.name===info.name&&i.digest===info.digest);
+    if(cached)Object.assign(cached,{efforts:info.efforts,context:info.context});
+    return info;
   }
   async function record(id,route,info) {
     ensure(id);
@@ -71,11 +109,12 @@ function createRoutes(context, {project, refresh, ensure}) {
   }
   async function verify(id, route, signal) {
     if (!valid(route)) throw new Error('Choose a model first.');
+    requireAllowed(id,route.provider);
     if (pinned(route)) return providers.verify(id,route);
     const {items,version} = await check(id,signal);
     const item = items.find(i => i.name === route.name && i.digest === route.digest);
     if (!item) throw new Error('The pinned model is missing or changed. Choose it again to review the new digest.');
-    const info = await ollama.inspect(item,signal);
+    const info = await inspectLocal(id,item,signal);
     ensure(id);
     if (!compatible(info,route.effort)) throw new Error('The model no longer advertises that effort. Edit the model settings.');
     return {...info,version};
@@ -83,13 +122,15 @@ function createRoutes(context, {project, refresh, ensure}) {
   function detail(id) {
     const route = current(id);
     if (!route) return 'Choose a native subscription, local model or direct API.';
+    if(!allowed(id,route.provider))return 'Blocked by project model permissions · '+policies[state(id).policy];
     const until = waits.until(id,route);
     if (until) return accountTag(route)+' · paused until '+new Date(until).toLocaleString()+' · end wait in model picker';
     if (pinned(route)) return !providers.usable(id,route) ? 'Enter the API key again for this window.' :
       [accountTag(route),effortName(route.effort),permission(route),route.source].join(' · ');
+    const lastCheck=reports.get(id,'ollama');
     const cached = lastCheck?.items?.some(i => i.name === route.name && i.digest === route.digest);
     const status = !lastCheck ? 'unverified since restart' :
-      lastCheck.error ? 'connection check failed' : cached ? 'catalog checked ' +
+      lastCheck.check!=='passed' ? 'connection check '+lastCheck.check : cached ? 'catalog checked ' +
         new Date(lastCheck.checkedAt).toLocaleTimeString() : 'pin unavailable';
     return [describe(route), route.source, status, 'text only'].join(' · ');
   }
@@ -115,7 +156,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       for (const candidate of items.slice(0,8)) {
         ensure(id);
         try {
-          const info = await ollama.inspect(candidate);
+          const info = await inspectLocal(id,candidate);
           if (compatible(info,effort)) { item = info; break; }
           reasons.push(candidate.name + ' · incompatible effort');
         } catch { reasons.push(candidate.name + ' · no verified local completion capability'); }
@@ -138,7 +179,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       })), {title:'Installed models · Ollama',placeHolder:'Choose weights to check text support and effort · ' + excluded + ' excluded'});
       if (!choice) return;
       ensure(id);
-      item = await ollama.inspect(choice.candidate);
+      item = await inspectLocal(id,choice.candidate);
     }
     ensure(id);
     const chosen = compatible(item,effort) && route ? effort : await chooseEffort(item, effort);
@@ -148,7 +189,8 @@ function createRoutes(context, {project, refresh, ensure}) {
 
   async function preview(id) {
     const original = state(id);
-    const choices = () => compare(original).map(item=>waits.until(id,item.route) ?
+    const choices = () => compare(original).map(item=>!allowed(id,item.route.provider)?
+      {...item,eligible:false,detail:'Blocked by project permissions'}:waits.until(id,item.route) ?
       {...item,eligible:false,detail:'Paused until reset · '+item.detail} : item);
     const rows = choices().map(item=>({
       label:(item.eligible ? 'Review · ' : '') + item.title + ' · ' + display(item.route) + ' · ' + item.route.name,
@@ -202,7 +244,7 @@ function createRoutes(context, {project, refresh, ensure}) {
   }
 
   function planner(id) {
-    return plan({ui,ensure,id,state,waiting:waits.until,save,verify,describe,display,accountTag,context,progress});
+    return plan({ui,ensure,id,state,waiting:waits.until,save,verify,describe,display,accountTag,context,progress,allowed});
   }
 
   async function edit(id) {
@@ -226,24 +268,35 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (reset) rows.unshift({label:until?'End account wait…':'Wait for reset…',description:new Date(reset).toLocaleString(),action:'wait'});
     if (route && !native(route.provider)) rows.push({label:'Change response limit…',description:route.limit + ' tokens',action:'limit'});
     if (route) rows.push({label:'Save as project preset…',description:describe(route),action:'save'});
+    rows.push({label:'Project model permissions…',description:policies[state(id).policy],action:'policy'});
     if (providers.hasKey(id)) rows.push({label:'Forget API key for this project',action:'forget'});
     for (const preset of presets) rows.push({label:'Use ' + preset.title, description:describe(preset.route),preset,action:'apply'});
     if (presets.length) rows.push({label:'Delete a preset…',action:'delete'});
     if (route) rows.push({label:'Clear selection',description:'Leave attempts and presets intact',action:'clear'});
+    for(const choice of rows){
+      const target=choice.provider||choice.preset?.route.provider||(choice.action==='inspect'?route.provider:null);
+      if(!allowed(id,target)){
+        choice.detail=choice.description;
+        choice.description='Blocked by project model permissions';
+      }
+    }
     const selected = await ui.showQuickPick(rows,{title:'Model · ' + project().name,
       placeHolder:route ? display(route) + ' · ' + describe(route) : 'Choose a provider. Nothing sends a prompt until you confirm.'});
     if (!selected) return;
     ensure(id);
     if (selected.provider) {
+      requireAllowed(id,selected.provider);
       await providers.choose(id,selected.provider,route,selected.reuse,chosen=>save(id,{route:chosen}));
       return;
     }
     switch (selected.action) {
+      case 'policy': return permissions(id);
       case 'plan': return planner(id);
       case 'wait': return waits.change(id,route);
       case 'compare': return preview(id);
       case 'forget': return providers.clearKey(id);
       case 'inspect': {
+        requireAllowed(id,route.provider);
         const info = await providers.inspect(id,route);
         if (route === current(id)) return save(id,{route:observed(route,info)});
         return;
@@ -297,11 +350,32 @@ function createRoutes(context, {project, refresh, ensure}) {
     finally { picking = false; refresh(); }
   }
 
+  function connectionStatus(){
+    const id=project()?.id;
+    ensure(id);
+    const summary=reports.snapshot(id,state(id),providers.usable(id,current(id)));
+    for(const p of summary.providers)p.allowed=p.capabilities.text&&allowed(id,p.id);
+    return {...summary,policy:state(id).policy};
+  }
+  async function diagnostics(id){
+    ensure(id);
+    return inspect({ui,id,project,ensure,summary:connectionStatus(),cached:key=>reports.get(id,key),
+      launchers:()=>vscode.commands.executeCommand('ucli.nativeConnections'),
+      openTerminal:()=>vscode.commands.executeCommand('ucli.openAgent'),
+      providerAction:async key=>{
+        ensure(id);
+        requireAllowed(id,key);
+        if(key==='ollama')return selectModel(id,current(id),false);
+        await providers.choose(id,key,current(id),false,chosen=>save(id,{route:chosen}));
+      }});
+  }
+
   async function connections() {
     const id = project()?.id;
     ensure(id);
     const route = current(id);
     const options = [
+      {label:'Provider capabilities…',description:'Last checks, permissions and recovery · offline',action:'diagnostics'},
       {label:'Select or connect a model…',description:'Codex, Claude Code, Ollama or paid Anthropic API',action:'choose'},
       {label:'Check Ollama',description:ollama.endpoint,action:'ollama'},
       {label:'Check native launcher availability…',description:'File metadata only',action:'files'}
@@ -310,9 +384,11 @@ function createRoutes(context, {project, refresh, ensure}) {
     const selected = await ui.showQuickPick(options,{title:'Model connections · ' + project().name});
     if (!selected) return;
     ensure(id);
+    if (selected.action==='diagnostics') return diagnostics(id);
     if (selected.action === 'choose') return pick();
     if (selected.action === 'files') return vscode.commands.executeCommand('ucli.nativeConnections');
     if (selected.action === 'inspect') {
+      requireAllowed(id,route.provider);
       const info = await providers.inspect(id,route);
       if (route === current(id)) await save(id,{route:observed(route,info)});
       return;
@@ -326,14 +402,14 @@ function createRoutes(context, {project, refresh, ensure}) {
         'Resource capacity unknown. One active request per editor window.');
     } catch (e) { lines.push(e.message); }
     ensure(id);
-    lines.push('Checked ' + new Date(lastCheck.checkedAt).toLocaleString());
+    lines.push('Checked ' + new Date(reports.get(id,'ollama').checkedAt).toLocaleString());
     refresh();
     if (await ui.showInformationMessage('Model connections', {modal:true,detail:lines.join('\n\n')}, 'Choose model…')) {
       ensure(id);
       await pick();
     }
   }
-  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits};
+  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,connectionStatus,allowed,requireAllowed};
 }
 
 module.exports = {createRoutes, describe};

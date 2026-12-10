@@ -20,9 +20,10 @@ function identity(auth,profile) {
 async function account(profile,cwd,signal) {
   return identity(parse(await capture(profile,[...restrictions,'auth','status'],cwd,signal)),profile);
 }
-async function check(profile,cwd,signal) {
+async function check(profile,cwd,signal,onVersion) {
   const result = await capture(profile,['--version'],cwd,signal);
   const version = result.match(/^(\d+)\.(\d+)\.(\d+) \(Claude Code\)/);
+  if (version) onVersion?.(version.slice(1).join('.'));
   if (!version || +version[1] !== 2 || +version[2] < 1 || (+version[2] === 1 && +version[3] < 268))
     throw new Error('Use Claude Code 2.1.268 or later in the 2.x series with restricted mode and profile identity reporting.');
   return {version:version.slice(1).join('.'),...await account(profile,cwd,signal),

@@ -71,11 +71,12 @@ function limits(result) {
     }).join('\n') || 'Quota unknown'};
 }
 
-async function check(rpc) {
+async function check(rpc,onVersion) {
   const hello = await rpc.call('initialize',{clientInfo:{name:'ucli_ide',title:'UCLI IDE',version:'1.0.0'},capabilities:{}});
   rpc.notify('initialized',{});
   const version = hello?.userAgent?.match(/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1];
   if (!version) throw new Error('Codex did not identify its version.');
+  onVersion?.(version);
   const {config} = await rpc.call('config/read',{includeLayers:false});
   if (!config || config.model_provider !== 'openai' || config.features?.hooks === true ||
       config.features?.shell_tool === true || config.features?.apps === true ||
@@ -154,6 +155,12 @@ async function send(rpc, options) {
       finalText = p.item.text;
     if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage?.last;
     if (method === 'turn/completed') {
+      if (p.turn?.id !== turnId) throw new Error('Codex completion identity mismatch.');
+      if (['failed','interrupted'].includes(p.turn.status)) {
+        await verifyAccount();
+        return {outcome:p.turn.status,input:usage?.inputTokens ?? null,output:usage?.outputTokens ?? null,
+          reason:'Codex reported '+p.turn.status};
+      }
       if (p.turn.status !== 'completed' || p.turn.error) throw new Error('Codex did not confirm successful completion.');
       await verifyAccount();
       if (!streamed && finalText) await onContent(finalText);
@@ -162,9 +169,9 @@ async function send(rpc, options) {
   }
 }
 
-async function withCodex(profile,cwd,signal,handler,turn=false) {
+async function withCodex(profile,cwd,signal,handler,turn=false,onVersion) {
   const rpc = client(profile,cwd,signal,turn);
-  try { return await handler(await check(rpc),rpc); }
+  try { return await handler(await check(rpc,onVersion),rpc); }
   finally { rpc.close(); }
 }
 

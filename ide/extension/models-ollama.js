@@ -53,10 +53,11 @@ async function metadata(path, data, stop) {
   }
 }
 
-async function catalog(signal) {
+async function catalog(signal,onVersion) {
   const {version} = await metadata('version',undefined,signal);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+[\w.+-]{0,40}$/.test(version))
     throw new Error('No recognizable Ollama version at ' + endpoint + '.');
+  onVersion?.(version);
   let disabled;
   try { disabled = (await metadata('status',undefined,signal)).cloud?.disabled; }
   catch (error) {

@@ -124,9 +124,11 @@ async function plan(deps) {
     {title:'Plan model and effort',placeHolder:'Text only · no tools · model quality and latency are unmeasured'});
   if (!task) return;
   const budgets=[512,2048,4096,8192].sort((a,b)=>Number(b===task.limit)-Number(a===task.limit));
-  const budget=await ui.showQuickPick([...budgets.map(limit=>({limit,label:'Local only · up to '+limit+' tokens',
-    description:'Keep any lower preset cap'})),{label:'Allow local and Codex subscription',limit:null,
-    description:'No native output cap · overages possible · excludes paid APIs'}],
+  const choices=budgets.map(limit=>({limit,label:'Local only · up to '+limit+' tokens',
+    description:'Keep any lower preset cap'}));
+  if(deps.allowed(id,'codex'))choices.push({label:'Allow local and Codex subscription',limit:null,
+    description:'No native output cap · overages possible · excludes paid APIs'});
+  const budget=await ui.showQuickPick(choices,
     {title:'Response budget',placeHolder:'A generation cap limits output, not input or total resource use'});
   if (!budget) return;
   const preference=current ? await ui.showQuickPick([

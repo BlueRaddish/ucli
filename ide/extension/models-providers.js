@@ -30,7 +30,7 @@ function assertBinding(route,info) {
     throw new Error('Model or effort is no longer available. Choose another route explicitly.');
 }
 
-function createProviders(context,{ensure,project,refresh}) {
+function createProviders(context,{ensure,project,refresh,observe=()=>{}}) {
   const keys = new Map();
   context.subscriptions.push({dispose(){ keys.clear(); }});
   const roots = () => (vscode.workspace.workspaceFolders || []).map(f=>f.uri.fsPath);
@@ -45,23 +45,43 @@ function createProviders(context,{ensure,project,refresh}) {
     if (!samePath(folder,await fs.realpath(folder))) throw new Error('Unexpected model working directory link.');
     return folder;
   }
-  async function withProfile(id,profile,handler,turn=false,signal=AbortSignal.timeout(60000)) {
+  async function withProfile(id,profile,handler,turn=false,signal=AbortSignal.timeout(60000),candidate) {
+    ensure(id);
+    const update=values=>observe(id,profile.provider,values);
+    update({check:'checking'});
+    let connected=false;
+    const deliver=(info,client)=>{
+      ensure(id);
+      connected=true;
+      update({check:'passed',version:info.version,items:info.items,identity:info.account,
+        application:profile.provider==='anthropic'?'not applicable':'responded'});
+      return handler(info,client);
+    };
+    try{return await openProfile(id,profile,deliver,turn,signal,candidate,update);}
+    catch(error){
+      if(!connected)update({check:signal.aborted?'cancelled':'failed'});
+      throw error;
+    }
+  }
+  async function openProfile(id,profile,handler,turn,signal,candidate,update) {
     ensure(id);
     if (profile.provider === 'anthropic') {
-      const key = keys.get(id)?.value;
+      const key = candidate||keys.get(id)?.value;
       if (!key) throw new Error('Enter your API key in this window first.');
       const info = await api.check(key,signal);
       ensure(id);
       return handler(info,{key});
     }
     const check = await identify(profile.provider,profile.exe,profile.home,roots());
+    update({application:'located'});
     if (profile.signature !== check.signature || !samePath(check.exe,profile.exe) || !samePath(check.home,profile.home))
       throw new Error('Native application changed. Select the binary and profile again.');
     const cwd = await directory(id,profile);
     ensure(id);
+    const version=version=>update({application:'responded',version});
     if (profile.provider === 'codex') return codex.withCodex(profile,cwd,signal,
-      (info,rpc)=>handler(info,{cwd,rpc}),turn);
-    return handler(await claude.check(profile,cwd,signal),{cwd});
+      (info,rpc)=>handler(info,{cwd,rpc}),turn,version);
+    return handler(await claude.check(profile,cwd,signal,version),{cwd});
   }
 
   async function approveCheck(id,profile,candidate) {
@@ -73,8 +93,7 @@ function createProviders(context,{ensure,project,refresh}) {
         'Run the selected native client for account, version and available capability checks. It can contact its provider and use its own stored login. No prompt is sent. Only proceed if you trust the application and profile.'].join('\n\n');
     if (await ui.showWarningMessage('Check ' + labels[profile.provider] + '?',{modal:true,detail:details},'Check connection') !== 'Check connection') return;
     ensure(id);
-    if (paid && candidate) return api.check(candidate);
-    return withProfile(id,profile,info=>info);
+    return withProfile(id,profile,info=>info,false,undefined,candidate);
   }
 
   async function chooseProfile(id,provider,existing,stageKey) {
@@ -121,8 +140,10 @@ function createProviders(context,{ensure,project,refresh}) {
     const info = await approveCheck(id,profile,candidate);
     if (!info) return;
     ensure(id);
-    if (reuse && (info.account !== previous.digest || info.version !== previous.version))
+    if (reuse && (info.account !== previous.digest || info.version !== previous.version)) {
+      observe(id,provider,{check:'mismatch',items:[]});
       throw new Error('The account or application changed. Choose a new connection to review it first.');
+    }
     const sameProvider = previous?.provider === provider;
     const title = labels[provider] + ' · ' + profile.label + ' · ' + info.plan + ' · ' + info.account.slice(0,10);
     let item;
@@ -191,14 +212,16 @@ function createProviders(context,{ensure,project,refresh}) {
     const result = await approveCheck(id,route.profile);
     if (!result) throw new Error('Connection check cancelled.');
     ensure(id);
-    assertBinding(route,result);
+    try{assertBinding(route,result);}
+    catch(error){observe(id,route.provider,{check:'mismatch',items:[]});throw error;}
     return result;
   }
 
   async function send(id,route,options) {
     if (route.profile?.provider !== route.provider) throw new Error('Connection identity mismatch.');
     return withProfile(id,route.profile,async (info,{rpc,cwd,key})=>{
-      assertBinding(route,info);
+      try{assertBinding(route,info);}
+      catch(error){observe(id,route.provider,{check:'mismatch',items:[]});throw error;}
       if (route.provider === 'codex') options.observe(info);
       if (info.blocked) throw new Error('Codex reported a usage limit. Wait for reset or choose another profile.');
       options.checkActive();

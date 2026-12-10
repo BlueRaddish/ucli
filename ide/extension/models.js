@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const {createRoutes, describe} = require('./models-routes');
+const {attempts:attemptSnapshot}=require('./models-diagnostics');
 const ollama = require('./models-ollama');
 const {pinned,display,accountTag} = require('./models-providers');
 const ui = vscode.window;
@@ -61,7 +62,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         if (row.state === 'preparing') {
           row.state = 'not sent';
           row.note = 'The window closed before dispatch.';
-        } else if (!['finished','not sent','unknown'].includes(row.state)) {
+        } else if (!['finished','failed','interrupted','not sent','unknown'].includes(row.state)) {
           row.state = 'unknown';
           row.note = 'Interrupted before a final response was recorded. Check local activity before repeating.';
         }
@@ -104,7 +105,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const id = project()?.id;
     const route = routes.current(id), own = id && active?.projectId === id;
     const busy = !!own;
-    const enabled = !!route && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName &&
+    const enabled = !!route && routes.allowed(id,route.provider) && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName &&
       !active && !choosing && !editingHistory && !routes.waits.until(id,route);
     const label = route ? display(route) + ' · ' + route.name : 'Choose model…';
     let detail = routes.detail(id);
@@ -177,6 +178,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         assertCurrent(task);
         Object.assign(run,metadata);
         run.state = 'dispatching';
+        run.dispatchIntentAt = iso();
         await save();
         assertCurrent(task);
         output.clear();
@@ -184,11 +186,12 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         output.show(true);
         refresh();
         dispatched = true;
+        run.dispatchedAt = iso();
       };
       const started = async metadata => {
         Object.assign(run,metadata);
         run.acceptedAt = iso();
-        run.state = 'running';
+        run.state = 'accepted';
         await save();
         if (!disposed) refresh();
       };
@@ -197,10 +200,9 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         if (controller.signal.aborted) throw new Error('Stop requested.');
         if (typeof content !== 'string') throw new Error('Unexpected model reply.');
         const firstText = !bytes && content.length > 0;
-        if (!run.acceptedAt) {
-          run.acceptedAt = iso();
-          run.state = 'running';
-        }
+        if (!run.acceptedAt) run.acceptedAt = iso();
+        if (firstText) run.firstTextAt = iso();
+        run.state = 'running';
         bytes += Buffer.byteLength(content);
         if (bytes > maxAnswer) throw new Error('The answer exceeded the 192 KiB storage limit.');
         run.answer += content;
@@ -229,8 +231,13 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         assertCurrent(task);
         run.metrics = await ollama.stream(route,messages,controller.signal,onContent);
       }
-      run.state = 'finished';
-      run.note = run.answer ? quota(run) : 'Provider finished without a text answer. ' + quota(run);
+      if (route.provider==='codex'&&['failed','interrupted'].includes(run.metrics?.outcome)){
+        run.state=run.metrics.outcome;
+        run.note=quota(run)+'. Check the native turn before repeating this request.';
+      }else{
+        run.state = 'finished';
+        run.note = run.answer ? quota(run) : 'Provider finished without a text answer. ' + quota(run);
+      }
     } catch (error) {
       run.state = dispatched ? 'unknown' : 'not sent';
       run.note = controller.signal.aborted ? (dispatched ?
@@ -264,7 +271,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       settled=true;
       request.signal?.removeEventListener('abort',abort);
       if (task && active===task) { active=undefined; if (!disposed) refresh(); }
-      request.onSettled?.({handedOff});
+      request.onSettled?.({handedOff,state:task?.run?.state||'not sent'});
     };
     try {
       if (request.signal?.aborted) throw new Error('Request stopped before sending.');
@@ -280,6 +287,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     requireIdle();
     if (typeof text !== 'string' || !text.trim()) throw new Error('Enter a prompt to review.');
     const route = routes.current(projectId);
+    routes.requireAllowed(projectId,route?.provider);
     if (!route || !routes.providers.usable(projectId,route)) throw new Error('Reconnect or choose a model first.');
     if (routes.waits.until(projectId,route)) throw new Error('This account is paused. End the wait in the model picker to review a send.');
     const messages = [];
@@ -344,7 +352,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
   }
 
   function interrupt(target) {
-    if (target.run && ['preparing','dispatching','running'].includes(target.run.state)) {
+    if (target.run && ['preparing','dispatching','accepted','running'].includes(target.run.state)) {
       target.run.state = 'stop requested';
       target.run.stopRequestedAt = iso();
     }
@@ -374,6 +382,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const actions = [{label:'Open transcript',description:quota(run),do:'open'}];
     if (active?.run === run) actions.unshift({label:'Show stream',do:'stream'},{label:'Stop listening…',do:'stop'});
     if (run.state === 'finished' && run.answer) actions.push({label:'Follow up…',description:'Include this prompt and answer only',do:'follow'});
+    if (!active && (run.state!=='unknown'||run.reviewed))
+      actions.push({label:'Start fresh from prompt…',description:'Review only the last prompt on your current route',do:'fresh'});
     if (canResume(run)) actions.push({label:'Resume exact Codex thread…',description:run.sessionId,do:'resume'});
     if (run.state === 'unknown' && !run.reviewed)
       actions.push({label:'Review uncertain outcome…',description:'No automatic resubmission',do:'review'});
@@ -385,14 +395,21 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     ensure(id);
     if (choice.do === 'open') return document([
       project().path,run.id + ' · ' + run.at,run.state + ' · ' + (run.note || 'In progress'),
-      describe(run.route),pinned(run.route) ? accountTag(run.route) : run.route.digest,
+      describe(run.route)+' · '+run.route.source,pinned(run.route) ? accountTag(run.route) : run.route.digest,
       display(run.route) + ' · ' + run.version,run.sessionId || '',run.turnId || '',
+      [['Dispatch recorded',run.dispatchIntentAt],['Provider accepted',run.acceptedAt],['First text',run.firstTextAt],
+       ['Stop requested',run.stopRequestedAt],['Ended',run.endedAt]].filter(([,time])=>time).map(pair=>pair.join(' · ')).join('\n'),
       transcript(run.messages), 'Model' + (run.state === 'finished' ? '' : ' · partial'),run.answer
     ].join('\n\n'),'Model-attempt');
     if (choice.do === 'stream' || choice.do === 'stop') {
       if (active?.run !== run) throw new Error('That attempt is no longer running.');
       if (choice.do === 'stream') return output.show(true);
       return stop();
+    }
+    if (choice.do === 'fresh') {
+      if (!rows(id).includes(run) || (run.state==='unknown'&&!run.reviewed))
+        throw new Error('Review the retained attempt first.');
+      return send({text:run.messages.at(-1).content,projectId:id,conversationId:run.conversationId});
     }
     if (choice.do === 'follow' || choice.do === 'resume') {
       const exact = choice.do === 'resume';
@@ -428,7 +445,14 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       canReview:status().enabled,
       attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
   }
+  function attemptStatus(){
+    const id=project()?.id;
+    ensure(id);
+    const snapshot=attemptSnapshot(rows(id),active?.run,status().enabled?routes.current(id):null);
+    return {...snapshot,busy:!!active,reviewing:active?.projectId===id&&!active.run};
+  }
   return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),plan:()=>editRoute(routes.planner),
+    connectionStatus:routes.connectionStatus,attemptStatus,diagnostics:()=>editRoute(routes.diagnostics),
     attempts,attempt:id=>attempts(false,id),resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }
 

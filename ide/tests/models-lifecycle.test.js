@@ -243,8 +243,8 @@ function nativeClient(t,provider) {
       let input='';
       child.stdin.on('data',chunk=>{input+=chunk;});
       child.stdin.on('end',()=>{
-        if (args.includes('--version')) child.stdout.write('2.1.268 (Claude Code)\n');
-        else if (args.includes('auth')) emit({loggedIn:true,authMethod:'claude.ai',apiProvider:'firstParty',
+        if (args.includes('--version')) child.stdout.write((state.version||'2.1.268')+' (Claude Code)\n');
+        else if (args.includes('auth')) emit({loggedIn:state.loggedIn!==false,authMethod:'claude.ai',apiProvider:'firstParty',
           email:state.email,configDirectory:home,subscriptionType:'max'});
         else {
           const session_id=args[args.indexOf('--session-id')+1];
@@ -277,12 +277,12 @@ function nativeClient(t,provider) {
         };
         if (method==='turn/start') {
           state.turns.push(params);
-          emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:'first'}});
+          if(!state.silent)emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:'first'}});
         }
         emit({id,result:responses[method]});
         if (method==='turn/start' && !state.hang) {
           emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:' reply'}});
-          emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+          emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:state.outcome||'completed'}}});
         }
       });
     }
@@ -675,4 +675,182 @@ test('fresh refusal during planning updates stale account capacity without chang
   assert.equal(after.source,before.source);
   assert.equal(after.digest,before.digest);
   assert.equal(client.turns.length,0);
+});
+
+test('provider capabilities are passive, project-local and explicit about unsupported optional runtimes',async()=>{
+  const view=editor();
+  const report=view.models.connectionStatus();
+  assert.equal(report.api,1);
+  assert.equal(report.selection,null);
+  assert.deepEqual(report.providers.map(r=>r.id),['codex','claude','ollama','anthropic','agy','muse']);
+  assert(report.providers.every(r=>r.check==='unchecked'&&r.checkedAt===null));
+  const agy=report.providers.find(r=>r.id==='agy'),muse=report.providers.find(r=>r.id==='muse');
+  assert(agy.capabilities.terminal);
+  assert(!muse.capabilities.terminal);
+  for(const p of [agy,muse]){
+    assert(!p.allowed&&!p.capabilities.text&&!p.capabilities.exactResume&&!p.capabilities.remoteCancellation);
+  }
+  view.choices.push(r=>r.action==='diagnostics',r=>r.provider?.id==='muse',r=>r.action==='details');
+  await view.models.connections();
+  assert.equal(view.choices.length,0);
+  assert.equal(view.data.size,0);
+  workspace.isTrusted=false;
+  try{
+    assert.throws(()=>view.models.connectionStatus(),/Trust/);
+    assert.throws(()=>view.models.attemptStatus(),/Trust/);
+  }finally{workspace.isTrusted=true;}
+});
+
+test('version evidence survives signed-out and unsupported native checks without declaring account access',async t=>{
+  const view=editor(),client=nativeClient(t,'claude');
+  const info=()=>view.models.connectionStatus().providers.find(r=>r.id==='claude');
+  client.version='2.1.1';
+  await assert.rejects(selectNative(view,'claude'),/2.1.268/);
+  assert.equal(info().application,'responded');
+  assert.equal(info().versionSupport,'unsupported');
+  assert.equal(info().check,'failed');
+  assert.equal(info().account,'unverified');
+  assert.equal(client.children.length,1);
+  client.version='2.1.268';client.loggedIn=false;
+  view.inputs.length=0;view.choices.length=0;
+  await assert.rejects(selectNative(view,'claude'),/subscription login/);
+  assert.equal(info().versionSupport,'compatible');
+  assert.equal(info().account,'unverified');
+  assert.equal(info().version,'2.1.268');
+  assert.equal(client.turns.length,0);
+  assert.equal(view.models.connectionStatus().selection,null);
+});
+
+test('catalog metadata is isolated by project and a cached browser issues no network request',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  const before=local.requests.length;
+  const row=()=>view.models.connectionStatus().providers.find(p=>p.id==='ollama');
+  assert.equal(row().cachedCount,1);
+  assert.equal(row().binding,'matches weights');
+  view.choices.push(r=>r.provider?.id==='ollama',r=>r.action==='cache',r=>r.label==='fixture:1');
+  await view.models.diagnostics();
+  assert.equal(view.choices.length,0);
+  assert.equal(local.requests.length,before);
+  view.p.id='second-project';
+  assert.equal(row().cachedCount,null);
+  assert.equal(row().check,'unchecked');
+  view.p.id='p';
+  local.disabled=false;
+  await assert.rejects(view.models.send(request('local')),/cloud disabled/);
+  assert.equal(row().check,'disabled');
+  assert.equal(row().version,'1.2.3');
+  assert.equal(row().application,'responded');
+  assert.equal(row().binding,'unverified');
+  assert.equal(local.chat.length,0);
+});
+
+for(const outcome of ['failed','interrupted'])test('only an acknowledged Codex '+outcome+' turn retains a terminal outcome',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  client.outcome=outcome;
+  await selectNative(view,'codex');
+  await view.models.send(request('private synthetic message'));
+  const run=await view.done(outcome);
+  assert(view.snapshots.some(row=>row.state==='accepted'&&row.acceptedAt));
+  const api=view.models.attemptStatus();
+  assert.equal(api.api,1);
+  const row=api.attempts[0];
+  assert.equal(row.state,outcome);
+  assert(row.dispatchedAt&&row.acceptedAt&&row.firstTextAt&&row.endedAt);
+  assert(row.hasText&&!row.canSteer&&!row.canFollow&&!row.canRequestResume);
+  assert.equal(row.id,run.id);
+  const text=JSON.stringify([api,view.models.connectionStatus()]);
+  for(const privateText of [run.route.name,run.route.profile.label,run.route.digest,run.answer,run.sessionId,run.turnId,
+    run.messages[0].content,client.email,'profile.exe'])assert(!text.includes(privateText));
+  const restored=editor(view.data);
+  assert.equal(restored.models.attemptStatus().attempts[0].state,outcome);
+  assert.equal(client.turns.length,1);
+});
+
+test('local-only project permission blocks native inspection, presets and execution across restart',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  view.inputs.push('Private profile');
+  view.choices.push(r=>r.action==='save');
+  await view.models.pick();
+  const before=client.children.length;
+  view.choices.push(r=>r.action==='policy',r=>r.policy==='local');
+  await view.models.pick();
+  const restored=editor(view.data);
+  assert.equal(restored.models.connectionStatus().policy,'local');
+  assert.equal(restored.models.connectionStatus().presetCount,1);
+  assert(!restored.models.status().enabled);
+  await assert.rejects(restored.models.send(request('no')),/permissions/);
+  restored.choices.push(r=>r.action==='inspect',r=>r.action==='apply',r=>r.provider==='codex');
+  await assert.rejects(restored.models.connections(),/permissions/);
+  await assert.rejects(restored.models.pick(),/permissions/);
+  await assert.rejects(restored.models.pick(),/permissions/);
+  assert.equal(client.children.length,before);
+});
+
+test('start fresh reviews only the selected prompt and never silently replays follow-up context',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  await view.models.send(request('first'));
+  const original=await view.done();
+  view.choices.push(r=>r.do==='follow');
+  view.inputs.push('second');
+  await view.models.attempt(original.id);
+  const second=await view.done();
+  assert.equal(second.messages.length,3);
+  view.choices.push(r=>r.do==='fresh');
+  await view.models.attempt(second.id);
+  const fresh=await view.done();
+  assert.equal(fresh.parentId,undefined);
+  assert.equal(view.warnings.at(-1).button,'Send again');
+  assert.deepEqual(local.chat[2].messages,[{role:'user',content:'second'}]);
+});
+
+test('no-output accepted turn stays stoppable and loss of its listener is never a confirmed interruption',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  client.silent=true;
+  client.hang=true;
+  await selectNative(view,'codex');
+  await view.models.send(request('waiting for initial text'));
+  await waitFor(()=>view.result()?.state==='accepted');
+  const live=view.models.attemptStatus().attempts[0];
+  assert.equal(live.state,'accepted');
+  assert(live.canStop&&live.acceptedAt&&!live.firstTextAt);
+  await view.models.stop();
+  await view.done('unknown');
+  const lost=view.models.attemptStatus().attempts[0];
+  assert(lost.canReview&&!lost.canStop&&lost.stopRequestedAt);
+  assert.equal(client.turns.length,1);
+});
+
+test('launcher inspection uses only synthetic candidate metadata and cannot admit an optional runtime',async t=>{
+  const view=editor();
+  const prior=process.env.PATH;
+  process.env.PATH=fixture;
+  const roots=workspace.workspaceFolders;
+  workspace.workspaceFolders=[{uri:{scheme:'file',fsPath:path.resolve('synthetic-workspace')}}];
+  t.after(()=>{process.env.PATH=prior;workspace.workspaceFolders=roots;});
+  const files=[];
+  t.mock.method(fakeFS,'access',async()=>{});
+  fakeFS.lstat=async file=>{
+    assert.equal(path.dirname(file),fixture);
+    files.push(path.basename(file));
+    return {isFile:()=>true,isSymbolicLink:()=>false};
+  };
+  t.after(()=>{delete fakeFS.lstat;});
+  ui.showInformationMessage=async(_,options,button)=>button;
+  view.choices.push(r=>r.agent?.command==='muse');
+  const {nativeConnections}=require('../extension/models-native');
+  await nativeConnections();
+  assert(files.some(file=>file.startsWith('agy')));
+  assert(files.some(file=>file.startsWith('muse')));
+  const optional=view.models.connectionStatus().providers.filter(p=>['muse','agy'].includes(p.id));
+  assert.equal(optional.length,2);
+  for(const provider of optional){
+    assert.equal(provider.application,'candidate found');
+    assert.equal(provider.check,'unchecked');
+    assert.equal(provider.account,'unsupported');
+    assert(!provider.capabilities.text&&!provider.capabilities.exactResume);
+  }
+  assert(!JSON.stringify(optional).includes(fixture));
 });

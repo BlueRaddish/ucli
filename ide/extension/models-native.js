@@ -11,12 +11,18 @@ const ui = vscode.window;
 const agents = [
   {label:'Codex',command:'codex'},
   {label:'Claude Code',command:'claude'},
-  {label:'Antigravity',command:'agy'}
+  {label:'Antigravity',command:'agy'},
+  {label:'Meta Muse Code',command:'muse',discoveryOnly:true}
 ];
 const windows = process.platform === 'win32';
 const extensions = windows ? ['.exe','.com','.cmd','.bat','.ps1'] : [''];
 const normalize = value => windows ? path.normalize(value).toLowerCase() : path.normalize(value);
 let checking = false;
+let snapshot;
+function launcherStatus(){
+  if(!snapshot)return;
+  try{if(JSON.stringify(allowed())===snapshot.roots)return snapshot.rows;}catch{}
+}
 
 function allowed() {
   const roots = vscode.workspace.workspaceFolders || [];
@@ -91,7 +97,7 @@ async function nativeConnections() {
   try {
     const roots = allowed();
     const action = await ui.showInformationMessage('Check native agent launchers?', {
-      modal:true, detail:'Look for codex, claude and agy filenames in up to 128 absolute editor PATH directories. This includes any mounted drives on PATH. Matching paths stay in this window. No programs will run. No credentials or versions will be read.'
+      modal:true, detail:'Look for codex, claude, agy and muse filenames in up to 128 absolute editor PATH directories. This includes any mounted drives on PATH. Matching paths stay in this window. No programs will run. No credentials or versions will be read.'
     },'Check launchers');
     if (action !== 'Check launchers') return;
     const sameWorkspace = () => {
@@ -106,6 +112,8 @@ async function nativeConnections() {
     if (!report) return;
     sameWorkspace();
     const at = new Date().toLocaleString();
+    snapshot={roots:JSON.stringify(roots),rows:Object.fromEntries(agents.map((a,i)=>[a.command,
+      {checkedAt:Date.now(),count:report.found[i].length}]))};
     const rows = agents.map((agent,i) => {
       const hits = report.found[i];
       const description = hits.length ? hits.length + (hits.length === 1 ? ' candidate' : ' candidates') : 'No candidate found';
@@ -125,6 +133,8 @@ async function nativeConnections() {
       'Skipped PATH entries · ' + report.skipped + ' · unsuccessful metadata checks apart from missing files · ' + report.unreadable,
       'Version, account, subscription and execution support remain unverified. The terminal may resolve aliases, wrappers or a different command. Confirm your shell configuration before launching.'
     ].filter(Boolean).join('\n\n');
+    if(agent.discoveryOnly)return ui.showInformationMessage(agent.label+' · '+selected.description,
+      {modal:true,detail:detail+'\n\nFilename discovery only. No integrated connection or launch adapter.'});
     const launch = await ui.showInformationMessage(agent.label + ' · ' + selected.description,
       {modal:true,detail}, 'Open native launch picker…');
     if (launch === 'Open native launch picker…') {
@@ -134,4 +144,4 @@ async function nativeConnections() {
   } finally { checking = false; }
 }
 
-module.exports = {nativeConnections};
+module.exports = {nativeConnections,launcherStatus};

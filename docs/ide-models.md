@@ -19,6 +19,25 @@ Confirming a connection runs the selected application and may contact its provid
 
 **Change effort** keeps the selected native model and account. **Change model** retains a compatible effort. When an effort is unavailable, select a replacement or cancel to keep the previous pin. Both controls check that the selected account and client version still match. Use a new connection to accept a different account or version.
 
+### Check capabilities and recover a connection
+
+Open **Model connections → Provider capabilities**. This view reads existing observations only. The first screen separates application discovery, version, account status and the last check. Select a provider for a detailed capability report. A filename match cannot establish a working application or a signed-in account. Even a successful catalog check cannot guarantee a future response.
+
+| Provider | Integrated requests | Catalog and recovery |
+| --- | --- | --- |
+| Codex | Read-only subscription text and checked thread resume | Inspect returned model IDs and effort choices. Reconnect after a binary change. |
+| Claude Code | Restricted subscription text | The app version can be known even if login failed. Verify subscription login separately. Enter the exact model ID. |
+| Ollama | Local text only | Refresh installed models. Select a tag to check text support, effort and context. |
+| Anthropic API | Paid text only | Enter a key for this window and approve a separate catalog check. |
+| Antigravity | Independent terminal only | Check launcher filenames. Use the native client for account, model, usage, steering and cancellation. |
+| Meta Muse Code | Unverified | Filename discovery only. No approved connection, model execution or session controls. |
+
+**Browse cached catalog** shows entries returned in this project and window. Choose a row for its last reported details. The view makes no network request. A missing effort list for a local tag means the model still needs inspection. Use the model picker to verify and pin a route. Cached catalog rows expire on window close or when replaced by a new check. Persisted pins are labelled separately from current observations.
+
+**Connect or reconnect** reopens provider selection. For native login, choose **Open native launch picker** where available and sign in yourself through the chosen application. Return here to select the matching native executable and profile. UCLI does not automate login or infer account access from the launch. A failed credential check leaves the app version visible if the application reported one first.
+
+**Project model permissions** in the model picker restricts integrated account checks and model requests independently of saved presets. Choose all reviewed routes, subscriptions and local models, or local Ollama only. Selecting either restriction clears the project's in-memory paid API key. An excluded pin remains visible but cannot submit. This restriction grants no tools, changes no native account and does not govern terminals launched independently. Subscription overages may still apply. Every send needs its own confirmation.
+
 ### Compare saved quotas
 
 Save a preset for each account, then choose **Compare saved quotas** in the model picker. The comparison uses only the current project's saved observations. It never starts a client, contacts a provider or submits a prompt. For a fresh reading, explicitly select the desired preset and approve its connection check, or use **Check account and usage** on the current account.
@@ -85,9 +104,17 @@ Only one model action can be in progress per editor window. Finish the picker be
 - The extension records dispatch intent before the HTTP request and checkpoints partial answers while data arrives. Closing the window may lose recent uncheckpointed chunks. An interrupted attempt after dispatch becomes **unknown**. The extension never resubmits automatically.
 - **Stop listening** cancels a pending review or disconnects the selected stream. A disconnected stream gives no proof of server cancellation. The request also has a ten-minute deadline. Inspect the provider and the retained transcript before marking an uncertain result reviewed. A matching new prompt then requires an explicit duplicate confirmation. Live steering is unavailable. Wait for completion to follow up or start a separate reviewed request after the active stream closes.
 
+### Attempt actions and status
+
+Open a specific attempt to inspect its route, timestamps and transcript. **Start fresh from prompt** offers the last prompt on the current route without earlier context. The normal preview and duplicate checks apply. **Follow up** uses the previous pair on a matching route. **Resume exact Codex thread** requires the original confirmed thread and native turn.
+
+A saved dispatch intention precedes a request. Native acknowledgement can arrive before any visible text. Such an attempt shows **accepted** until the response starts. Codex can explicitly confirm a **failed** or **interrupted** turn when the turn ID, thread and account match. Losing a stream, closing the editor or requesting a stop without confirmation leaves the outcome **unknown**. A stop before dispatch is **not sent**.
+
+The version 1 control API exposes read-only **connections** and **attempts** snapshots for the selected trusted project. Connections report the project restriction, preset count, selection source, effort, output limit, provider capabilities and sanitized check metadata. Attempts report opaque IDs, timestamps, states, token counts and applicable review, follow-up, resume and stop controls. These snapshots omit prompts, replies, model names, paths, account labels, fingerprints, raw errors and provider session IDs. Reading a snapshot initiates no provider check.
+
 ## Native launcher availability
 
-The separate native launcher check requires a trusted local workspace and an explicit confirmation. It looks for the editor's existing Codex (`codex`), Claude Code (`claude`, including the activity launch) and Antigravity (`agy`) commands. With up to 128 absolute PATH directories, UCLI inspects only those filenames and Windows launcher suffixes. Relative entries, direct UNC paths and directories lexically inside open workspaces are skipped. Mounted drives and linked directories can still participate. Results are transient and show the check time, match count, up to eight paths and a count of skipped entries.
+The separate launcher check requires a trusted local workspace and explicit confirmation. It looks for candidate filenames `codex`, `claude`, `agy` and `muse` in up to 128 absolute PATH directories, including Windows launcher suffixes. Relative entries, direct UNC paths and directories lexically inside open workspaces are skipped. Mounted drives and linked directories can still participate. Results are transient and show the check time, match count, up to eight paths and a count of skipped entries.
 
 A match is a candidate. The check never executes a file, reads a launcher body, resolves a link target, queries a provider or examines credentials. The terminal's aliases, environment, script policy and search order can differ. Version support, sign-in, account and billing status all remain unverified. The optional launch action opens the normal agent picker for another user decision. It never executes a discovered filename. Runtimes without a UCLI launch command need a separate capability review.
 
