@@ -163,3 +163,17 @@ test('a missing or overlarge handler result never becomes CLI success', async t 
   await assert.rejects(cli(session,['list']),/Response too large/);
   await assert.rejects(cli(session,['inspect','item']),/no result/);
 });
+
+test('status subcommands name their project and discovery never contacts the editor',async t=>{
+  const {control}=setup(t);
+  const session=await control.start(),id='project-'+'b'.repeat(24);
+  const help=(await execute(process.execPath,[session.cli,'--help'],{windowsHide:true})).stdout;
+  const completion=(await execute(process.execPath,[session.cli,'complete'],{windowsHide:true})).stdout.split(/\s+/);
+  for(const action of ['connections','attempts','sessions','workflows','attention']){
+    assert(help.includes(action));
+    assert(completion.includes(action));
+    assert.deepEqual(await cli(session,[action,id]),{action,id});
+    await assert.rejects(request(session.descriptor,[action]));
+    await assert.rejects(request(session.descriptor,[action,id,'unexpected']));
+  }
+});
