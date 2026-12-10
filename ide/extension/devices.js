@@ -6,6 +6,8 @@ const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {configure,heartbeat,owner,HOUR,DAY}=require('./devices-worker');
 const {localTime,parseTime}=require('./assistant-store');
+const {createProfile}=require('./devices-profile');
+const {createRouting}=require('./devices-routing');
 const ui=vscode.window;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const label=s=>String(s).replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(','\\$(');
@@ -28,6 +30,11 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const result=await ui.showWarningMessage(message,{modal:true,detail:details.join('\n\n')},ok);
     ensure(p);
     return result===ok;
+  }
+  const profile=createProfile(context,{vscode,ensure,confirm});
+  const routing=createRouting({ui,activity,context,ensure,confirm,call,profile,draft});
+  async function settings(p,info,data){
+    return profile.menu(p,data?.devices,info?()=>call(p,info,'status'):undefined);
   }
   async function start(p){
     const [uri]=await ui.showOpenDialog({canSelectFiles:true,canSelectFolders:false,canSelectMany:false,
@@ -101,14 +108,15 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
   async function revoke(p,info,data){
     if(!data.devices.length)return say('No paired devices.');
     const choice=await ui.showQuickPick(data.devices.map(d=>({label:label(d.name),id:d.id,description:d.id.slice(0,8),
-      detail:'Approved '+localTime(d.at)+' · '+(d.last?'Last contact '+localTime(d.last):'No sync yet')})),
+      detail:['Approved '+localTime(d.at),d.last?'Last contact '+localTime(d.last):'No sync yet',profile.ownerLabel(p,d.id)].filter(Boolean).join(' · ')})),
       {title:'Revoke a tab · '+p.name});
     if(!choice)return;
     if(!await confirm(p,'Revoke “'+choice.label+'”?',[choice.id,'Future requests will be rejected. Previously viewed or copied content cannot be withdrawn.'],'Revoke'))return;
     await call(p,info,'revoke',{id:choice.id});
     say('Device access revoked.');
   }
-  async function publish(p,info){
+  async function publish(p,info,data){
+    if(data.routing!==1)throw new Error('Restart this device service to use reviewed delivery routes.');
     const events=activity.list().filter(e=>e.projectId===p.id).slice(0,50);
     const menu=[{label:'Write a short update…',type:'write'}];
     if(snapshot?.().draft?.trim()&&snapshot().draft.length<=4096)
@@ -117,7 +125,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const selected=await ui.showQuickPick(menu,{title:'Share an update · '+p.name,placeHolder:'Review the full text before sharing'});
     if(!selected)return;
     ensure(p);
-    let headline,body;
+    let headline,body,draftTarget;
     if(selected.type==='write'){
       headline=await ui.showInputBox({title:'Update title',validateInput:s=>s.trim()&&s.length<=180?undefined:'Enter 1–180 characters.'});
       if(!headline)return;
@@ -125,19 +133,19 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
         validateInput:s=>s.trim()&&s.length<=4096?undefined:'Enter 1–4,096 characters.'});
       if(!body)return;
     }else if(selected.type==='draft'){
-      headline='Agent draft';body=snapshot().draft;
+      headline='Agent draft';body=snapshot().draft;draftTarget=draft();
     }else{
       const e=selected.event;
       headline=e.title.slice(0,180);
       body=[e.source+' · '+e.state,localTime(e.at),e.detail].filter(Boolean).join('\n');
     }
-    if(!await confirm(p,'Share with current and future paired tabs?',[p.path,headline,body,
-      'Stored locally until removed or replaced by newer updates. No live feed of project activity is shared.'],'Share update'))return;
-    await call(p,info,'publish',{title:headline,body});
-    say('Added to the device inbox.');
+    return routing.publish(p,info,data,{headline,body,event:selected.event,draftTarget});
   }
   async function updates(p,info,data){
-    const choice=await ui.showQuickPick(data.entries.map(row=>({label:label(row.title),description:row.read?'Read':'Unread',detail:localTime(row.at),row})),
+    const entries=data.entries.slice();
+    if(profile.current().unreadFirst)entries.sort((a,b)=>Number(a.read)-Number(b.read));
+    const choice=await ui.showQuickPick(entries.map(row=>({label:label(row.title),description:row.read?'Read':'Unread',
+      detail:[localTime(row.at),row.linkRead?'Linked read state':'',row.delivery==='inbox'?'Silent':row.delivery==='desktop'?'Desktop alert reserved':''].filter(Boolean).join(' · '),row})),
       {title:'Shared updates · '+p.name,placeHolder:'Inspect a shared copy or remove it from future syncs'});
     if(!choice)return;
     const {row}=choice;
@@ -145,7 +153,11 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
       ...(row.read?[]:['Mark read on all devices']),'Remove update');
     if(!answer)return;
     ensure(p);
-    if(answer==='Mark read on all devices')return call(p,info,'markRead',{id:row.id});
+    if(answer==='Mark read on all devices'){
+      await call(p,info,'markRead',{id:row.id});
+      if(row.linkRead)await routing.syncRead(p,info,{routing:1,entries:[{...row,read:true}]});
+      return;
+    }
     if(answer==='Remove update'&&await confirm(p,'Remove this shared copy?',[row.title,row.body,'Previously seen copies and any summary text on other devices cannot be erased.'],'Remove update'))
       await call(p,info,'withdraw',{id:row.id});
   }
@@ -191,7 +203,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const rows=data.requests.filter(r=>r.state==='pending'||r.state==='claimed');
     if(!rows.length)return say('No phone requests waiting.');
     const picked=await ui.showQuickPick(rows.map(r=>({label:label(r.name)+' · '+(r.kind==='reminder'?'Reminder':label(r.title)),
-      description:r.state==='claimed'?'Check outcome':localTime(r.at),detail:label(r.text),row:r})),
+      description:r.state==='claimed'?'Check outcome':localTime(r.at),detail:[profile.ownerLabel(p,r.device),label(r.text)].filter(Boolean).join(' · '),row:r})),
       {title:'Device requests · '+p.name,matchOnDetail:true});
     if(!picked)return;
     ensure(p);
@@ -235,7 +247,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     if(!answer)return;
     await call(p,info,'quiet',{value:answer.value});
   }
-  const commands={pair,stop,revoke,review,publish,updates,schedules,quiet};
+  const commands={settings,pair,stop,revoke,review,publish,updates,schedules,quiet};
   function status(){
     if(!view||project()?.id!==view.id||view.until<Date.now())return {label:'Devices',detail:'Check local worker status'};
     return {label:'Devices · '+view.count,detail:'Last checked '+localTime(view.checked)+' · '+view.pending+' pending requests'};
@@ -250,9 +262,11 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
         view=undefined;
         if(which==='stop'||which==='revoke')throw new Error('No current heartbeat. Check Devices before assuming the service stopped.');
         const picked=await ui.showQuickPick([{label:'Start local device service…',description:'24 hours',
-          detail:'Loopback only · Continues while editor is closed · Explicit pairing required'}],
+          detail:'Loopback only · Continues while editor is closed · Explicit pairing required'},
+          {label:'Identity and settings…',id:'settings',description:'Optional GitHub label · Delivery preferences'}],
           {title:title(p),placeHolder:info?.running?'Heartbeat unavailable. Check the previous worker.':'Currently off'});
         if(!picked)return;
+        if(picked.id==='settings')return settings(p);
         info=await start(p);
         if(!info)return;
       }
@@ -260,6 +274,12 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
       const pending=data.requests.filter(r=>['pending','claimed'].includes(r.state)).length;
       view={id:p.id,count:data.devices.length,pending,until:info.until,checked:Date.now()};
       if(!which){
+        ensure(p);
+        try{await routing.syncRead(p,info,data);}
+        catch{
+          ensure(p);
+          ui.setStatusBarMessage('Read receipts pending. Check the device inbox before retrying.',5000);
+        }
         const rows=[
           ['pair',data.waiting?'Review pairing request…':'Pair a device…',data.waiting?label(data.waiting.name):'http://127.0.0.1:'+info.port+'/'],
           ['review','Review device requests…',pending+' waiting'],
@@ -267,6 +287,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
           ['updates','Shared inbox…',data.entries.length+' updates'],
           ['schedules','Device schedules…',data.jobs.length+' jobs'],
           ['quiet','Notification rules…',data.quiet==='mute'?'Muted':data.quiet?data.quiet.start+'–'+data.quiet.end:'No quiet hours'],
+          ['settings','Identity and settings…','Optional GitHub label · Delivery preferences'],
           ['revoke','Revoke a device…',data.devices.length+' paired'],
           ['stop','Stop device service…','PID '+info.pid+' · Expires '+localTime(info.until)]
         ];

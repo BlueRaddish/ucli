@@ -154,7 +154,7 @@ function createEngine(cfg,initial,save,clock=Date.now){
   function admin(m){
     return serialize(now=>{
       if(m.action==='status')return {
-        project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
+        routing:1,project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
         devices:[...devices.values()].map(d=>({id:d.id,name:d.name,at:d.at,last:d.last})),
         waiting:waiting&&{name:waiting.name,id:waiting.id,check:waiting.check,until:waiting.until}
       };
@@ -187,6 +187,34 @@ function createEngine(cfg,initial,save,clock=Date.now){
       }
       return mutate(next=>{
         if(m.action==='publish')return append(next,m.title,m.body,now,'editor');
+        if(m.action==='route'){
+          requireValue(['paired','automatic','inbox','desktop'].includes(m.route)&&typeof m.linkRead==='boolean'&&
+            typeof m.read==='boolean'&&typeof m.desktopQuiet==='boolean'&&
+            (m.sourceKey===undefined||validSecret(m.sourceKey))&&(!m.linkRead||m.sourceKey)&&(!m.read||m.linkRead));
+          const found=m.sourceKey&&next.entries.find(row=>row.sourceKey===m.sourceKey);
+          if(found)return {id:found.id,delivery:found.delivery,duplicate:true};
+          const entry=append(next,m.title,m.body,now,'editor');
+          if(m.sourceKey)entry.sourceKey=m.sourceKey;
+          entry.linkRead=m.linkRead;
+          entry.read=m.read;
+          const recent=[...devices.values()].some(d=>d.last!==null&&d.last<=now&&now-d.last<=45000);
+          const muted=next.quiet==='mute'||quietAt(next.quiet,now);
+          const desktop=m.route==='desktop'||(m.route==='automatic'&&!recent);
+          entry.delivery=m.read||m.route==='inbox'||(desktop&&(muted||m.desktopQuiet))?'inbox':desktop?'desktop':'paired';
+          if(entry.delivery!=='paired')entry.alertAt=now;
+          return {id:entry.id,delivery:entry.delivery};
+        }
+        if(m.action==='markLinkedRead'){
+          requireValue(Array.isArray(m.updates)&&m.updates.length<=100);
+          for(const update of m.updates){
+            requireValue(isId(update?.id)&&validSecret(update.sourceKey));
+            const row=next.entries.find(e=>e.id===update.id);
+            if(!row)continue;
+            requireValue(row.linkRead===true&&row.sourceKey===update.sourceKey,'Different activity receipt.');
+            row.read=true;
+          }
+          return {ok:true};
+        }
         if(m.action==='markRead'){
           const row=next.entries.find(e=>e.id===m.id);
           requireValue(row,'Update expired.');
@@ -279,7 +307,7 @@ function createEngine(cfg,initial,save,clock=Date.now){
         if(data.quiet==='mute'||quietAt(data.quiet,now))return {quiet:true,ids:[]};
         // Record dispatch, never claim proof that an OS banner was displayed.
         const ids=new Set(m.ids);
-        const available=row=>ids.has(row.id)&&!row.read&&!row.alertAt;
+        const available=row=>ids.has(row.id)&&!row.read&&row.alertAt===undefined;
         if(!data.entries.some(available))return {ids:[]};
         return mutate(next=>{
           const rows=next.entries.filter(available);
