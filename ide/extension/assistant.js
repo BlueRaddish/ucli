@@ -3,7 +3,9 @@ const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const {MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+const {windowsDelivery}=require('./assistant-notify');
+const {current:nativeCurrent}=require('./workNative');
+const {windowsRequest,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
 const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
 const {localZone,canonicalZone,zoneTime,missed,skipMissed,logReceipt,claimStore,modelPrompt,summaryAttempt,summarize}=require('./assistant-schedule');
@@ -25,7 +27,9 @@ const ask = (title,prompt,value,validateInput) => ui.showInputBox({
 const validTitle = s => !s.trim()||s.length>500 ? 'Enter 1–500 characters.' : undefined;
 const rules = {task:'Due reminders',waiting:'Questions and permission requests',failed:'Failures',
   ended:'Ended turns',result:'Results',digest:'Local briefings'};
-function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles,models}) {
+const alertSource=e=>[e.source,e.actor||binding(e).actor].filter(Boolean).join(' · ');
+const historical=(events,e)=>e.native&&e.state==='waiting'&&!nativeCurrent(events,e);
+function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles,models,windows=windowsDelivery()}) {
   // Reports and private replies should never enter the unsaved-file backup
   // flow just because someone inspected them.
   const reports=new Map(),scheme='ucli-report';
@@ -43,6 +47,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     }catch(error){reports.delete(uri.path);throw error;}
   }
   let stopped=false, ticking=false, lastError, lastQuiet;
+  const allowWindows=()=>process.platform==='win32'&&vscode.workspace.isTrusted&&!vscode.env?.remoteName;
   const transferring=new Set();
   const claims=context.storageUri?.scheme==='file'?claimStore(context.storageUri.fsPath):undefined;
   const store=createStore(context.workspaceState,()=>{
@@ -70,8 +75,9 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const matches=item=>ids.has(item.projectId)&&(!scope||item.projectId===scope);
     const now=Date.now(),data=store.read();
     const due=data.items.filter(i=>matches(i)&&i.kind==='task'&&isDue(i,now)).length;
-    const alerts=activity.list().filter(e=>matches(e)&&e.unread&&visible(e));
-    const waiting=alerts.filter(e=>e.state==='waiting').length;
+    const events=activity.list();
+    const alerts=events.filter(e=>matches(e)&&e.unread&&visible(e));
+    const waiting=alerts.filter(e=>e.state==='waiting'&&!historical(events,e)).length;
     const failed=alerts.filter(e=>e.state==='failed').length;
     const digests=data.jobs.filter(matches).flatMap(j=>j.history).filter(r=>r.due&&!r.read).length;
     const recoveries=data.jobs.filter(j=>matches(j)&&!j.paused&&(j.failure||missed(j,now))).length;
@@ -90,7 +96,11 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       const quietNow=quietAt(store.read().quiet,Date.now());
       if(lastQuiet!==undefined&&lastQuiet!==quietNow)refresh();
       lastQuiet=quietNow;
-      if(notify&&!stopped){
+      if(notify?.windows&&!stopped&&allowWindows()){
+        windows.send(()=>stopped||!allowWindows()?{count:0,cue:false}:
+          windowsRequest(notify.windows,store.read(),projects.list(),activity.list(),Date.now()));
+      }
+      if(notify?.count&&!stopped){
         const title=(notify.catchup?'Quiet hours ended. ':'')+notify.count+' item'+
           (notify.count===1?' needs':'s need')+' attention in UCLI.';
         void ui.showInformationMessage(title,'Review').then(value=>{
@@ -102,7 +112,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     }finally{ticking=false;}
   }
   const timer=setInterval(tick,15000);
-  context.subscriptions.push({dispose(){stopped=true;clearInterval(timer);}});
+  context.subscriptions.push({dispose(){stopped=true;clearInterval(timer);windows.dispose();}});
   void tick();
 
   async function attach(text,id,verify) {
@@ -152,8 +162,10 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const check=()=>{
       const e=alertFor(ref);
       if(e.state==='waiting'){
-        const latest=activity.list().find(a=>a.projectId===e.projectId&&a.paneId===e.paneId&&a.state!=='log');
-        if(!sameEvent(latest,ref))
+        const events=activity.list();
+        const stillCurrent=e.source==='Claude Code'?nativeCurrent(events,e):
+          sameEvent(events.find(a=>a.projectId===e.projectId&&a.paneId===e.paneId&&a.state!=='log'),ref);
+        if(!stillCurrent)
           throw new Error('This prompt was superseded. Inspect its saved details or choose the current prompt.');
       }
       return e;
@@ -161,16 +173,18 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     check();
     if(project()?.id!==ref.projectId)await projects.select(ref.projectId);
     if(project()?.id!==ref.projectId)throw new Error('The project changed. Reopen the original alert.');
-    return openAlert(check().id);
+    const event=check();
+    if(event.source==='Claude Code'&&event.state==='waiting')
+      return vscode.commands.executeCommand('ucli.nativeReview',event.id);
+    return openAlert(event.id);
   }
   async function alertMenu(ref) {
-    const e=alertFor(ref);
+    const e=alertFor(ref),expired=historical(activity.list(),e);
     const options=[
-      row(e.state==='waiting'?'Review original prompt':'Open original activity',()=>follow(ref),
-        e.source,'Only the native agent can approve, deny or accept a reply.'),
-      row('Show alert details',()=>openText([e.title,getProject(e.projectId).path,e.source,
+      row('Show alert details',()=>openText([e.title,getProject(e.projectId).path,alertSource(e),
         localTime(e.at),'Session '+(e.sessionId||'unknown'),'Turn '+(e.turnId||'unknown'),
-        e.detail,'Account, tool arguments and permissions must be verified in the original client.'].join('\n'))),
+        e.detail,'Account, tool arguments and permissions must be verified in the original client.'].join('\n')),
+        expired?'Historical request · '+alertSource(e):undefined),
       row('Create linked reminder…',()=>edit('task',e.projectId,undefined,ref,e.title)),
       row('Save a private reply note…',()=>edit('note',e.projectId,undefined,ref),'Never sent automatically')
     ];
@@ -188,6 +202,8 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       }));
       options.push(row('Dismiss alert',()=>activity.markRead(alertFor(ref).id),'Mark read only'));
     }
+    if(!expired)options.unshift(row(e.state==='waiting'?'Review original prompt':'Open original activity',
+      ()=>follow(ref),alertSource(e),'Only the native agent can approve, deny or accept a reply.'));
     const action=await choose(e.title+' · '+display(getProject(e.projectId)),options,'Choose an action for this exact alert');
     if(action)await action.action();
   }
@@ -285,7 +301,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     }else if(item.source?.paneId){
       const ref=item.source;
       actions.push(row('Review private reply',()=>openText([
-        'Local reply note · '+p.path,ref.source+' · '+localTime(ref.at),ref.title,
+        'Local reply note · '+p.path,alertSource(ref)+' · '+localTime(ref.at),ref.title,
         'Session '+(ref.sessionId||'unknown'),'Turn '+(ref.turnId||'unknown'),'',
         item.text,'','Review the original prompt in the native client. Nothing has been sent.'
       ].join('\n')),ref.source,'Private · Excluded from briefings and Agent drafts'));
@@ -583,14 +599,33 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
 
   async function quiet() {
     const data=store.read();
+    const deferred=new Set([...data.held,...(data.cueHeld||[]),...(data.desktopHeld||[])]);
+    const enabled=(s,type)=>['notify','desktopTypes','cueTypes'].some(key=>s[key]?.includes(type));
     const pickTypes=async(key,title,placeHolder)=>{
-      const choices=Object.entries(rules).filter(([type])=>key!=='interrupt'||data.notify.includes(type))
+      const choices=Object.entries(rules).filter(([type])=>key!=='interrupt'||enabled(data,type))
         .map(([type,label])=>({label,key:type,picked:data[key]?.includes(type)}));
-      if(!choices.length){message('Enable at least one editor notification type first.');return;}
+      if(!choices.length){message('Enable an editor or Windows notification type first.');return;}
       const picked=await ui.showQuickPick(choices,{title,canPickMany:true,placeHolder});
-      if(picked)await store.update(s=>{
+      if(!picked)return;
+      const channel=key==='cueTypes'?'cue':key==='desktopTypes'?'desktop':undefined;
+      if(channel&&picked.some(i=>!data[key]?.includes(i.key))){
+        const interrupts=picked.filter(i=>data.interrupt?.includes(i.key)).map(i=>i.label);
+        const detail=[channel==='cue'?'Play a short cue for new activity, skipping it when Voice owns audio.':
+          'Show a silent Windows banner with only an item count. Windows may hide or retain the notification.',
+          'Selected types · '+picked.map(i=>i.label).join(', '),
+          'Allowed during quiet hours · '+(interrupts.join(', ')||'None'),
+          'This workspace only. Uncheck all to disable. Existing items will stay silent.'].join('\n\n');
+        if(await ui.showInformationMessage('Enable Windows '+(channel==='cue'?'sounds':'banners')+'?',
+          {modal:true,detail},'Enable')!=='Enable')return;
+        if(!allowWindows())throw new Error('Windows notifications need a trusted local workspace.');
+      }
+      await store.update(s=>{
+        if(channel){
+          delete s[channel+'Seen'];
+          if(!picked.length)delete s[channel+'Held'];
+        }
         s[key]=picked.map(i=>i.key);
-        if(key==='notify'&&s.interrupt)s.interrupt=s.interrupt.filter(type=>s.notify.includes(type));
+        if(s.interrupt)s.interrupt=s.interrupt.filter(type=>enabled(s,type));
       });
     };
     const options=[
@@ -604,15 +639,29 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         await store.update(s=>{s.quiet={start,end};});
       },data.quiet?data.quiet.start+'–'+data.quiet.end:'Off','Applies to Assistant messages except allowed interruptions.'),
       row('Choose notification types…',()=>pickTypes('notify','Show editor notifications',
-        'Uncheck all for Assistant only. Existing agent Inbox items remain available.'),
-        data.notify.length+' enabled','One grouped catch-up after quiet hours'),
+        'Uncheck all to disable editor messages. Inbox items remain available.'),
+        data.notify.length+' enabled','Editor messages · One grouped catch-up after quiet hours'),
       row('Allow through quiet hours…',()=>pickTypes('interrupt','Allow interruptions',
-        'Selected editor notifications can interrupt quiet hours. Uncheck all for silence.'),
-        data.interrupt?.map(type=>rules[type]).join(', ')||'None',data.held.length+' currently deferred'),
+        'All enabled banners, sounds and editor messages for selected types can interrupt quiet hours.'),
+        data.interrupt?.map(type=>rules[type]).join(', ')||'None',deferred.size+' currently deferred'),
       row('Choose local log types…',()=>pickTypes('logTypes','Record activity counts',
         'Keep up to 100 local entries with time, type and count only. Uncheck all to stop.'),
         (data.logTypes?.length||0)+' enabled','Independent of notifications and quiet hours')
     ];
+    if(allowWindows()){
+      options.push(row('Choose Windows desktop types…',()=>pickTypes('desktopTypes','Windows desktop banners',
+        'Count only · Uncheck all to disable. Windows controls visibility.'),
+        (data.desktopTypes?.length||0)+' enabled','Silent, grouped banners'),
+        row('Choose Windows sound types…',()=>pickTypes('cueTypes','Windows sound cues',
+          'One short sound per group. Uncheck all to disable.'),
+          (data.cueTypes?.length||0)+' enabled','Independent of editor messages and banners'),
+        row('Windows delivery status',()=>openText(windows.status()),'This window',windows.status()));
+    }else if(data.desktopTypes?.length||data.cueTypes?.length){
+      options.push(row('Turn off Windows delivery',()=>store.update(s=>{
+        s.desktopTypes=[];s.cueTypes=[];
+        if(s.interrupt)s.interrupt=s.interrupt.filter(type=>enabled(s,type));
+      }),'Unavailable here','Windows delivery requires a trusted local Windows workspace.'));
+    }
     if(data.localLog?.length){
       options.push(row('View delivery log',()=>openText(['Local activity counts · This workspace','',
         ...data.localLog.map(r=>localTime(r.at)+' · '+rules[r.kind]+' · '+r.count)].join('\n')),
@@ -711,9 +760,9 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         if(seen.has(e.paneId)&&!e.unread)continue;
         const latest=!seen.has(e.paneId),ref=binding(e);
         seen.add(e.paneId);
-        const status=!visible(e)?'Snoozed':latest?labels[e.state]:'Earlier · '+labels[e.state];
+        const status=!visible(e)?'Snoozed':historical(events,e)?'Historical request':latest?labels[e.state]:'Earlier · '+labels[e.state];
         add(e.title,()=>alertMenu(ref),status,localTime(e.at)+' · '+
-          (terminals?.has(e.paneId)?'Terminal open':'Saved activity'),e.source);
+          (terminals?.has(e.paneId)?'Terminal open':'Saved activity'),alertSource(e));
       }
       for(const [id,session] of sessions||[]){
         const terminal=terminals?.get(id);
@@ -754,8 +803,8 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       const items=[];
       for(const kind of ['waiting','failed','result','ended']){
         for(const e of alerts.filter(e=>e.state===kind&&visible(e))){
-          const next=kind==='waiting'?'Review prompt':kind==='failed'?'Inspect failure':'Review result';
-          items.push(row(e.title,()=>alertMenu(binding(e)),next,display(owner)+' · '+e.source+' · '+localTime(e.at)));
+          const next=historical(events,e)?'Inspect history':kind==='waiting'?'Review prompt':kind==='failed'?'Inspect failure':'Review result';
+          items.push(row(e.title,()=>alertMenu(binding(e)),next,display(owner)+' · '+alertSource(e)+' · '+localTime(e.at)));
         }
       }
       items.push(...tasks.filter(i=>isDue(i,now)).sort((a,b)=>effectiveDue(a)-effectiveDue(b)).map(itemRow));

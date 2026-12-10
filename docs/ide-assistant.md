@@ -28,6 +28,15 @@ reply** in Notes displays the saved text and its source identifiers, even
 after expiry. Private reply notes stay out of home previews, local briefings,
 linked checklist creation and Agent drafts. They use plain workspace storage.
 
+For Claude Code teams, the actor label distinguishes questions from different
+members sharing a pane. Private replies keep the originating member and
+permission metadata. Review opens the native request inspector for that
+exact observation. Another teammate's question does not redirect a reply.
+A later turn, a newer request from the same actor, or a member stopping can
+make the earlier request historical. It stays available for inspection.
+
+## Choose delivery channels
+
 Choose **Dismiss alert** to mark one item read. **Snooze** hides an alert
 until its chosen time. Under **Quiet hours and notifications**, choose which
 event types trigger an editor notification. The default includes due reminders
@@ -35,13 +44,29 @@ and local briefings. Quiet hours use local time, can cross midnight and end
 with a single summary of items still needing attention. These preferences
 apply to Assistant messages. System and native agent settings stay unchanged.
 
-**Allow through quiet hours** selects which enabled notification types may
-interrupt silence. The default is none. **Choose local log types** separately
+In a trusted local Windows workspace, **Choose Windows desktop types**
+offers silent count-only banners. **Choose Windows sound types** enables
+a short cue independently. Both are off by default and require confirmation
+when adding an event type. Uncheck all entries to disable either channel.
+Choose reminders, questions, failures, ended turns, results or briefings.
+Enabling a channel leaves existing items silent. The Inbox still retains
+unread agent alerts, even if you disable all notifications.
+
+A background Windows helper receives only the count and a sound flag. It
+never receives note or prompt text. A temporary tray icon can appear while
+Windows handles a banner. Windows settings can hide or retain it. **Windows
+delivery status** reports the last local attempt. A successful submission
+cannot guarantee banner visibility or audible output. If Voice owns the
+microphone or speaker, the cue is skipped without retry.
+
+**Allow through quiet hours** selects which enabled event types may
+interrupt silence across editor messages, Windows banners and sounds.
+The default is none. Deferred items still due at the end of quiet hours
+produce at most one grouped notification per channel. **Choose local log types** separately
 enables a count log, including during quiet hours. **View delivery log** lists
 up to 100 time, type and count entries in this workspace. Counts reflect
 newly eligible items and do not confirm anyone saw a message. **Clear
-delivery log** preserves the preferences. These options use editor messages
-and local records. They do not enable sounds or operating-system alerts.
+delivery log** preserves the preferences.
 
 ## Keep actions and notes
 
@@ -202,6 +227,12 @@ deadlines, quiet hours, overlapping ticks, failed writes and interrupted
 draft handoffs. Temporary-directory tests race two stores, reopen persisted results, and check
 clock changes and claim rollback. The picker fixtures use real Assistant and activity modules
 with in-memory workspace storage to check recovery, stale targets and filters.
+On Windows the notification fixture compiles the shipped helper and loads
+its 180 ms PCM cue into a memory stream with the .NET audio player. It
+checks exclusive ownership using an isolated test mutex. It never starts
+playback or displays a banner. Actual speaker output and Windows desktop
+delivery need a separate manual check with permission.
+
 Use disposable folders and synthetic activity for the editor pass.
 Try an overnight quiet period,
 snooze and restart, and an expired alert while a second question arrives.

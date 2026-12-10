@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID} = require('node:crypto');
+const {current:nativeCurrent}=require('./workNative');
 const {localZone,nextRun,missed,logReceipt}=require('./assistant-schedule');
 
 const KEY = 'ucli.assistant.v1';
@@ -27,10 +28,14 @@ const effectiveDue = item => item.snooze || item.due;
 const isDue = (item, now) => !item.done && !!effectiveDue(item) && effectiveDue(item) <= now;
 function binding(event) {
   return {id:event.id,projectId:event.projectId,paneId:event.paneId,sessionId:event.sessionId,
-    turnId:event.turnId,at:event.at,source:event.source,title:event.title};
+    turnId:event.turnId,at:event.at,source:event.source,title:event.title,
+    ...(event.native?{nativeKey:JSON.stringify([event.native,event.state,event.file,event.line]),
+      actor:[event.native.team,event.native.member,event.native.agentType,event.native.agentId].filter(Boolean).join(' · ')}:{})};
 }
 function sameEvent(event, ref) {
-  return event && ref && Object.entries(binding(event)).every(([k,v])=>ref[k]===v);
+  if(!event||!ref)return false;
+  const bound=binding(event),target=ref.native?binding(ref):ref;
+  return bound.nativeKey===target.nativeKey&&Object.entries(bound).every(([k,v])=>target[k]===v);
 }
 const sourceLabels = Object.freeze({
   activity:'Unread activity',due:'Due now',upcoming:'Next actions',notes:'Recent notes'
@@ -109,7 +114,8 @@ function createStore(storage, changed, claim) {
       if(clockOnly && draft.snoozes.length===data.snoozes.length &&
           draft.jobs.every((j,i)=>j.history===data.jobs[i].history&&j.next===data.jobs[i].next&&j.failure===data.jobs[i].failure) &&
           draft.localLog===data.localLog&&
-          ['held','delivered','logged'].every(k=>(draft[k]||[]).length===(data[k]||[]).length &&
+          ['desktopSeen','cueSeen'].every(k=>!!data[k]===!!draft[k])&&
+          ['held','delivered','logged','desktopSeen','cueSeen','desktopHeld','cueHeld'].every(k=>(draft[k]||[]).length===(data[k]||[]).length &&
             (draft[k]||[]).every((v,i)=>v===data[k][i])))return result;
       if (draft.items.length>400 || draft.jobs.length>12)
         throw new Error('Keep up to 400 notes and reminders and 12 schedules. Remove a saved item first.');
@@ -134,13 +140,10 @@ function advance(state,projects,events,now) {
   const open = new Map(projects.map(p=>[p.id,p]));
   const unread = events.filter(e=>open.has(e.projectId)&&e.unread);
   state.snoozes = state.snoozes.filter(s=>s.until>now && unread.some(e=>sameEvent(e,s.ref)));
-  const messages = [];
   for (const job of state.jobs) {
     if (!job.paused && open.has(job.projectId) && job.next<=now) {
       const recorded=job.history.some(r=>r.due===job.next);
-      if(job.failure||(!recorded&&missed(job,now))){
-        messages.push({id:'recover/'+job.id+'/'+job.next,kind:'digest'});
-      }else{
+      if(!job.failure&&(recorded||!missed(job,now))){
         try{
           if(recorded)job.next=nextRun(job,now);
           else makeRun(job,open.get(job.projectId),state,events,now);
@@ -150,18 +153,8 @@ function advance(state,projects,events,now) {
         }
       }
     }
-    if(open.has(job.projectId))for(const run of job.history){
-      if(run.due&&!run.read)messages.push({id:run.id,kind:'digest'});
-    }
   }
-  for (const e of unread) {
-    if(!state.snoozes.some(s=>sameEvent(e,s.ref)))
-      messages.push({id:'alert/'+e.id+'/'+e.at,kind:e.state});
-  }
-  for (const item of state.items) {
-    if (item.kind==='task'&&open.has(item.projectId)&&isDue(item,now))
-      messages.push({id:'task/'+item.id+'/'+effectiveDue(item),kind:'task'});
-  }
+  const messages=attention(state,projects,events,now);
   // The optional log records counts only. Never copy titles, prompts, note
   // bodies or terminal output into receipts. Preserve no-op timer writes.
   const logged=new Set(state.logged||[]),counts=new Map();
@@ -174,21 +167,68 @@ function advance(state,projects,events,now) {
     const receipts=Array.from(counts,([kind,count])=>({kind,count,at:now}));
     state.localLog=[...receipts,...(state.localLog||[])].slice(0,100);
   }
-  const eligible=messages.filter(m=>state.notify.includes(m.kind));
-  const seen=new Set(state.delivered),held=new Set(state.held);
-  const pending=eligible.filter(m=>held.has(m.id)||!seen.has(m.id));
   const quiet=quietAt(state.quiet,now);
-  const defer=m=>quiet&&!state.interrupt?.includes(m.kind);
-  const ready=pending.filter(m=>!defer(m));
-  state.delivered=eligible.map(m=>m.id);
-  state.held=pending.filter(defer).map(m=>m.id);
-  if(!ready.length)return;
-  return {count:ready.length,catchup:!quiet&&ready.some(m=>held.has(m.id))};
+  function channel(types,seenKey,heldKey){
+    const eligible=messages.filter(m=>types.includes(m.kind));
+    const ids=eligible.map(m=>m.id);
+    // Native channels baseline existing work on opt-in or reconfiguration.
+    // Changing settings should never replay a backlog of sounds or banners.
+    const seen=new Set(state[seenKey]??ids),held=new Set(state[heldKey]||[]);
+    const pending=eligible.filter(m=>held.has(m.id)||!seen.has(m.id));
+    const defer=m=>quiet&&!state.interrupt?.includes(m.kind);
+    const ready=pending.filter(m=>!defer(m));
+    state[seenKey]=ids;
+    state[heldKey]=pending.filter(defer).map(m=>m.id);
+    return {ready,catchup:!quiet&&ready.some(m=>held.has(m.id))};
+  }
+  const editor=channel(state.notify,'delivered','held');
+  const native={desktop:[],cue:[]};
+  for(const name of ['desktop','cue']){
+    const types=state[name+'Types']||[];
+    if(types.length||state[name+'Seen'])
+      native[name]=channel(types,name+'Seen',name+'Held').ready;
+  }
+  const windows=native.desktop.length+native.cue.length;
+  if(!editor.ready.length&&!windows)return;
+  return {count:editor.ready.length,catchup:editor.catchup,...(windows?{windows:native}:{})};
+}
+function attention(state,projects,events,now){
+  const messages=[];
+  const open=new Set(projects.map(p=>p.id));
+  const unread=events.filter(e=>open.has(e.projectId)&&e.unread);
+  for(const job of state.jobs){
+    if(open.has(job.projectId)&&!job.paused&&(job.failure||missed(job,now)))
+      messages.push({id:'recover/'+job.id+'/'+job.next,kind:'digest'});
+    if(open.has(job.projectId))for(const run of job.history){
+      if(run.due&&!run.read)messages.push({id:run.id,kind:'digest'});
+    }
+  }
+  for (const e of unread) {
+    // Keep expired team requests in history without announcing them as live
+    // questions when a quiet period ends or a helper finishes starting.
+    if(e.native&&e.state==='waiting'&&!nativeCurrent(events,e))continue;
+    if(!state.snoozes.some(s=>s.until>now&&sameEvent(e,s.ref)))
+      messages.push({id:'alert/'+e.id+'/'+e.at,kind:e.state});
+  }
+  for (const item of state.items) {
+    if (item.kind==='task'&&open.has(item.projectId)&&isDue(item,now))
+      messages.push({id:'task/'+item.id+'/'+effectiveDue(item),kind:'task'});
+  }
+  return messages;
+}
+
+function windowsRequest(batch,state,projects,events,now){
+  const active=new Set(attention(state,projects,events,now).map(m=>m.id));
+  const quiet=quietAt(state.quiet,now);
+  const allowed=(kind,channel)=>state[channel+'Types']?.includes(kind)&&
+    (!quiet||state.interrupt?.includes(kind));
+  return {count:batch.desktop.filter(m=>active.has(m.id)&&allowed(m.kind,'desktop')).length,
+    cue:batch.cue.some(m=>active.has(m.id)&&allowed(m.kind,'cue'))};
 }
 function watchItems(storage,projectId) {
   const items=storage.get(KEY,{items:[]}).items;
   return items.filter(item=>item.kind==='task' && !item.done && item.projectId===projectId &&
     Number.isSafeInteger(effectiveDue(item))).slice(0,400);
 }
-module.exports = {sourceLabels,recipe,watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+module.exports = {windowsRequest,sourceLabels,recipe,watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,advance};

@@ -13,13 +13,13 @@ const later={...question,id:'q2',title:'Second question',turnId:'t2'};
 
 // Exercise the real activity queue, Assistant state, timers and picker callbacks.
 // Fixtures substitute only the editor boundary and user gestures.
-async function fixture(t,disk=new Map()){
+async function fixture(t,disk=new Map(),windows){
   const context={subscriptions:[],workspaceState:{
     get:(key,otherwise)=>structuredClone(disk.get(key)??otherwise),
     update:async(key,value)=>{disk.set(key,structuredClone(value));}
   }};
   let owner=first;
-  const steps=[],opened=[],shown=[],messages=[],inputs=[],sessions=new Map(),terminals=new Map();
+  const commands=[],steps=[],opened=[],shown=[],messages=[],inputs=[],sessions=new Map(),terminals=new Map();
   const projects={list:()=>[first,second],select:async id=>{owner=projects.list().find(p=>p.id===id);}};
   const activity=createActivity(context);
   const next=async input=>{
@@ -30,7 +30,9 @@ async function fixture(t,disk=new Map()){
   const editor={
     QuickPickItemKind:{Separator:-1},
     Uri:{from:value=>value},
+    commands:{executeCommand:async(...args)=>commands.push(args)},
     workspace:{
+      isTrusted:!!windows,
       registerTextDocumentContentProvider(scheme,provider){this.provider=provider;return {dispose(){}};},
       onDidCloseTextDocument(){return {dispose(){}};},
       async openTextDocument(uri){return uri.scheme==='ucli-report'?{content:this.provider.provideTextDocumentContent(uri)}:uri;}
@@ -42,6 +44,7 @@ async function fixture(t,disk=new Map()){
       async showQuickPick(items,options){
         const choice=await next({...options,items});
         if(choice===undefined)return;
+        if(items.includes(choice))return choice;
         const find=label=>{
           const item=items.find(i=>i.label===label);
           assert(item,options.title+' missing '+label+' in '+items.map(i=>i.label).join(', '));
@@ -65,13 +68,13 @@ async function fixture(t,disk=new Map()){
     ({createAssistant}=require(key));
     require('../extension/assistant-watch');
   }finally{Module._load=load;delete require.cache[key];}
-  const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,
+  const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,windows,
     openAlert:async id=>{opened.push(id);await activity.markRead(id);},
     showSession:async id=>opened.push(id),appendDraft:()=>assert.fail('Unrequested Agent append')});
   const close=()=>{for(const d of context.subscriptions.splice(0))d.dispose();};
   t.after(()=>{close();assert.equal(steps.length,0,'Unused UI actions');});
   await new Promise(resolve=>setImmediate(resolve));
-  return {assistant,activity,projects,editor,sessions,terminals,disk,opened,shown,messages,inputs,close,
+  return {assistant,activity,projects,editor,sessions,terminals,disk,opened,shown,messages,inputs,close,commands,
     data:()=>structuredClone(disk.get('ucli.assistant.v1')),
     run:async(command,...actions)=>{
       steps.push(...actions);
@@ -321,3 +324,54 @@ test('missed schedules surface in What needs me and reopen without an implicit g
   const reopened=await fixture(t,disk);
   assert.equal(reopened.data().jobs[0].history.length,1);
 });
+
+test('parallel team prompts keep their actor binding and refuse navigation after that member stops',async t=>{
+  const app=await fixture(t);
+  const a={...question,title:'Review changes',source:'Claude Code',
+    native:{kind:'memberQuestion',team:'example',member:'reader',agentId:'alpha'}};
+  const b={...a,id:'teammate',native:{...a.native,member:'builder',agentId:'beta'}};
+  await app.activity.record(a);
+  await app.run('home',a.title,'Save a private reply note…',async()=>{
+    await app.activity.record(b);return 'Reader response';
+  });
+  await app.run('notes','Reader response','Review private reply');
+  assert.match(app.shown.at(-1),/reader.*alpha/);
+  await app.run('notes','Reader response','Open original source');
+  assert.deepEqual(app.commands,[['ucli.nativeReview',a.id]]);
+  await app.activity.record({...a,id:'stop',state:'log',native:{...a.native,kind:'memberStop'}});
+  await assert.rejects(app.run('notes','Reader response','Open original source'),/superseded/);
+  await app.run('home',o=>{
+    const rows=o.items.filter(i=>i.label===a.title);
+    assert.equal(rows.length,2);
+    return rows.find(i=>i.detail.includes('builder'));
+  },'Review original prompt');
+  assert.deepEqual(app.commands,[['ucli.nativeReview',a.id],['ucli.nativeReview',b.id]]);
+  assert.deepEqual(app.opened,[]);
+});
+
+test('Windows delivery requires explicit per-channel opt-in and rechecks workspace trust before sending',
+  {skip:process.platform!=='win32'},async t=>{
+    const batches=[];
+    const app=await fixture(t,new Map(),{send:fn=>batches.push(fn),status:()=> 'Synthetic only',dispose(){}});
+    const sounds='Choose Windows sound types…',banners='Choose Windows desktop types…';
+    const waiting=['Questions and permission requests'];
+    await app.run('quiet',sounds,waiting,undefined);
+    await app.activity.record(question);
+    await app.run('home',undefined);
+    assert.equal(batches.length,0);
+    await app.run('quiet',sounds,waiting,'Enable');
+    await app.run('quiet',banners,waiting,'Enable');
+    assert.equal(batches.length,0,'Enabling delivery replayed a backlog');
+    await app.activity.record(later);
+    await app.run('home',undefined);
+    assert.equal(batches.length,1);
+    assert.deepEqual(batches[0](),{count:1,cue:true});
+    app.editor.workspace.isTrusted=false;
+    assert.deepEqual(batches[0](),{count:0,cue:false});
+    app.editor.workspace.isTrusted=true;
+    await app.run('quiet',sounds,[]);
+    await app.run('quiet',banners,[]);
+    assert.deepEqual(batches[0](),{count:0,cue:false});
+    await app.activity.record({...question,id:'third'});
+    await app.run('home',undefined);assert.equal(batches.length,1);
+  });
