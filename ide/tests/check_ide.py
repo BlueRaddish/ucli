@@ -631,7 +631,7 @@ def main():
         enter('Remote connections','Open SSH workspace')
         enter('OpenSSH destination','example.invalid')
         picker('example.invalid ·')
-        check(all(choice in quick_text() for choice in ['Read file or agent log','Forward a port','Open agent terminal']),
+        check(all(choice in quick_text() for choice in ['Read file or agent log','Forward a port','Open agent terminal','Inspect worker']),
               'A direct SSH workspace groups agent, preview and file actions before connecting')
         enter('example.invalid ·','Remember workspace')
         native.locator('.monaco-dialog-box').wait_for()
@@ -833,6 +833,23 @@ def main():
             while time.monotonic()<end and not transcript.input_value():time.sleep(.2)
             check('project' in transcript.input_value().lower() and not transcript.is_disabled(),
                   'Windows offline recognizer imports generated speech into the editable Voice transcript')
+            original=transcript.input_value()
+            voice.locator('#vocabulary').click()
+            enter('Technical vocabulary','Add a correction')
+            enter('Project vocabulary','project')
+            enter('Project vocabulary','UCLIProject')
+            voice.locator('#retry').click()
+            end=time.monotonic()+35
+            while time.monotonic()<end and 'UCLIProject' not in transcript.input_value():time.sleep(.2)
+            check('UCLIProject' in transcript.input_value() and transcript.input_value().lower().count('project')==original.lower().count('project'),
+                  'Vocabulary corrects the retained take on retry without duplicating the transcript')
+            voice.locator('#vocabulary').click()
+            enter('Technical vocabulary','Pause vocabulary')
+            voice.locator('#retry').click()
+            end=time.monotonic()+35
+            while time.monotonic()<end and 'UCLIProject' in transcript.input_value():time.sleep(.2)
+            check('UCLIProject' not in transcript.input_value() and 'project' in transcript.input_value().lower(),
+                  'Pausing project vocabulary restores uncorrected recognition on the same take')
             transcript.fill('Edited local take')
             voice.locator('#use').click()
             time.sleep(.3)
@@ -851,6 +868,22 @@ def main():
             check(transcript.input_value()=='Um,  name' and action('state')['draft']=='Unsent follow-up survives restart',
                   'Revert restores the original and leaves the Agent draft intact')
         page.screenshot(path=str(PROOF/'voice.png'))
+        action('teamFixture')
+        page,team=find_frame('native-team')
+        request=team.get_by_role('button',name='Review request',exact=True)
+        request.wait_for()
+        team_text=team.locator('body').inner_text()
+        check(all(word in team_text for word in ['qa-native-team','reviewer','Task 42','Read','qa-team-turn']),
+              'Opt-in hook helpers group a fixture task and permission under the same native member')
+        page.screenshot(path=str(PROOF/'native-team.png'))
+        request.click()
+        dialog=native.locator('.monaco-dialog-box')
+        dialog.wait_for()
+        detail=dialog.inner_text()
+        check('Show original terminal' in detail and 'file_path' in detail and 'private fixture body' not in detail and 'Approve' not in detail,
+              'Permission review offers the exact native terminal and withholds raw argument values')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel").click()')
+        time.sleep(.3)
         action('tool',name='chat')
         action('done')
         process.wait(timeout=90)

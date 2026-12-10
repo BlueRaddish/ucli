@@ -19,7 +19,7 @@ const {createBrowser}=require('./browser');
 const {createVoice}=require('./voice');
 const {createPreview}=require('./preview');
 const {createRemote}=require('./remote');
-const {createInbox,evidence,commandTracker}=require('./work');
+const {createInbox,evidence,commandTracker,createNativeWork}=require('./work');
 const {createLayouts}=require('./layouts');
 const {createLaunchers}=require('./launchers');
 const {createNavigation}=require('./navigation');
@@ -40,7 +40,7 @@ class Items {
 }
 
 async function activate(context){
-  let isolated,panel,inspector,paneManager,layouts,inbox,tracker,assistant,models,notice='',selectedAgent='',selectedEvent='';
+  let nativeWork,isolated,panel,inspector,paneManager,layouts,inbox,tracker,assistant,models,notice='',selectedAgent='',selectedEvent='';
   const chatIDs=new Map();
   const sessions=new Map(),terminals=new Map(),tree=new Items('conversations'),agents=new Items('agents');
   const browsers=new Map(), remembered=new Map(), books=new Map();
@@ -97,7 +97,7 @@ async function activate(context){
       const items=events.filter(e=>e.paneId===s.id);
       return {...s,unread:items.filter(e=>e.unread).length,latest:items[0]?.title};
     }));
-    projects.refresh();inbox?.refresh();sendInspector();paneManager?.refresh();
+    projects.refresh();inbox?.refresh();nativeWork?.refresh();sendInspector();paneManager?.refresh();
   }
   function refresh(){
     const {conversations}=book();
@@ -283,6 +283,7 @@ async function activate(context){
     if(!vscode.workspace.isTrusted)throw new Error('Trust this project before opening an agent terminal.');
     const choice=await vscode.window.showQuickPick([
       {label:'Claude Code with activity',description:'Enable local event hooks for this launch only',tracked:true},
+      {label:'Claude Code with team activity',description:'Observe tool types, task IDs and member labels. Review prompts in the native terminal.',tracked:true,nativeTeam:true},
       {label:'Codex',description:'Open the native Codex CLI',command:'codex'},
       {label:'Claude Code',description:'Open the native Claude CLI',command:'claude'},
       {label:'Antigravity',description:'Open the native Antigravity CLI',command:'agy'},
@@ -291,7 +292,7 @@ async function activate(context){
     if(!choice)return;
     const p=project(),cwd=folder(),id=crypto.randomUUID();
     try{
-      const launch=choice.tracked?await activity.prepareClaude({projectId:p.id,paneId:id,cwd}):{};
+      const launch=choice.tracked?await activity.prepareClaude({projectId:p.id,paneId:id,cwd,nativeTeam:!!choice.nativeTeam}):{};
       if(project()?.id!==p.id)throw new Error('The active project changed. Open the agent again.');
       const terminal=vscode.window.createTerminal({...launch,name:choice.label+' · '+p.name,cwd,location:{viewColumn:vscode.ViewColumn.Active}});
       selectedAgent=recordTerminal(terminal,choice.label,true,id,p);terminal.show();
@@ -501,6 +502,7 @@ async function activate(context){
     }
     return target;
   }
+  nativeWork=createNativeWork(context,{activity,project,projects,sessions,terminals,showSession});
   const desktop=createDesktop(context,{project});
   const control=createControl(context,controlAction);
   const output=vscode.window.createOutputChannel('UCLI local control');
@@ -542,7 +544,7 @@ async function activate(context){
   const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id)});
   async function tools(){
     const rows=[];
-    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.desktop","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.nativeReview","ucli.nativeTeam","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.desktop","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
       rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
       for(const id of ids){
         const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
@@ -555,6 +557,8 @@ async function activate(context){
   const commands={
     'ucli.tools':tools,
     'ucli.resumeModel':()=>models.resume(),
+    'ucli.nativeReview':id=>nativeWork.review(id),
+    'ucli.nativeTeam':()=>nativeWork.team(),
     'ucli.desktop':()=>desktop.show(),
     'ucli.revokeDesktop':()=>desktop.stop(),
     'ucli.browser':()=>isolated.open(),

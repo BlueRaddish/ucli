@@ -319,6 +319,29 @@ async function run(){
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
       }else if(action.command==='endBrowserBridge'){await api.control.stop();
+      }else if(action.command==='teamFixture'){
+        const target=api.projects.current();
+        const terminal=vscode.window.createTerminal({name:'QA team target',cwd:target.path});
+        const paneId=api.recordTerminal(terminal,'QA team target',true);
+        assert(paneId,'a live owned shell is required for this event fixture');
+        const opts=await api.activity.prepareClaude({projectId:target.id,paneId,cwd:target.path,nativeTeam:true});
+        const hooks=JSON.parse(fs.readFileSync(opts.shellArgs[1],'utf8')).hooks;
+        const sample={session_id:'qa-native-team',prompt_id:'qa-team-turn',cwd:target.path,agent_id:'runner1',
+          teammate_name:'reviewer',team_name:'qa-team',task_id:'42'};
+        for(const hook_event_name of ['TaskCreated','PermissionRequest']){
+          const {command,args}=hooks[hook_event_name][0].hooks[0];
+          const event={...sample,hook_event_name,tool_name:'Read',permission_mode:'default',
+            tool_input:{file_path:path.join(target.path,'sample.py'),content:'private fixture body'}};
+          await new Promise((resolve,reject)=>{
+            const child=require('node:child_process').spawn(command,args,{windowsHide:true,stdio:['pipe','ignore','ignore']});
+            child.on('error',reject);child.on('close',code=>code===0?resolve():reject(new Error('Team helper failed '+code)));
+            child.stdin.end(JSON.stringify(event));
+          });
+        }
+        const rows=api.activity.list().filter(e=>e.paneId===paneId);
+        assert.equal(rows.filter(e=>e.native).length,2);
+        assert(!JSON.stringify(rows).includes('private fixture body'));
+        await vscode.commands.executeCommand('ucli.nativeTeam');
       }else if(action.command==='historyFixture'){
         const uri=vscode.Uri.file(path.join(root.fsPath,'qa-history.jsonl'));
         await vscode.window.showTextDocument(uri,{preview:false});

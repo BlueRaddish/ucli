@@ -87,7 +87,7 @@ def build():
                     ignore=shutil.ignore_patterns('tests'))
     (extension / 'docs').mkdir(exist_ok=True)
     shutil.copyfile(ROOT / 'docs/ide-roadmap.md', extension / 'docs/ide-roadmap.md')
-    for name in ('cmux-feature-candidates.md','ide-verification.md','ide-models.md','ide-assistant.md','ide-workflows.md','ide-preview.md','ide-voice.md','ide-devices.md','ide-remote.md','ide-memory.md','ide-panes.md'):
+    for name in ('cmux-feature-candidates.md','ide-verification.md','ide-models.md','ide-assistant.md','ide-workflows.md','ide-preview.md','ide-voice.md','ide-devices.md','ide-remote.md','ide-memory.md','ide-native.md','ide-panes.md'):
         shutil.copyfile(ROOT / 'docs' / name, extension / 'docs' / name)
     for name in ('LICENSE','LICENSING.md','THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(ROOT / name, extension / name)
