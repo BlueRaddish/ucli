@@ -1,4 +1,4 @@
-# UCLI 0.8.0 development preview
+# UCLI 0.9.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -15,6 +15,8 @@ From a checkout with the portable Windows editor already prepared, run `python t
 | Ctrl+Alt+Shift+I | Jump to the next visible unread item |
 
 ## Continue work
+
+Use [Claude Code with team activity](ide-native.md) for an opt-in native event view. Open **Native Team Activity** or **Review Native Permissions**. Check the exact request, assignment and account in Claude Code. UCLI cannot approve from an event snapshot.
 
 Choose **External Sessions → Add session files**. Select up to 12 cly snapshots in JSON or native Codex or Claude Code JSONL exports. Review the filenames, size and project before indexing. Only sessions that name the active project folder are listed. The index is held in memory for this window. Use stable exports up to 16 MiB each and 32 MiB total. Unsupported records, tool payloads and unbound snapshots are excluded. User and assistant text may still contain secrets.
 
@@ -33,6 +35,8 @@ Choose **Desktop Tools → Register a tool**. Pick an open project file and a re
 
 Registration lasts ten minutes at most. Each run requires confirmation. An open local control session can list tool IDs and request a run. It receives only the approved result. Changes during review invalidate the request. **Stop and Revoke Desktop Tools** cancels pending operations and removes all registrations. Desktop Tools keeps the latest 50 review decisions in memory for this window. A result ready for the caller does not prove the program received it. Revoking cannot withdraw an already shared result.
 
+For an offline desktop request, run `node ide/extension/desktopRequest.js request ask.json PROJECT_ID diagnostics src/app.js` from the checkout. Use the target project ID from **list** and a project-relative filename with forward slashes. Supported operations are diagnostics, metadata and syntax. Transfer the request privately. In **Desktop Tools**, register the open file for that operation. Choose **Review a waiting request**, verify the request, inspect the current file version and approve saving a separate response if appropriate. A request expires after 15 minutes. A reserved request will not run again in that workspace. Use `node ide/extension/desktopRequest.js status ask.json` while waiting or add the response filename to inspect the returned copy. Files are unencrypted and do not authenticate the sender. The status is local to the files you supply.
+
 Use [Search memory](ide-memory.md) under Notes for scoped content search and excerpt review. In Schedules, inspect a saved job, its time zone and manual receipts, and review missed occurrences. Model summaries require a separate review. For a reusable multi-step handoff, choose **Delivery plan** on the Workflow Board, supply the required brief, connect named outputs and check the plan.
 
 ## Inspect, dictate and transfer
@@ -47,7 +51,7 @@ The browser runs headlessly with a private debugging pipe. UCLI restricts docume
 
 [Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. Testing on a phone requires a separately secured forward. The [optional Devices APK](../companion/README.md) uses the same private forward. The separate offline APK uses file transfers.
 
-[SSH and Port Forwarding](ide-remote.md) uses the system OpenSSH client with a direct host on port 22 and SSH profiles disabled. Save destinations by project. Review host keys in the interactive shell. Return to the same agent terminal, read a text snapshot over SFTP or open a browser preview. The private listener closes with that preview tab. Terminal presence alone cannot verify connectivity. Remote editing and independent hosted execution remain open.
+[SSH and Port Forwarding](ide-remote.md) uses the system OpenSSH client with a direct host on port 22 and SSH profiles disabled. Save destinations by project. Review host keys in the interactive shell. Return to the same agent terminal, read a text snapshot over SFTP or open a browser preview. The private listener closes with that preview tab. Terminal presence alone cannot verify connectivity. Choose **Inspect worker** to review an independently provisioned host worker. Real host verification and remote editing remain open.
 
 **Import or Export Draft** creates a new plain-text JSON file. Use **Return a reply or revision** for linked changes. **Compare incoming version** opens both sides before you decide what to keep. Review each transfer. The offline browser and Android companion open one file at a time and export a new reply or revision. Inside the IDE, review the claimed source and target and append to the existing draft. Source identity is unverified. Recent import IDs are retained per project. The files are private and unencrypted. Keep sensitive material out of them.
 

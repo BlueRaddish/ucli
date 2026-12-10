@@ -1,5 +1,24 @@
 # IDE verification
 
+## Windows development preview 0.9.0
+
+December 20, 2026. The editor passed 138 checks in `.build/ide/qa-20261220T002408/receipt.json` on the private test desktop. No QA window took focus and the clipboard sequence was preserved. The combined serial Node suite passed 221 tests without skips. Repeat the checks from a prepared checkout.
+
+```powershell
+node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js
+node ide/tests/check_sftp.js
+node ide/tests/check_speech.js --acceptance
+$env:UCLI_CHECK_SPEECH='1'
+python tools/ide.py build
+python tools/ide.py check
+```
+
+The editor exercised synthetic team and permission events through the installed hook protocol and the native webview. No Claude turn was submitted. Windows recognition retried the same generated audio with and without a vocabulary correction. The standalone test compiled the shipped Windows gesture filter and exercised timing and audio ownership without installing a global listener or opening an actual microphone.
+
+A separate local worker process wrote a status report, result and receipt. The SFTP test read them through the read-only Git for Windows subsystem and checked the result fingerprint and occurrence. A forced interruption test preserved uncertain work across restart. The desktop file request used separate CLI calls and a real saved-file measurement with simulated editor approvals. Worker commands and their documentation live separately under `worker/` in the checkout. The VSIX includes only the reader.
+
+The second-host, live identity, inference, physical input, device delivery and deployment gaps listed in the [roadmap](ide-roadmap.md) remain open.
+
 ## Windows development preview 0.8.0
 
 December 20, 2026. Repeat the 0.7.0 commands below from this checkout. Node passed 194 tests with no skips. With generated WAV input, VSCodium passed 134 checks at `.build/ide/qa-20261220T001438/receipt.json`. The run used a disposable workspace on a separate desktop. Foreground windows and clipboard were preserved.

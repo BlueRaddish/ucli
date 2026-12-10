@@ -31,27 +31,27 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.8.0
+## Development preview · 0.9.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
 | Phase | Available for the combined pass | Still open |
 | --- | --- | --- |
 | 2 | Selected cly and native exports, transcript search, live terminal lookup, reviewed draft and output, event watch | Live validation of exact Codex resume, broader native adapters |
-| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Verified native replies and approvals, child process attribution |
+| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Native reply delivery and account verification, child process attribution |
 | 4 | Codex, Claude Code, Ollama and paid Anthropic API selectors, reviewed sends, history, Codex resume and stop | Actual account and provider verification, live sends and full CLI parity |
 | 5 | Project presets, effort and token choices, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
-| 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Native teams and unattended execution |
+| 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Live team events and unattended execution |
 | 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use web actions and reviewed desktop tools | Wider tool support and review with signed-in test sites |
 | 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, Promptify and read-aloud | Hardware verification, realtime and phone microphones |
 | 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
-| 10 | SSH terminals, port forwarding, file transfers, paired schedule requests, 24-hour local worker and separate offline and paired development APKs | Hosted execution, push notifications, release signing and physical device checks |
+| 10 | SSH terminals, port forwarding, file transfers, paired schedule requests, local and standalone workers, offline and paired development APKs | Live worker on a second host, push notifications, release signing and physical device checks |
 
-**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Desktop tools are read-only and bound to one open file. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
+**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Desktop tools are read-only and bound to one open file. A portable request needs manual transfer and fresh review. Standalone worker tests use independent local processes and a local SFTP subsystem. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
 
 ## 1. Find the agent that needs you
 
-**0.3.0 scope.** Open Projects and Inbox in the UCLI sidebar. Project identity follows the local folder. Native editor tabs stay open across switches. The CLI targets existing workspace roots and creates CLI, Agent and Web panes. Tracked commands supply live output and exit codes. Agent work links reported edits to their files and Git diffs. Claude Code hooks are available by explicit launch, with synthetic event delivery tested. Rank 04 remains open for a live native turn.
+**0.3.0 scope.** Open Projects and Inbox in the UCLI sidebar. Project identity follows the local folder. Native editor tabs stay open across switches. The CLI targets existing workspace roots and creates CLI, Agent and Web panes. Tracked commands supply live output and exit codes. Agent work links reported edits to their files and Git diffs. Claude Code [team and permission observations](ide-native.md) are available by explicit launch, with synthetic event delivery tested. Rank 04 remains open for a live native turn.
 
 - [x] **01 · Give each workspace and pane a stable ID** (C06). Let the IDE and a local CLI list, create, inspect and focus a specific target. Reject stale IDs even if another pane now occupies the same spot.
 - [x] **02 · Switch whole projects from a vertical sidebar** (C01). Group files, shells, chats and previews under a named project. Switching back restores the selected pane and draft.
@@ -79,7 +79,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.8.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
+**0.9.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
@@ -137,7 +137,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 7. Work with web pages and desktop tools
 
-**0.8.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.9.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
@@ -155,7 +155,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [ ] **59 · Protect ordinary shortcuts.** Keep the 300 ms capture delay, cancel when the chord becomes another shortcut and blend indicator colors over 240 ms. Show when the microphone is actually listening.
 - [ ] **60 · Choose the destination before capture.** Distinguish transcript, paste, Agent draft and assistant command. Bind spoken replies to the original alert and keep assistant commands out of the foreground app.
 - [ ] **61 · Share the microphone safely.** Select the input device, allow one active recorder and preserve the current take across reconnect. Cancel or retry without a late connection restarting capture.
-- [ ] **62 · Recover and improve transcripts.** Search recent takes, edit technical terms and use selected project vocabulary. Review which notes or vault context will be included for the next action.
+- [x] **62 · Recover and improve transcripts.** Search recent takes, edit technical terms and use selected project vocabulary. Review which notes or vault context will be included for the next action.
 - [ ] **63 · Bring back Promptify.** Improve only a chosen transcript with a selected engine. Let the user request clarifying questions, inspect assumptions and compare or revert the rewrite before inserting it.
 - [ ] **64 · Speak alerts and replies on request.** Start, interrupt, stop or mute speech. Honor quiet mode and avoid talking over recording or replaying old alerts.
 - [ ] **65 · Offer optional realtime conversation.** Keep credentials, cost indicators, microphone state and start/stop controls separate from offline dictation. Disconnect cleanly back to local input.
@@ -184,7 +184,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [x] **78 · Move selected work across devices.** Transfer versioned context, patches and artifacts with a preview. Detect conflicting edits and preserve both versions until resolved.
 - [ ] **79 · Run an agent while the PC is off** (C22). Give a remote worker its own authorized workspace, execution credentials, logs and durable results. Reconnect to that run and report worker loss honestly.
 - [ ] **80 · Run schedules independently of the desktop.** Let an eligible remote worker claim a scheduled occurrence while personal devices are offline. Show cost limits, missed runs and delivery receipts.
-- [ ] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.
+- [x] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.
 - [x] **82 · Manage work from a phone.** Read summaries, inspect results, reply to the correct alert and manage schedules in a narrow screen. Show last sync and prevent duplicate actions after reconnect.
 - [ ] **83 · Deliver to the available device.** Route selected results to the desktop, phone, inbox or opted-in voice endpoint. Respect quiet hours and share read state to prevent duplicate interruptions.
 - [ ] **84 · Package the Android app.** Provide a signed APK, visible pairing, update and revocation flows. Test installation, offline recovery, notifications and sync on a physical device.
