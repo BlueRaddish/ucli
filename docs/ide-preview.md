@@ -1,4 +1,4 @@
-# UCLI 0.9.0 development preview
+# UCLI 0.10.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -25,7 +25,7 @@ Choose **External Sessions → Add session files**. Select up to 12 cly snapshot
 ## Work with the assistant, models and workflows
 
 - [Assistant](ide-assistant.md) groups reminders, questions, notes, briefings and tracked activity. **Background Reminder Watch** is an optional 24-hour desktop worker. It records deadlines for later review while the computer is awake. It starts only after review. There is no login startup or hosted scheduler.
-- [Choose Model and Preset](ide-models.md) offers Codex with ChatGPT, Claude Code, local Ollama and a separate paid Anthropic API route. **Enter** and **Save prompt** save locally. Choose **Review & send** to inspect the exact request. Check **Output → UCLI · Model output** for progress. **Plan** previews a model and effort. **Attempts** shows retained responses and uncertain outcomes. Use **Review** on a response to work with that exact attempt. Resume checks the exact last recorded Codex turn. A disconnected client may leave work running remotely. The original Go model implementation stays separate.
+- [Choose Model and Preset](ide-models.md) offers Codex with ChatGPT, Claude Code, local Ollama and a separate paid Anthropic API route. **Enter** and **Save prompt** save locally. Choose **Review & send** to inspect the exact request. Check **Output → UCLI · Model output** for progress. **Provider Capabilities** shows application discovery, account checks, version and restrictions separately. Unsupported providers remain unavailable. **Plan** previews a model and effort. **Attempts** shows retained responses and uncertain outcomes. Use **Review** on a response to work with that exact attempt. Resume checks the exact last recorded Codex turn. A disconnected client may leave work running remotely. The original Go model implementation stays separate.
 - [Workflow Board](ide-workflows.md) supports independent tasks, prerequisites, worktrees, reviewed shell commands, evidence and manual handoffs. Use the original agent terminal for approvals.
 - **Publish Note to PARA** uses a local `~/bin/para-write` installation, its validator, Bash and a mounted vault. Choose an ordinary Assistant note and the owning project README. Review the prepared Markdown and unique Inbox destination before publishing. Reopening that note revision checks Drive without resubmission. If the outcome is uncertain, resolve the destination manually. Private reply notes are excluded. Avoid concurrent publication from separate windows.
 
@@ -47,9 +47,9 @@ Use [Search memory](ide-memory.md) under Notes for scoped content search and exc
 
 The browser runs headlessly with a private debugging pipe. UCLI restricts document navigation to the original origin. The site may still make network requests or submit information. Closing the pane stops the owned browser and retains its local profile. Refresh after page changes. Actions consume the capture, expire after two minutes, and require individual confirmation. A dispatched action does not prove that a site accepted a change.
 
-[Voice](ide-voice.md) offers local whole-recording recognition, input selection, WAV import, vocabulary and optional Ctrl+Win gestures. Hold for 300 ms, double-tap for continuous recording or triple-tap to open Voice. In assistant mode a triple tap toggles capture. Global gestures require separate consent. Review the destination and any Promptify request before sending.
+[Voice](ide-voice.md) offers local whole-recording recognition, input selection, WAV import, vocabulary and optional Ctrl+Win gestures. Hold for 300 ms, double-tap for continuous recording or triple-tap to open Voice. In assistant mode a triple tap toggles capture. Global gestures require separate consent. Review the destination and any Promptify request before sending. Spoken conversation also offers **Live phrase** for one locally captioned question on the default Windows input. Approve each model turn separately.
 
-[Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. Testing on a phone requires a separately secured forward. The [optional Devices APK](../companion/README.md) uses the same private forward. The separate offline APK uses file transfers.
+[Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. **Identity and settings** offers optional labels from existing GitHub accounts and local preference file transfer. The tested build lacks a Settings Sync store. Account labels never grant access. Testing on a phone requires a separately secured forward. The [optional Devices APK](../companion/README.md) uses the same private forward. The separate offline APK uses file transfers.
 
 [SSH and Port Forwarding](ide-remote.md) uses the system OpenSSH client with a direct host on port 22 and SSH profiles disabled. Save destinations by project. Review host keys in the interactive shell. Return to the same agent terminal, read a text snapshot over SFTP or open a browser preview. The private listener closes with that preview tab. Terminal presence alone cannot verify connectivity. Choose **Inspect worker** to review an independently provisioned host worker. Real host verification and remote editing remain open.
 
@@ -65,6 +65,11 @@ node ide/extension/ucli-ide.js capabilities
 node ide/extension/ucli-ide.js tools
 node ide/extension/ucli-ide.js tool REGISTRATION_ID
 node ide/extension/ucli-ide.js overview PROJECT_ID
+node ide/extension/ucli-ide.js connections PROJECT_ID
+node ide/extension/ucli-ide.js attempts PROJECT_ID
+node ide/extension/ucli-ide.js sessions PROJECT_ID
+node ide/extension/ucli-ide.js attention PROJECT_ID
+node ide/extension/ucli-ide.js workflows PROJECT_ID
 node ide/extension/ucli-ide.js page BROWSER_ID
 node ide/extension/ucli-ide.js click BROWSER_ID SNAPSHOT_ID 2
 node ide/extension/ucli-ide.js fill BROWSER_ID SNAPSHOT_ID 1 "Search term"
@@ -78,6 +83,8 @@ node ide/extension/ucli-ide.js draft AGENT_ID unique_request_001 "Review the lat
 **capabilities** returns the local API version, operation names and approval requirements. **complete** prints names matching an optional prefix offline. **overview** requires the active project ID and reports counts, provider and attempt states, plus workflow steps and dependencies. It omits account IDs, prompts, answers and notes.
 
 **page** requests a one-time copy of the visible capture. The returned id identifies the snapshot and element indexes start at zero. Refresh and request a new snapshot before each further action. Local control cannot read your ordinary browser tabs.
+
+The status commands require the currently selected project. **connections** and **attempts** return policy, provider and run states. **sessions** lists owned terminal IDs and availability. **attention** and **workflows** return summary metadata and references to review. These commands cannot start a model request.
 
 **events** returns retained event IDs, state, time and project/pane IDs. **watch** polls for changes every 1.5 seconds until closure or interruption. **output** requires a separate confirmation of the exact tracked shell output. **draft** accepts up to 2 KiB, requires a one-use request ID of 12–96 letters, digits, underscores or hyphens, and asks for approval in the editor. It appends to the active project's Agent draft without submission. CLI arguments may appear in process listings or shell history. Omit secrets. No shell input or provider send is exposed.
 

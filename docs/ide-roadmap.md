@@ -31,23 +31,23 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.9.0
+## Development preview · 0.10.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
 | Phase | Available for the combined pass | Still open |
 | --- | --- | --- |
 | 2 | Selected cly and native exports, transcript search, live terminal lookup, reviewed draft and output, event watch | Live validation of exact Codex resume, broader native adapters |
-| 3 | Assistant, quiet hours, reminders, local resource sample and optional 24-hour watch | Native reply delivery and account verification, child process attribution |
+| 3 | Assistant, per-event Windows cues, bound reply notes, reminders, resource sample and optional 24-hour watch | Native reply delivery, Windows banner and speaker acceptance, account verification, child process attribution |
 | 4 | Codex, Claude Code, Ollama and paid Anthropic API selectors, reviewed sends, history, Codex resume and stop | Actual account and provider verification, live sends and full CLI parity |
-| 5 | Project presets, effort and token choices, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
+| 5 | Offline capability reports, project presets, effort and token choices, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
 | 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Live team events and unattended execution |
 | 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use web actions and reviewed desktop tools | Wider tool support and review with signed-in test sites |
-| 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, Promptify and read-aloud | Hardware verification, realtime and phone microphones |
+| 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, live phrase captions, Promptify and read-aloud | Hardware verification, realtime and phone microphones |
 | 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
-| 10 | SSH terminals, port forwarding, file transfers, paired schedule requests, local and standalone workers, offline and paired development APKs | Live worker on a second host, push notifications, release signing and physical device checks |
+| 10 | SSH terminals, port forwarding, file transfers, identity labels, paired schedule requests, local and standalone workers, offline and paired development APKs | Live worker on a second host, push notifications, release signing and physical device checks |
 
-**Local acceptance scope.** History uses selected exports. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Desktop tools are read-only and bound to one open file. A portable request needs manual transfer and fresh review. Standalone worker tests use independent local processes and a local SFTP subsystem. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
+**Local acceptance scope.** History uses selected exports. Private reply notes retain an exact source and turn. Confirm and send in the original terminal. Connection checks cover application discovery and empty test profiles. Account entitlement and real inference remain unverified. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation was exercised with generated speech through the Windows recognizer. Desktop tools are read-only and bound to one open file. A portable request needs manual transfer and fresh review. Standalone worker tests use independent local processes and a local SFTP subsystem. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
 
 ## 1. Find the agent that needs you
 
@@ -79,13 +79,13 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.9.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
+**0.10.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
 - [x] **17 · Ask “what needs me?”** Give a short local summary of waiting questions, blockers and finished work. Include the project, reason and next action. Status checks and monitoring cost no model calls.
 - [x] **18 · Manage reminders alongside agents.** Create, edit and complete ordinary reminders. Snooze, dismiss or jump to an alert. Preserve deadlines and snoozes across restart.
-- [ ] **19 · Bind replies to the selected alert.** Freeze the originating session and turn when the user starts answering. If a newer alert arrives or the old request expires, never redirect that answer.
+- [x] **19 · Bind replies to the selected alert.** Freeze the originating session and turn when the user starts answering. If a newer alert arrives or the old request expires, never redirect that answer.
 - [ ] **20 · Set quiet hours and delivery rules** (C19). Choose inbox, desktop notification, sound or log per event. Suppress repeats, allow interruption and show one catch-up summary when you return.
 - [ ] **21 · Review native permission requests** (C16). Show the agent, account, task, requested tool, arguments and scope. Approve or deny once through a verified native channel. Fall back to the original prompt where needed.
 - [x] **22 · See active work on a map.** Group projects, agents, blocked steps and results. Let the assistant guide you to an item with “take me there.” Provide the same actions in a compact list.
@@ -96,7 +96,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 4. Send a real prompt
 
-- [ ] **25 · Check a connection without signing in.** Show app availability, supported version, account verification and last check separately. Offer explicit sign-in, reconnect and diagnostics. Leave credentials with the provider.
+- [x] **25 · Check a connection without signing in.** Show app availability, supported version, account verification and last check separately. Offer explicit sign-in, reconnect and diagnostics. Leave credentials with the provider.
 - [ ] **26 · Show a live model catalog.** Discover exact model IDs, effort levels, supported tools and permissions. Distinguish cached, unavailable, disabled and unverified entries with a concrete recovery action.
 - [ ] **27 · Add the manual model selector.** Pick provider, account, model, effort and permissions independently beside the prompt. Show effective choices before sending. Changing one field preserves compatible pins and explains conflicts.
 - [ ] **28 · Send one real request from Agent.** Begin with one verified, read-only native route. Preview attached context, keep Save draft separate from Send and prevent duplicate submission. Record which account accepted the request.
@@ -137,7 +137,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 7. Work with web pages and desktop tools
 
-**0.9.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.10.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.

@@ -1,5 +1,16 @@
 # IDE verification
 
+## Windows development preview 0.10.0
+
+December 20, 2026. Repeat the 0.9.0 commands below and `python companion/check_devices.py`. The serial Node suite passed 250 tests without skips. The editor passed 151 checks with generated audio and disposable workspaces at `.build/ide/qa-20261220T003519/receipt.json`. The driver checked foreground focus and clipboard preservation.
+
+- Queried connections, attempts, sessions, attention and workflows from a separate CLI. Requests for a different project were rejected. Inspected all six provider capability entries without requesting login or submitting any model turn.
+- Reviewed identity and settings without connecting an account. Checked that native sound and desktop delivery controls start off. The sound helper loaded a PCM cue in memory. Banner visibility, actual playback, GitHub identity and a live settings store are unverified.
+- Sent generated speech through the single-phrase recognizer. The first standalone test produced a transcript but exited abnormally. Explicitly releasing both speech event subscriptions and the audio source fixed the shutdown. Fixed a Windows path casing mismatch in the disposable audio fixture. The revised test checks interim hypotheses, a final phrase and successful process exit.
+- Repeated Chromium pairing, delivery and retry, and the separate worker and read-only SFTP test. The Android dashboard assets did not change during this pass.
+
+The [roadmap](ide-roadmap.md) lists the remaining hardware, identity, provider and hosting checks.
+
 ## Windows development preview 0.9.0
 
 December 20, 2026. The editor passed 138 checks in `.build/ide/qa-20261220T002408/receipt.json` on the private test desktop. No QA window took focus and the clipboard sequence was preserved. The combined serial Node suite passed 221 tests without skips. Repeat the checks from a prepared checkout.
