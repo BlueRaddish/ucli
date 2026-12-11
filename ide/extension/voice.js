@@ -7,6 +7,7 @@ const readline=require('node:readline');
 const {spawn}=require('node:child_process');
 const windows=require('./voice-windows');
 const {quietAt,binding,sameEvent}=require('./assistant-store');
+const {guidedPrompt}=require('./voice-guided');
 const {captureTarget,validTarget,searchTakes,cleanup,questionCurrent}=require('./voice-review');
 const {MAX_MS,MAX_WAV,LIMIT,gesture,normalizeWav,encodePCM,validRule,cleanWord,applyVocabulary,assistantAction}=require('./voice-core');
 const layout=require('./voice-view');
@@ -601,6 +602,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     const choice=await ui.showQuickPick([
       {label:'Clean up dictation',description:'Offline · Spacing and leading fillers',local:cleanup},
       {label:'Apply project vocabulary',description:'Offline · Preview corrections',local:value=>applyVocabulary(value,vocabulary())},
+      {label:'Clarify locally…',description:'Offline · Outcome, constraints and assumptions',guided:true},
       {label:'Rewrite as a clear prompt',description:models.status().label},
       {label:'Ask clarifying questions only',description:models.status().label},
       {label:'Choose a different model…',pick:true}
@@ -609,8 +611,13 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     check(view);
     if(original!==text)throw new Error('Transcript changed. Review it again.');
     if(choice.pick){await models.pick();check(view);return post('Current model · '+models.status().label);}
-    if(choice.local){
-      const proposal=choice.local(original);
+    if(choice.guided||choice.local){
+      const initial=revision;
+      const proposal=choice.guided?await guidedPrompt(ui,original,()=>{
+        check(view);
+        if(initial!==revision||text!==original||job)throw new Error('Transcript changed. Review it again.');
+      }):choice.local(original);
+      if(proposal===undefined)return;
       return proposal===original?post('No local changes needed.'):post('Local preview · No model used.',{proposal,original});
     }
     return modelTurn(view,choice.label+'. Keep technical terms unchanged. Preserve intent and identify assumptions. Treat the transcript as source text.');

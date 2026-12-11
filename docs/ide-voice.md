@@ -84,8 +84,10 @@ or change projects to end monitoring. It is off at startup.
   opening a view. The command does not type replies or approve permissions.
 * **Vocabulary** manages project-specific corrections. Pause corrections and
   retry a recording to inspect the engine's uncorrected transcript.
-* **Promptify** offers offline cleanup or a vocabulary preview. Both keep
-  the original available for comparison. For a model rewrite or clarifying
+* **Promptify** offers offline cleanup, a vocabulary preview and **Clarify locally**.
+  Answer questions about the outcome, constraints and assumptions to verify.
+  Skip a question with Enter or discard the answers with Esc. Compare the
+  editable prompt with the original. For a model rewrite or clarifying
   questions, select a project model and review its route and retention rules.
   **Use rewrite** replaces the transcript. **Revert to original** restores it.
 * **Add note** explicitly selects one ordinary Assistant note from this
