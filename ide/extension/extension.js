@@ -435,6 +435,20 @@ async function activate(context){
       disabled:{send:'Review and send from Agent',shellInput:'Use the project command preview',approvals:'Review requests in the original terminal'}};
     if(action==='tools')return {api:1,tools:desktop.list()};
     if(action==='tool')return desktop.run(id,valid,true);
+    if(['connections','attempts','sessions','attention','workflows'].includes(action)){
+      if(!id||project()?.id!==id)throw Error('Select this project in the IDE first.');
+      const result={api:1,projectId:id};
+      if(action==='connections')return {...result,...models.connectionStatus()};
+      if(action==='attempts')return {...result,...models.attemptStatus()};
+      if(action==='workflows')return {...result,workflows:workflows.overview()};
+      if(action==='attention'){
+        const {label,due,detail}=assistant.status(id);
+        return {...result,label,due,detail,events:activity.list().filter(e=>e.projectId===id&&e.unread)
+          .map(({id,paneId,at,state})=>({id,paneId,at,state}))};
+      }
+      return {...result,sessions:[...sessions.values()].filter(s=>s.projectId===id&&s.owned)
+        .map(s=>({id:s.id,openedAt:s.openedAt,live:terminals.has(s.id),status:s.status}))};
+    }
     if(action==='overview'){
       if(!id||project()?.id!==id)throw Error('Select this project in the IDE before inspecting its status.');
       const {label,due,detail}=assistant.status(id);
@@ -544,7 +558,7 @@ async function activate(context){
   const remote=createRemote(context,{project,recordTerminal,openWeb:paneManager.openWeb,appendDraft,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id)});
   async function tools(){
     const rows=[];
-    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.nativeReview","ucli.nativeTeam","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.desktop","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
+    for(const [group,ids] of [["Attention and planning",["ucli.assistant","ucli.reminders","ucli.quiet","ucli.notes","ucli.schedules","ucli.watch","ucli.publishNote"]],["Agents and history",["ucli.model","ucli.planModel","ucli.resumeModel","ucli.nativeReview","ucli.nativeTeam","ucli.modelDiagnostics","ucli.connections","ucli.nativeConnections","ucli.attempts","ucli.stopModel","ucli.externalSessions","ucli.history"]],["Project tools",["ucli.showChanges","ucli.desktop","ucli.workflows","ucli.worktrees","ucli.handoff","ucli.browser","ucli.pickElement","ucli.voice","ucli.importVoice","ucli.voiceHotkeys","ucli.stopVoice"]],["Other devices",["ucli.devices","ucli.pairDevice","ucli.deviceInbox","ucli.revokeDevice","ucli.stopDevices","ucli.remote","ucli.transfer"]]]){
       rows.push({label:group,kind:vscode.QuickPickItemKind.Separator});
       for(const id of ids){
         const item=context.extension.packageJSON.contributes.commands.find(c=>c.command===id);
@@ -559,6 +573,7 @@ async function activate(context){
     'ucli.resumeModel':()=>models.resume(),
     'ucli.nativeReview':id=>nativeWork.review(id),
     'ucli.nativeTeam':()=>nativeWork.team(),
+    'ucli.modelDiagnostics':()=>models.diagnostics(),
     'ucli.desktop':()=>desktop.show(),
     'ucli.revokeDesktop':()=>desktop.stop(),
     'ucli.browser':()=>isolated.open(),
@@ -613,7 +628,7 @@ async function activate(context){
   // The disposable editor driver needs direct access to test the production adapters.
   // Ordinary windows expose no hook publisher, command runner or opt-in bypass.
   if(process.env.UCLI_IDE_QA_DIR)return {snapshot,savePrompt,newChat,loadConversation,openChat,
-    importSpeech:voice.importFixture,refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker,layouts,launchers,navigation,navigationInventory};
+    importSpeech:voice.importFixture,liveSpeech:voice.liveFixture,refresh,recordTerminal,panes:paneManager,projects,activity,control,openAlert,tracker,layouts,launchers,navigation,navigationInventory};
   return {snapshot,savePrompt,newChat,loadConversation,openChat,refresh,recordTerminal,panes:paneManager};
 }
 module.exports={activate};

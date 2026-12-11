@@ -482,6 +482,12 @@ def main():
         time.sleep(.3)
         cli('tool',registered[0]['id'],fail=True)
         check(not cli('tools')['tools'],'Revoked desktop tool cannot be replayed')
+        for operation in ['connections','attempts','sessions','attention','workflows']:
+            state=cli(operation,inventory['current'])
+            check(state['api']==1 and state['projectId']==inventory['current'] and
+                  all(secret not in json.dumps(state) for secret in ['Unsent follow-up','Review this code','sample.py',str(PROJECT)]),
+                  operation+' exposes versioned project metadata without private draft or file content')
+            cli(operation,next(p['id'] for p in inventory['projects'] if p['id']!=inventory['current']),fail=True)
         overview=cli('overview',inventory['current'])
         check(overview['projectId']==inventory['current'] and not overview['model']['attempts'] and
               'Unsent follow-up' not in json.dumps(overview) and 'Review this code' not in json.dumps(overview),
@@ -680,6 +686,27 @@ def main():
         enter('Daily · 16:29','Inspect schedule')
         action('checkSchedule')
         check(True,'Schedule inspection shows host, time zone, next run, source coverage and manual receipt')
+        action('tool',name='devices')
+        enter('Devices ·','Identity and settings')
+        picker('Identity and settings')
+        check('Delivery preferences' in quick_text() and 'Export preferences' in quick_text() and 'GitHub' in quick_text(),
+              'Offline device preferences open without starting a service or requesting a GitHub session')
+        close_picker()
+        for name,title in [('desktop','Windows desktop banners'),('sound','Windows sound cues')]:
+            action('tool',name='quiet')
+            picker('Assistant delivery')
+            check('Choose Windows '+name+' types' in quick_text() and '0 enabled' in quick_text(),
+                  'The Windows '+name+' channel is opt-in')
+            enter('Assistant delivery','Choose Windows '+name+' types')
+            picker(title)
+            check(not native.evaluate('document.querySelector(".quick-input-widget [role=checkbox][aria-checked=true]")!==null'),
+                  'Windows '+name+' choices start unselected')
+            close_picker()
+        action('tool',name='modelDiagnostics')
+        picker('Provider capabilities')
+        check(all(label in quick_text() for label in ['Codex','Claude','Antigravity','Meta Muse','Ollama','Anthropic']),
+              'Provider capability review includes unverified runtimes without connecting')
+        close_picker()
         action('historyFixture')
         enter('External Sessions','Review active session')
         dialog=native.locator('.monaco-dialog-box')
@@ -867,6 +894,16 @@ def main():
             voice.locator('#accept').click()
             check(transcript.input_value()=='Um,  name' and action('state')['draft']=='Unsent follow-up survives restart',
                   'Revert restores the original and leaves the Agent draft intact')
+            transcript.fill('')
+            voice.evaluate("(()=>{const s=document.querySelector('#destination');s.value='conversation';s.dispatchEvent(new window.Event('change'));})()")
+            end=time.monotonic()+4
+            while time.monotonic()<end and voice.evaluate("document.querySelector('#live-mode').hidden"):time.sleep(.1)
+            check(voice.evaluate("!document.querySelector('#live-mode').hidden"),'Live phrase has separate controls in spoken conversation')
+            action('liveFixture')
+            end=time.monotonic()+35
+            while time.monotonic()<end and not transcript.input_value():time.sleep(.1)
+            check('morning' in transcript.input_value().lower() and action('state')['draft']=='Unsent follow-up survives restart',
+                  'Generated live speech returns to editable review without sending a model request')
         page.screenshot(path=str(PROOF/'voice.png'))
         action('teamFixture')
         page,team=find_frame('native-team')

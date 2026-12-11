@@ -362,10 +362,12 @@ async function run(){
         assert(doc.getText().includes('review the patch')&&doc.getText().includes('qa-history.jsonl')&&
           doc.getText().includes('qa-session')&&!doc.getText().includes('tool-secret'));
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+      }else if(action.command==='liveFixture'){
+        await api.liveSpeech(vscode.Uri.file(path.join(proof,'qa.wav')));
       }else if(action.command==='speechFixture'){
         await api.importSpeech(vscode.Uri.file(path.join(proof,'qa.wav')));
       }else if(action.command==='tool'){
-        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat','remote','transfer','desktop','revokeDesktop'].includes(action.name));
+        assert(['tools','assistant','reminders','notes','schedules','externalSessions','devices','connections','model','workflows','history','voice','browser','chat','remote','transfer','desktop','revokeDesktop','modelDiagnostics','quiet'].includes(action.name));
         if(action.name==='desktop')await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root.fsPath,'sample.py')));
         void vscode.commands.executeCommand('ucli.'+action.name);
       }else if(action.command==='done'){
