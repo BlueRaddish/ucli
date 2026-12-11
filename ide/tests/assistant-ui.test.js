@@ -13,7 +13,7 @@ const later={...question,id:'q2',title:'Second question',turnId:'t2'};
 
 // Exercise the real activity queue, Assistant state, timers and picker callbacks.
 // Fixtures substitute only the editor boundary and user gestures.
-async function fixture(t,disk=new Map(),windows){
+async function fixture(t,disk=new Map(),windows,speakResult){
   const context={subscriptions:[],workspaceState:{
     get:(key,otherwise)=>structuredClone(disk.get(key)??otherwise),
     update:async(key,value)=>{disk.set(key,structuredClone(value));}
@@ -68,7 +68,7 @@ async function fixture(t,disk=new Map(),windows){
     ({createAssistant}=require(key));
     require('../extension/assistant-watch');
   }finally{Module._load=load;delete require.cache[key];}
-  const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,windows,
+  const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,windows,speakResult,
     openAlert:async id=>{opened.push(id);await activity.markRead(id);},
     showSession:async id=>opened.push(id),appendDraft:()=>assert.fail('Unrequested Agent append')});
   const close=()=>{for(const d of context.subscriptions.splice(0))d.dispose();};
@@ -375,3 +375,31 @@ test('Windows delivery requires explicit per-channel opt-in and rechecks workspa
     await app.activity.record({...question,id:'third'});
     await app.run('home',undefined);assert.equal(batches.length,1);
   });
+
+test('saved briefing review binds to the original project and survives interruption after reservation',async t=>{
+  const now=Date.now(),run={id:'run',at:now,text:'First immutable briefing',refs:[],read:true};
+  const job={id:'j',projectId:first.id,time:'08:00',zone:'UTC',weekdays:false,next:now+86400000,history:[run]};
+  const disk=new Map([['ucli.assistant.v1',{jobs:[job],items:[],held:[],snoozes:[],notify:[],delivered:[]}]]);
+  const requests=[],review=request=>requests.push(request);
+  const app=await fixture(t,disk,undefined,review);
+  await app.run('schedules','Daily · 08:00 · UTC',localTime(now),'Read briefing aloud once…');
+  const [request]=requests;
+  assert.equal(request.projectId,first.id);assert.equal(request.value,run.text);
+  await app.projects.select(second.id);
+  await assert.rejects(request.claim(()=>{}),/original briefing/);
+  await app.projects.select(first.id);
+  await assert.rejects(request.claim(()=>{throw new Error('Cancelled');}),/Cancelled/);
+  assert(!app.data().jobs[0].history[0].speech);
+  await request.claim(()=>{});await request.check();
+  assert(app.data().jobs[0].history[0].speech);
+  await assert.rejects(request.claim(()=>{}),/already reserved/);
+  app.close();
+  const reopened=await fixture(t,disk,undefined,review);
+  await reopened.run('schedules','Daily · 08:00 · UTC',localTime(now),o=>{
+    assert(!o.items.some(i=>i.label.startsWith('Read briefing')));
+    return 'Inspect generation and delivery';
+  });
+  assert.match(reopened.shown.at(-1),/Voice · Reserved/);
+  assert.equal(reopened.data().jobs[0].history[0].text,run.text);
+  assert.equal(requests.length,1);
+});

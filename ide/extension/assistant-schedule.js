@@ -67,6 +67,7 @@ function claimStore(root){
       for(const run of job.history){
         const prior=old.history.find(r=>r.id===run.id);
         if(run.due!=null&&!prior)targets.push(marker(job,run.due));
+        if(run.speech&&!prior?.speech)targets.push(marker(job,[run.id,'speech']));
         for(const channel of ['delivery','modelReview']){
           if(run[channel]?.status==='pending'&&prior?.[channel]?.status!=='pending')
             targets.push(marker(job,[run.id,channel,run[channel].attempts]));

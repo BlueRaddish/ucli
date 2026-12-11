@@ -189,3 +189,15 @@ test('stale due pointers heal before presenting recovery, and manual runs preser
   assert.equal(target.receipts.length,24);
   assert(target.history.some(r=>r.id===scheduled.id));
 });
+
+test('only one editor can reserve a saved run for Voice even with stale workspace state',async t=>{
+  const {open}=await diskFixture(t);
+  const initial=await open();await tick(initial);
+  const rivals=await Promise.all([open(),open()]);
+  const results=await Promise.allSettled(rivals.map(store=>store.update(s=>{
+    s.jobs[0].history[0].speech={at:due};
+  })));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(results.find(r=>r.status==='rejected').reason.message,/already claimed/);
+  assert((await open()).read().jobs[0].history[0].speech);
+});

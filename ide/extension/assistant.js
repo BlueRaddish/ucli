@@ -29,7 +29,7 @@ const rules = {task:'Due reminders',waiting:'Questions and permission requests',
   ended:'Ended turns',result:'Results',digest:'Local briefings'};
 const alertSource=e=>[e.source,e.actor||binding(e).actor].filter(Boolean).join(' · ');
 const historical=(events,e)=>e.native&&e.state==='waiting'&&!nativeCurrent(events,e);
-function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles,models,windows=windowsDelivery()}) {
+function createAssistant(context,{project,projects,activity,openAlert,openChat,appendDraft,snapshot,refresh=()=>{},sessions,terminals,showSession,browserProfiles,models,speakResult,windows=windowsDelivery()}) {
   // Reports and private replies should never enter the unsaved-file backup
   // flow just because someone inspected them.
   const reports=new Map(),scheme='ucli-report';
@@ -368,6 +368,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     'Created · '+zoneTime(run.at,run.zone)+' · '+(run.zone||localZone()),
     run.due?'Occurrence · '+zoneTime(run.due,run.zone)+' · '+(run.status||'scheduled'):'Manual run',
     'Generation · Saved locally without a model',
+    run.speech?'Voice · Reserved '+localTime(run.speech.at)+' · Playback completion unconfirmed':'',
     'Sources · '+inputLabel(run),
     ...(run.coverage||[]).map(c=>sourceLabels[c.key]+' · '+c.shown+' of '+c.count+
       (!c.count?' · No matching items':c.shown<c.count?' · Partial section':'')),
@@ -438,9 +439,31 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     if(attempt?.state==='finished'&&attempt.answer)await openText(attempt.answer);
     else message('Model review · '+saved.modelReview.status+'. The local briefing is unchanged.');
   }
+  function speakBriefing(p,jobId,run){
+    const saved=state=>{
+      if(project()?.id!==p.id||getProject(p.id).path!==p.path)
+        throw new Error('Switch back to the original briefing project.');
+      const job=lookup(state.jobs,jobId),row=lookup(job.history,run.id);
+      if(job.projectId!==p.id||row.at!==run.at||row.text!==run.text)
+        throw new Error('The saved briefing changed. Review it again.');
+      return row;
+    };
+    if(saved(store.read()).speech)throw new Error('This briefing was already reserved for speech.');
+    return speakResult({projectId:p.id,title:'Saved briefing · '+localTime(run.at),value:run.text,
+      policy:'Read the saved local text, including its project path. No model request or draft change.',
+      claim:verify=>store.update(state=>{
+        verify();
+        const row=saved(state);
+        if(row.speech)throw new Error('This briefing was already reserved for speech.');
+        row.speech={at:Date.now()};row.read=true;
+      }),
+      check:()=>{saved(store.read());}});
+  }
   async function viewBriefing(p,run,jobId) {
     const actions=[row('Open full briefing',()=>openText(run.text),'Local text'),
       row('Inspect generation and delivery',()=>openText(runInfo(run)),deliveryLabel(run))];
+    if(jobId&&speakResult&&!run.speech)actions.push(row('Read briefing aloud once…',
+      ()=>speakBriefing(p,jobId,run),'Voice · Review first','Reserves this result even if playback is interrupted.'));
     if(jobId&&canDeliver(run))actions.push(row(run.delivery?'Retry draft handoff…':'Preview in Agent draft…',
       ()=>handoff(p,jobId,run),'Manual review','Uses the saved result without regenerating it.'));
     else if(jobId)actions.push(row('Review existing Agent draft',async()=>{

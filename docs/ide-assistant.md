@@ -131,6 +131,20 @@ A definite cancellation before dispatch or a confirmed unsent attempt offers
 requires checking Model Attempts. A model failure leaves the original local
 briefing, earlier results and next scheduled time intact.
 
+### Read a saved briefing aloud
+
+In a trusted Windows workspace, switch to the briefing's project. Open its
+schedule and choose a saved run, then **Read briefing aloud once…**. Review
+the text, including the project path, before choosing **Read once**. Voice
+uses the saved local text without contacting a model or changing a draft.
+Cancel before confirmation to keep the option available.
+
+After acquiring the audio lock, Voice reserves the run before sending text
+to the speaker. Stopping playback, muting Voice or restarting the editor
+leaves the reservation in place. **Inspect generation and delivery** shows
+the reservation time. Playback completion is unknown. The saved text remains
+available through **Open full briefing**. See [Voice](ide-voice.md).
+
 ### Hand off a saved briefing
 
 In the intended project and conversation, select a saved result and choose
