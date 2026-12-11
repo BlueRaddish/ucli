@@ -117,11 +117,16 @@ def check_pair(proof, device, run, shell, wait_screen, verify):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--paired', action='store_true')
-    paired=parser.parse_args().paired
-    apk=out/('ucli-companion-paired-dev.apk' if paired else 'ucli-companion-dev.apk')
-    package='dev.blueraddish.ucli.companion'+('.paired' if paired else '')+'.dev'
-    component=package+'/dev.blueraddish.ucli.companion.'+('DevicesActivity' if paired else 'HandoffActivity')
+    variant=parser.add_mutually_exclusive_group()
+    variant.add_argument('--paired', action='store_true')
+    variant.add_argument('--recorder', action='store_true', help='Idle launch only, no microphone or permission grants')
+    args=parser.parse_args()
+    paired,recorder=args.paired,args.recorder
+    suffix='recorder' if recorder else 'paired' if paired else ''
+    apk=out/('ucli-companion'+('-'+suffix if suffix else '')+'-dev.apk')
+    package='dev.blueraddish.ucli.companion'+('.'+suffix if suffix else '')+'.dev'
+    activity='RecorderActivity' if recorder else 'DevicesActivity' if paired else 'HandoffActivity'
+    component=package+'/dev.blueraddish.ucli.companion.'+activity
     if not __debug__:raise RuntimeError('Test requires Python assertions')
 
     if not apk.is_file():raise RuntimeError('Build the development APK first')
@@ -189,13 +194,17 @@ def main():
                 for attempt in range(2):
                     assert verify()
                     assert 'Status: ok' in shell('am','start','-W','-n',component)
-                    nodes=wait_screen('Open handoff file')
+                    label='Microphone off' if recorder else 'Open handoff file'
+                    nodes=wait_screen(label)
                     assert any(n.get('package')==package for n in nodes)
-                    assert sum('Open handoff file' in n['text'] for n in nodes)==1
+                    assert sum(label.lower() in n['text'].lower() for n in nodes)==1
+                    if recorder:
+                        assert 'android.permission.RECORD_AUDIO: granted=true' not in shell('dumpsys','package',package)
+                        assert 'RecorderService' not in shell('dumpsys','activity','services',package)
                     if paired and attempt==0:check_pair(Path(home),device,run,shell,wait_screen,verify)
                     shell('am','force-stop',package)
                 (proof/'receipt.json').write_text(json.dumps({'sdk':shell('getprop','ro.build.version.sdk'),
-                    'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':True,
+                    'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,
                     'apk_sha256':__import__('hashlib').sha256(apk.read_bytes()).hexdigest()},indent=2))
                 print('PASS device install and two cold launches',proof,flush=True)
             finally:

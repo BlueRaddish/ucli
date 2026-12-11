@@ -1,4 +1,4 @@
-"""Compile the offline or paired companion with a local JDK and Android SDK. Optional local development signature."""
+"""Compile the offline, paired or development recorder companion with a local JDK and Android SDK. Optional local development signature."""
 from pathlib import Path
 import argparse
 import os
@@ -21,16 +21,22 @@ def run(*args):
     result.check_returncode()
 
 
-def build(debug=False, paired=False):
-    stem = 'ucli-companion-paired' if paired else 'ucli-companion'
+def build(debug=False, paired=False, recorder=False):
+    if recorder and (paired or not debug):
+        raise ValueError('The standalone recorder requires --recorder --debug.')
+    stem = 'ucli-companion-recorder' if recorder else 'ucli-companion-paired' if paired else 'ucli-companion'
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         work = Path(temp)
         classes, assets, dex = (work / name for name in ('classes', 'assets', 'dex'))
         for folder in (classes, assets, dex):
             folder.mkdir()
-        (assets / 'index.html').write_bytes((ROOT / 'index.html').read_bytes())
-        sources = [ROOT / 'android' / 'HandoffActivity.java']
+        recorder_dir = ROOT / 'android' / 'recorder'
+        if recorder:
+            sources = [recorder_dir / name for name in ('Take.java', 'RecorderActivity.java', 'RecorderService.java')]
+        else:
+            (assets / 'index.html').write_bytes((ROOT / 'index.html').read_bytes())
+            sources = [ROOT / 'android' / 'HandoffActivity.java']
         if paired:
             sources.append(ROOT / 'android' / 'DevicesActivity.java')
             run('node', '-e', """
@@ -49,7 +55,9 @@ def build(debug=False, paired=False):
         base = work / 'base.apk'
         manifest = ROOT / 'android' / 'AndroidManifest.xml'
         resources = []
-        if paired or debug:
+        if recorder:
+            manifest = recorder_dir / 'AndroidManifest.xml'
+        elif paired or debug:
             package = 'dev.blueraddish.ucli.companion'
             identity = package + ('.paired' if paired else '') + ('.dev' if debug else '')
             label = ('UCLI Devices' if paired else 'UCLI Handoff') + (' Dev' if debug else '')
@@ -102,6 +110,10 @@ def build(debug=False, paired=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--debug', action='store_true', help='Build the separate local dev package with a development key')
-    parser.add_argument('--paired', action='store_true', help='Enable the local Devices inbox in a separate APK')
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument('--paired', action='store_true', help='Enable the local Devices inbox in a separate APK')
+    variant.add_argument('--recorder', action='store_true', help='Separate offline microphone app (requires --debug)')
     args = parser.parse_args()
-    build(args.debug, args.paired)
+    if args.recorder and not args.debug:
+        parser.error('--recorder requires --debug')
+    build(args.debug, args.paired, args.recorder)
