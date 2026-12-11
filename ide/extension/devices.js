@@ -4,16 +4,44 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
-const {configure,heartbeat,owner,HOUR,DAY}=require('./devices-worker');
-const {localTime,parseTime}=require('./assistant-store');
+const {configure,heartbeat,owner,HOUR,DAY,voiceFingerprint}=require('./devices-worker');
+const {localTime,parseTime,quietAt,sameEvent}=require('./assistant-store');
 const {createProfile}=require('./devices-profile');
-const {createRouting}=require('./devices-routing');
+const {createRouting,reference}=require('./devices-routing');
 const ui=vscode.window;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const label=s=>String(s).replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(','\\$(');
 const say=msg=>{void ui.showInformationMessage(msg);};
 const title=p=>'Devices · '+p.name;
-function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()=>{}}){
+function reviewUpdate({context,p,info,row,activity,ensure,call,routing,speakResult}){
+  const {id}=row,fingerprint=voiceFingerprint(row);
+  let receipt;
+  const source=()=>{
+    ensure(p);
+    const event=row.sourceKey&&activity.list().find(e=>e.projectId===p.id&&reference(e)===row.sourceKey);
+    if(row.linkRead&&!event?.unread)throw new Error('The linked alert is no longer unread.');
+    if(event&&context.workspaceState.get('ucli.assistant.v1')?.snoozes?.some(s=>s.until>Date.now()&&sameEvent(event,s.ref)))
+      throw new Error('This shared alert is snoozed.');
+  };
+  source();
+  return speakResult({projectId:p.id,title:'Shared update · '+localTime(row.at),value:row.title+'\n\n'+row.body,
+    policy:'Reserves the alert and marks it read on every paired tab before playback.'+
+      (row.linkRead?' The linked editor alert will also be marked read.':''),
+    async claim(verify){
+      source();verify();
+      receipt=await call(p,info,'claimVoice',{id,fingerprint});
+      ensure(p);
+      if(!receipt?.claim)throw new Error('Unknown speech reservation. Check Shared inbox.');
+      if(row.linkRead)await routing.syncRead(p,info,{routing:1,entries:[{...row,read:true}]});
+    },
+    async check(){
+      ensure(p);
+      const result=await call(p,info,'voiceStatus',{id,fingerprint,claim:receipt.claim});
+      ensure(p);
+      if(!result?.ok)throw new Error('Shared speech reservation unavailable.');
+    }});
+}
+function createDevices(context,{project,activity,appendDraft,snapshot,speakResult,refresh=()=>{}}){
   const storage=context.storageUri;
   let busy=false,view;
   function ensure(p){
@@ -145,14 +173,19 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
     const entries=data.entries.slice();
     if(profile.current().unreadFirst)entries.sort((a,b)=>Number(a.read)-Number(b.read));
     const choice=await ui.showQuickPick(entries.map(row=>({label:label(row.title),description:row.read?'Read':'Unread',
-      detail:[localTime(row.at),row.linkRead?'Linked read state':'',row.delivery==='inbox'?'Silent':row.delivery==='desktop'?'Desktop alert reserved':''].filter(Boolean).join(' · '),row})),
+      detail:[localTime(row.at),row.linkRead?'Linked read state':'',row.voiceReceipt?'Voice reserved':row.delivery==='inbox'?'Silent':row.delivery==='desktop'?'Desktop alert reserved':''].filter(Boolean).join(' · '),row})),
       {title:'Shared updates · '+p.name,placeHolder:'Inspect a shared copy or remove it from future syncs'});
     if(!choice)return;
     const {row}=choice;
+    const canSpeak=speakResult&&data.voice===1&&!row.read&&row.alertAt===undefined&&
+      data.quiet!=='mute'&&!quietAt(data.quiet,Date.now());
     const answer=await ui.showInformationMessage(label(row.title),{modal:true,detail:row.body},
+      ...(canSpeak?['Review in Voice…']:[]),
       ...(row.read?[]:['Mark read on all devices']),'Remove update');
     if(!answer)return;
     ensure(p);
+    if(answer==='Review in Voice…'&&canSpeak)
+      return reviewUpdate({context,p,info,row,activity,ensure,call,routing,speakResult});
     if(answer==='Mark read on all devices'){
       await call(p,info,'markRead',{id:row.id});
       if(row.linkRead)await routing.syncRead(p,info,{routing:1,entries:[{...row,read:true}]});
@@ -302,4 +335,4 @@ function createDevices(context,{project,activity,appendDraft,snapshot,refresh=()
   }
   return {home:()=>menu(),pair:()=>menu('pair'),review:()=>menu('review'),stop:()=>menu('stop'),revoke:()=>menu('revoke'),status};
 }
-module.exports={createDevices};
+module.exports={createDevices,reviewUpdate};

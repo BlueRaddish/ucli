@@ -40,6 +40,24 @@ The worker records its alert decision alongside each shared update. An interrupt
 
 For an activity result, keep the default independent read state or select **Link to this exact activity item**. With linking enabled, **Devices** reconciles read marks when the main device menu opens. An acknowledgment on any paired tab can clear that exact editor alert, and reading the editor alert can clear its shared copy. A later turn, replacement event or another project stays separate. Updating a read mark never answers an agent prompt.
 
+### Read one shared update in Voice
+
+On Windows, open **Devices → Shared inbox** in the original project.
+Select an unread update that is still eligible for a paired alert. Choose
+**Review in Voice** and verify the project, title, complete text and read
+policy before **Read once**. A new service version is required for this
+owner-only action. It is unavailable for a silent inbox copy, a desktop
+reservation, a result already read or claimed by a tab, or while device
+quiet hours or mute apply.
+
+Voice waits for exclusive audio access. The worker then reserves the
+specific update and marks it read on all devices in one local save.
+Linked activity gets its own exact read receipt. If a paired tab claims
+the alert first, Voice cannot read it. If Voice wins, later notification
+claims on paired tabs are suppressed. **Voice reserved** records the
+attempt. An interruption or lost receipt never triggers automatic playback.
+The underlying text stays available in the inbox.
+
 ## Share and review
 
 - **Share an update** lets you preview one message, short draft or event. All approved tabs can see retained and future updates and device schedules. The service keeps the latest 100 deliveries. Removing a published copy leaves any previously generated summaries and external copies intact.

@@ -99,6 +99,20 @@ or change projects to end monitoring. It is off at startup.
   Voice remembers up to 100 successfully read alerts and model replies in
   this tab. Interrupted speech remains available to retry.
 
+## Read a selected result once
+
+In the current trusted Windows project, choose **Read briefing aloud once**
+from a saved local briefing or **Review in Voice** from an eligible shared
+update in Devices. Inspect the complete text and project in the confirmation
+dialog. Cancelling keeps the result available. **Read once** opens Voice
+and waits for the shared audio lock before reserving the result.
+
+Stop, mute, a project change, or hiding Voice cancels playback. Assistant
+quiet hours and shared device notification rules still apply. Once reserved,
+the result cannot play again from that action even after a crash or restart.
+A reservation does not prove the full text was heard. The transcript and
+Agent draft remain unchanged. No model request or microphone is needed.
+
 ## Spoken conversation
 
 **Spoken conversation** is turn-based. Record or type a question, then

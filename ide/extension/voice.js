@@ -28,6 +28,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   let text='',muted=false,pending=false,choosing=false,disposed=false;
   let target,draft,question,previousTake,selectedNote,exchange,wordsEnabled=true;
   const spoken=new Set();
+  let speechReview=0;
   const local=gesture(action=>trigger(action,false),gestureClock);
   const globalChord=gesture(action=>trigger(action,true),gestureClock);
   const key=()=> 'ucli.voice.words.v1.'+owner.id;
@@ -68,6 +69,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     post(detail,{value:text});return true;
   }
   function cancel(detail='Stopped. The previous transcript is unchanged.'){
+    speechReview++;
     local.reset();globalChord.reset();
     const old=job;job=undefined;
     if(old){
@@ -82,6 +84,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     pending=false;post(detail);
   }
   function stop(){
+    speechReview++;
     if(!job){if(pending)cancel('Shortcut cancelled.');return;}
     if(job.kind==='live')return cancel('Live captions stopped. No phrase was sent.');
     if(job.kind!=='capture'||!job.ready)return cancel();
@@ -199,25 +202,83 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(partial){lastWave=partial;previousTake=undefined;detail+=' Retry audio to review the partial recording.';}
     cancel(detail);
   }
-  function speak(value,receipt){
+  // The one-time path waits for the native audio mutex before reserving
+  // delivery. A late receipt must never re-arm a stopped or hidden panel.
+  function allowSpeech(){
     if(muted)throw new Error('Unmute speech before reading aloud.');
     if(quietAt(context.workspaceState.get('ucli.assistant.v1')?.quiet,Date.now()))
       throw new Error('Quiet hours are active. Try again after quiet hours.');
+  }
+  function speak(value,receipt,once){
+    allowSpeech();
     if(!value?.trim())throw new Error('Enter text to read aloud.');
     if(receipt&&spoken.has(receipt))throw new Error('Already read in this Voice tab.');
-    const task=run('speak',()=>{},code=>{
+    const deliver=async active=>{
+      const verify=()=>{
+        if(job!==active||!active.ready||!panel?.visible||!ui.state?.focused)
+          throw new Error('Speech cancelled before dispatch.');
+        check();allowSpeech();
+      };
+      try{
+        verify();
+        await once.claim(verify);
+        verify();
+        await once.check?.();
+        verify();
+        active.sent=true;
+        active.child.stdin.end(value);
+        post('Reading the reviewed result aloud…');
+      }catch(error){
+        if(job===active)cancel(error.message||'Could not reserve this result. Check its status.');
+      }
+    };
+    const task=run('speak',(line,active)=>{
+      if(!once||line!=='READY'||active.ready)return;
+      active.ready=true;
+      void deliver(active);
+    },code=>{
       if(code===0&&receipt){
         spoken.add(receipt);
         if(spoken.size>100)spoken.delete(spoken.values().next().value);
       }
-      post(code===0?'Finished reading.':'Speech unavailable. Check the installed Windows voice.');
+      post(code===0&&(!once||task.sent)?'Finished reading.':'Speech unavailable. Check the installed Windows voice.');
     },MAX_MS);
     task.watchQuiet=setInterval(()=>{
-      if(job===task&&quietAt(context.workspaceState.get('ucli.assistant.v1')?.quiet,Date.now()))
-        cancel('Quiet hours started. Playback stopped.');
+      if(job!==task)return;
+      if(quietAt(context.workspaceState.get('ucli.assistant.v1')?.quiet,Date.now()))
+        return cancel('Quiet hours started. Playback stopped.');
+      if(once?.check&&task.sent&&!task.checking){
+        task.checking=true;
+        Promise.resolve().then(()=>job===task&&once.check()).catch(error=>{
+          if(job===task)cancel(error.message||'Source unavailable. Playback stopped.');
+        }).finally(()=>{task.checking=false;});
+      }
     },3000);
-    task.child.stdin.end(value.slice(0,LIMIT));
-    post('Reading aloud…');
+    if(once)post('Checking audio and reserving the reviewed result…');
+    else{task.child.stdin.end(value.slice(0,LIMIT));post('Reading aloud…');}
+  }
+  async function speakResult({projectId,title,value,policy,claim,check:verifySource}){
+    if(!value?.trim()||value.length>LIMIT||typeof claim!=='function')
+      throw new Error('Choose a saved result of up to '+LIMIT+' characters.');
+    if(choosing||job||pending)throw new Error('Finish the current Voice action first.');
+    if(process.platform!=='win32')throw new Error('Reading results aloud requires local Windows speech.');
+    const selectedPath=project()?.path,ticket=++speechReview;
+    const validate=()=>{
+      if(ticket!==speechReview||!trusted()||project()?.id!==projectId||project()?.path!==selectedPath||
+          panel&&owner?.id!==projectId)
+        throw new Error('The project changed. Reopen Voice in the original project.');
+      allowSpeech();
+    };
+    validate();choosing=true;
+    try{
+      const detail=[selectedPath,title,value,policy,
+        'Voice reserves this item before playback. Stopping or closing Voice will not replay it.'].join('\n\n');
+      if(await ui.showInformationMessage('Read this result aloud once?',{modal:true,detail},'Read once')!=='Read once')return;
+      validate();
+      home(false);
+      validate();
+      speak(value,undefined,{claim,check:verifySource});
+    }finally{choosing=false;}
   }
   async function chooseInput(view){
     const devices=[];
@@ -613,10 +674,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     text='';muted=false;wordsEnabled=true;spoken.clear();
     target=draft=question=previousTake=selectedNote=exchange=undefined;
   }
-  function home(){
+  function home(captureEditor=true){
     if(!trusted())throw new Error('Choose a trusted local project first.');
     if(panel&&owner?.id!==project()?.id)panel.dispose();
-    const candidate=captureTarget(ui.activeTextEditor,vscode.workspace,project());
+    const candidate=captureEditor?captureTarget(ui.activeTextEditor,vscode.workspace,project()):undefined;
     if(panel){
       if(candidate&&(!target||destination!=='editor'||!validTarget(target,vscode.workspace,owner))&&!job&&!choosing)target=candidate;
       panel.reveal();
@@ -662,7 +723,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       if(job&&job.source!=='global'&&['live','liveFixture','capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
-  return {home,stop,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
+  return {home,stop,speakResult,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
     importAudio:async()=>{home();await action(panel,'import');},
     liveFixture:async uri=>{
       if(!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');

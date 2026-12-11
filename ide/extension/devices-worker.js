@@ -13,6 +13,8 @@ const isId=id=>typeof id==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{1
 const projectId=id=>typeof id==='string'&&/^project-[0-9a-f]{24}$/.test(id);
 const validSecret=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const digest=value=>createHash('sha256').update(value).digest('hex');
+const voiceFingerprint=row=>digest(JSON.stringify([row.id,row.at,row.title,row.body,row.source,row.occurrence,
+  row.delivery,row.linkRead,row.sourceKey]));
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const readable=(text,max)=>typeof text==='string'&&!!text.trim()&&text.length<=max&&
   !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text);
@@ -154,10 +156,26 @@ function createEngine(cfg,initial,save,clock=Date.now){
   function admin(m){
     return serialize(now=>{
       if(m.action==='status')return {
-        routing:1,project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
+        routing:1,voice:1,project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
         devices:[...devices.values()].map(d=>({id:d.id,name:d.name,at:d.at,last:d.last})),
         waiting:waiting&&{name:waiting.name,id:waiting.id,check:waiting.check,until:waiting.until}
       };
+      if(m.action==='voiceStatus'||m.action==='claimVoice'){
+        const entry=data.entries.find(row=>row.id===m.id);
+        requireValue(entry&&isId(m.id)&&voiceFingerprint(entry)===m.fingerprint,'The shared result changed or expired.');
+        requireValue(data.quiet!=='mute'&&!quietAt(data.quiet,now),'Device quiet hours or mute block speech.');
+        if(m.action==='voiceStatus'){
+          requireValue(isId(m.claim)&&entry.voiceReceipt===m.claim&&entry.read,'Voice receipt changed.');
+          return {ok:true};
+        }
+        requireValue(!entry.read&&entry.alertAt===undefined&&!entry.voiceReceipt&&
+          (!entry.delivery||entry.delivery==='paired'),'This item was already read, reserved or silenced.');
+        return mutate(next=>{
+          const row=next.entries.find(row=>row.id===m.id);
+          row.alertAt=now;row.read=true;row.voiceReceipt=randomUUID();
+          return {claim:row.voiceReceipt};
+        });
+      }
       if(m.action==='invite'){
         requireValue(devices.size<6,'Revoke a device before pairing another.');
         const pin=String(randomInt(1000000000,10000000000));
@@ -451,4 +469,4 @@ async function run(root,id,lease){
 }
 
 if(require.main===module)run(...process.argv.slice(2)).catch(()=>{process.exitCode=1;});
-module.exports={createEngine,createData,configure,heartbeat,owner,run,HOUR,DAY};
+module.exports={createEngine,createData,voiceFingerprint,configure,heartbeat,owner,run,HOUR,DAY};

@@ -15,6 +15,10 @@ try { $ok=$gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ok=$tr
 if(!$ok){ [Console]::WriteLine('BUSY');exit 2 }
 try {
   $synth=[System.Speech.Synthesis.SpeechSynthesizer]::new()
+  # The reviewed result path reserves delivery only after the audio lock
+  # and synthesizer are available. No text is loaded before then.
+  [Console]::WriteLine('READY')
+  [Console]::Out.Flush()
   try { $synth.Speak([Console]::In.ReadToEnd()) } finally { $synth.Dispose() }
 } finally { $gate.ReleaseMutex(); $gate.Dispose() }
 `;
