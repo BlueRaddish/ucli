@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const {createRoutes, describe} = require('./models-routes');
+const {provenance} = require('./models-defaults');
 const {attempts:attemptSnapshot}=require('./models-diagnostics');
 const ollama = require('./models-ollama');
 const {pinned,display,accountTag} = require('./models-providers');
@@ -108,7 +109,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const enabled = !!route && routes.allowed(id,route.provider) && routes.providers.usable(id,route) && vscode.workspace.isTrusted && !vscode.env.remoteName &&
       !active && !choosing && !editingHistory && !routes.waits.until(id,route);
     const label = route ? display(route) + ' · ' + route.name : 'Choose model…';
-    let detail = routes.detail(id);
+    let detail = routes.detail(id,own ? active.route : route);
     if (active) detail = own ? (active.run?.state || 'Reviewing request') + ' · ' + detail :
       'Another project is using the model slot.';
     else if (choosing) detail = 'Finish choosing a model or connection to send.';
@@ -127,12 +128,13 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
   function assertCurrent(task) {
     ensure(task.projectId);
     if (task !== active || task.controller.signal.aborted) throw new Error('Request stopped before sending.');
-    if (routes.current(task.projectId) !== task.route) throw new Error('Model selection changed. Review the current settings and send again.');
+    if (routes.current(task.projectId) !== task.pin) throw new Error('Model selection changed. Review the current settings and send again.');
   }
 
   async function confirm(task, messages, info, duplicate) {
     const content = transcript(messages);
-    const header = [project().path, describe(task.route) + ' · ' + task.route.source,
+    const header = [project().path, describe(task.route) + ' · ' + provenance(task.route),task.restrictions,
+      task.route !== task.pin ? 'This prompt only. The next request uses ' + describe(task.pin) + '.' : '',
       ...(pinned(task.route) ? routes.providers.review(task.route) : [ollama.endpoint + ' · Ollama ' + info.version + ' · cloud disabled',
       'Digest ' + task.route.digest,
       'Text only. No tools, account, automatic retry or paid fallback.',
@@ -153,15 +155,18 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     }
     assertCurrent(task);
     const action = task.route.provider === 'anthropic' ? 'Send paid request' : duplicate ? 'Send again' : 'Send once';
-    return await ui.showWarningMessage('Send to ' + display(task.route) + '?',{
+    const adjust = 'Adjust once…';
+    const canAdjust = !pinned(task.route) && task.route === task.pin;
+    const answer = await ui.showWarningMessage('Send to ' + display(task.route) + '?',{
       modal:true,detail:header + '\n\n' + (long ? 'The exact messages are in the Review-request tab.' : content)
-    }, action) === action;
+    }, action,...(canAdjust ? [adjust] : []));
+    return canAdjust && answer === adjust ? 'adjust' : answer === action;
   }
 
   async function execute(task, messages, info, conversationId, parentId) {
     const {projectId, route, controller} = task;
     const run = task.run = {id:randomUUID(),projectId,route,conversationId,parentId,messages,
-      version:info.version,at:iso(),state:'preparing',answer:''};
+      restrictions:task.restrictions,version:info.version,at:iso(),state:'preparing',answer:''};
     const retained = rows(projectId).slice();
     if (retained.length >= maxTurns) {
       const index = retained.findLastIndex(r => r.state !== 'unknown' || r.reviewed);
@@ -308,12 +313,24 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (matches.some(r => r.state === 'unknown' && !r.reviewed))
       throw new Error('This prompt has an uncertain attempt. Open Model Attempts to review it first.');
     if (typeof conversationId !== 'string') conversationId = '';
-    const task = active = {projectId,route,parent:resumeThread ? parent : undefined,controller:new AbortController()};
+    const task = active = {projectId,pin:route,route,restrictions:routes.restrictions(projectId,route),
+      parent:resumeThread ? parent : undefined,controller:new AbortController()};
     lifecycle.start(task);
     refresh();
-    const info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route,task.controller.signal);
+    let info = pinned(route) ? {version:route.version} : await routes.verify(projectId,route,task.controller.signal);
     assertCurrent(task);
-    if (!await confirm(task,messages,info,matches.length > 0)) return;
+    let approved = await confirm(task,messages,info,matches.length > 0);
+    if (approved === 'adjust') {
+      assertCurrent(task);
+      const once = await routes.adjustOnce(route,info,()=>assertCurrent(task));
+      if (!once) return;
+      task.route = once;
+      refresh();
+      info = await routes.verify(projectId,once,task.controller.signal);
+      assertCurrent(task);
+      approved = await confirm(task,messages,info,matches.length > 0);
+    }
+    if (approved !== true) return;
     assertCurrent(task);
     lifecycle.handOff();
     void execute(task,messages,info,conversationId,parent?.id)
@@ -395,7 +412,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     ensure(id);
     if (choice.do === 'open') return document([
       project().path,run.id + ' · ' + run.at,run.state + ' · ' + (run.note || 'In progress'),
-      describe(run.route)+' · '+run.route.source,pinned(run.route) ? accountTag(run.route) : run.route.digest,
+      describe(run.route)+' · '+provenance(run.route),run.restrictions || 'Original project permissions were not recorded.',
+      pinned(run.route) ? accountTag(run.route) : run.route.digest,
       display(run.route) + ' · ' + run.version,run.sessionId || '',run.turnId || '',
       [['Dispatch recorded',run.dispatchIntentAt],['Provider accepted',run.acceptedAt],['First text',run.firstTextAt],
        ['Stop requested',run.stopRequestedAt],['Ended',run.endedAt]].filter(([,time])=>time).map(pair=>pair.join(' · ')).join('\n'),

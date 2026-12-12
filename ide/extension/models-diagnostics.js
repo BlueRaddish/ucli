@@ -39,7 +39,7 @@ function support(id,report){
   }
   return report.check==='passed'?'protocol checked':'unverified';
 }
-const source=r=>['preset','quota comparison','local adviser','task plan','size recommendation','manual']
+const source=r=>['preset','quota comparison','local adviser','task plan','size recommendation','manual','prompt override','personal defaults']
   .find(name=>typeof r?.source==='string'&&r.source.split(' · ')[0]===name)||'saved';
 const origin=r=>['codex','claude'].includes(r?.provider)?null:[512,2048,4096,8192].includes(r?.limit)?r.limit:null;
 function selection(route){

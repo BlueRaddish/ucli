@@ -44,7 +44,7 @@ async function waitFor(predicate) {
     await delay(5);
   }
 }
-function editor(data=new Map()) {
+function editor(data=new Map(),personal=new Map()) {
   const p={id:'p',name:'Synthetic',path:fixture};
   const choices=[],inputs=[],warnings=[],errors=[],snapshots=[],output=[];
   const workspaceState={get:(k,d)=>structuredClone(data.get(k)??d),update:async(k,v)=>{
@@ -64,7 +64,9 @@ function editor(data=new Map()) {
     assert(row,'No matching picker row in '+rows.map(r=>r.label));
     return row;
   };
-  const models=createModels({workspaceState,subscriptions:[],globalStorageUri:{fsPath:fixture}},
+  const globalState={get:k=>structuredClone(personal.get(k)),
+    update:async(k,v)=>v===undefined?personal.delete(k):personal.set(k,structuredClone(v))};
+  const models=createModels({workspaceState,globalState,subscriptions:[],globalStorageUri:{fsPath:fixture}},
     {project:()=>p,refresh(){}});
   const result=()=>data.get(key)?.[0];
   async function done(state='finished') {
@@ -73,7 +75,7 @@ function editor(data=new Map()) {
     assert.equal(result()?.state,state,result()?.note);
     return result();
   }
-  return {models,p,choices,inputs,warnings,snapshots,data,output,result,done};
+  return {models,p,choices,inputs,warnings,snapshots,data,output,result,done,personal};
 }
 
 async function service(t) {
@@ -87,7 +89,7 @@ async function service(t) {
     const endpoints={
       '/api/version':{version:'1.2.3'},'/api/status':{cloud:{disabled:local.disabled}},
       '/api/tags':{models:[model,{...model,name:'bad:cloud'},{...model,remote_host:'disabled'}]},
-      '/api/show':{capabilities:['completion'],thinking:{values:local.efforts},serving_context_length:8192}
+      '/api/show':{capabilities:['completion'],thinking:{values:local.efforts},serving_context_length:local.context ?? 8192}
     };
     if (req.url!=='/api/chat') return res.end(JSON.stringify(endpoints[req.url]));
     local.chat.push(JSON.parse(body));
@@ -116,6 +118,215 @@ async function selectLocal(view) {
   view.choices.push(r=>r.action==='select',r=>r.candidate?.name==='fixture:1',r=>r.value==='low');
   await view.models.pick();
 }
+async function pick(view,action,...choices) {
+  view.choices.push(row=>row.action===action,...choices);
+  await view.models.pick();
+  assert.equal(view.choices.length,0);
+}
+
+test('personal settings cross projects only after choosing compatible weights and opting in',async t=>{
+  const local=await service(t),first=editor();
+  await selectLocal(first);
+  const prior=structuredClone(first.data.get(routeKey));
+  await pick(first,'saveDefaults');
+  assert.deepEqual([...first.personal.values()],[{effort:'low',limit:2048}]);
+  assert.deepEqual(first.data.get(routeKey),prior);
+  const count=local.requests.length;
+  const second=editor(new Map(),first.personal);
+  second.p.id='q';
+  assert(!second.models.status().enabled);
+  await second.models.pick();
+  assert.equal(local.requests.length,count);
+  await pick(second,'select',r=>r.candidate);
+  assert(!second.models.status().enabled);
+  await pick(second,'select',r=>r.candidate,r=>r.personal);
+  assert.equal(second.models.connectionStatus().selection.source,'personal defaults');
+  assert.match(second.models.status().detail,/model from manual.*effort from personal defaults/);
+  assert.equal(second.models.connectionStatus().presetCount,0);
+  await pick(second,'forgetDefaults');
+  assert.equal(first.personal.size,0);
+  assert(second.models.status().enabled);
+  const reopened=editor(first.data,first.personal);
+  assert.equal(reopened.models.connectionStatus().selection.source,'manual');
+  assert.deepEqual(local.chat,[]);
+});
+
+test('incompatible effort or budget, corrupt defaults, changed digest and project changes leave pins intact',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  await pick(view,'saveDefaults');
+  await pick(view,'limit',r=>r.limit===512);
+  await pick(view,'effort',r=>r.value==='high');
+  const before=structuredClone(view.data.get(routeKey));
+  local.context=1024;
+  await assert.rejects(pick(view,'applyDefaults'),/incompatible/);
+  local.context=8192;
+  local.efforts=['high'];
+  await assert.rejects(pick(view,'applyDefaults'),/incompatible/);
+  const other=editor(new Map(),view.personal);
+  await pick(other,'select',r=>r.candidate,(r,_,rows)=>{
+    assert(!rows.some(choice=>choice.personal));
+    return r.label==='Choose settings manually';
+  },r=>r.value==='high');
+  local.digest='b'.repeat(64);
+  const restored=editor(view.data,view.personal);
+  await assert.rejects(pick(restored,'applyDefaults'),/digest/);
+  assert.deepEqual(view.data.get(routeKey),before);
+  ui.showWarningMessage=async(_,opts,action)=>{restored.p.id='other';return action;};
+  await assert.rejects(pick(restored,'forgetDefaults'),/intended/);
+  assert.equal(view.personal.size,1);
+  const [storageKey]=view.personal.keys();
+  view.personal.set(storageKey,{limit:1024,effort:'invalid setting',provider:'anthropic'});
+  const corrupt=editor(view.data,view.personal);
+  ui.showQuickPick=async rows=>{assert(!rows.some(r=>r.action==='applyDefaults'));};
+  await corrupt.models.pick();
+  assert.deepEqual(local.chat,[]);
+});
+
+test('preset, personal, manual and one-prompt settings keep distinct sources across restart and follow-up',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  await pick(view,'saveDefaults');
+  await pick(view,'limit',r=>r.limit===512);
+  view.inputs.push('Private project preset');
+  await pick(view,'save');
+  await pick(view,'applyDefaults');
+  assert.equal(view.data.get(routeKey).route.limit,2048);
+  await pick(view,'apply');
+  await pick(view,'policy',r=>r.policy==='local');
+  const pin=structuredClone(view.data.get(routeKey));
+  assert.equal(pin.route.limit,512);
+  assert.equal(pin.route.source,'preset · Private project preset');
+  const dialogs=[];
+  ui.showWarningMessage=async(_,opts,approve,adjust)=>{
+    dialogs.push(opts.detail);
+    if(dialogs.length===1){assert.equal(adjust,'Adjust once…');return adjust;}
+    assert.equal(adjust,undefined);
+    return approve;
+  };
+  view.choices.push(r=>r.value==='high',r=>r.limit===2048);
+  await view.models.send(request('one-time prompt'));
+  const first=await view.done();
+  assert.equal(dialogs.length,2);
+  assert.match(dialogs[1],/model from preset · Private project preset.*effort from prompt override.*limit from prompt override/);
+  assert.match(dialogs[1],/trusted project · Local Ollama only/);
+  assert.match(dialogs[1],/no tools/);
+  assert.match(dialogs[1],/This prompt only.*512 tokens/);
+  assert.equal(first.route.source,'prompt override');
+  assert.equal(local.chat[0].think,'high');
+  assert.equal(local.chat[0].options.num_predict,2048);
+  assert.deepEqual(view.data.get(routeKey),pin);
+  const restored=editor(view.data,view.personal);
+  assert.equal(restored.models.attemptStatus().attempts[0].source,'prompt override');
+  assert(!JSON.stringify(restored.models.connectionStatus()).includes('Private project preset'));
+  restored.inputs.push('next');
+  restored.choices.push(r=>r.do==='follow');
+  await restored.models.attempt(first.id);
+  await restored.done();
+  assert.equal(local.chat[1].think,'low');
+  assert.equal(local.chat[1].options.num_predict,512);
+  await pick(restored,'limit',r=>r.limit===4096);
+  await pick(restored,'delete',r=>r.p);
+  assert.match(restored.models.status().detail,/model from preset · Private project preset.*limit from manual/);
+  assert.equal(restored.models.connectionStatus().policy,'local');
+  assert.equal(restored.models.connectionStatus().presetCount,0);
+});
+
+test('adjust once cancels at either picker or final review and rechecks the effective effort and limit',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  const prior=structuredClone(view.data.get(routeKey));
+  ui.showWarningMessage=async(_,opts,approve,adjust)=>adjust;
+  for(const choices of [[],[r=>r.value==='high'],[r=>r.value==='high',r=>r.limit===4096]]){
+    view.choices.push(...choices);
+    await view.models.send(request('cancel this'));
+    assert(!view.models.status().busy);
+    assert.equal(view.result(),undefined);
+  }
+  for (const change of ['effort','limit']) {
+    local.context=8192;local.efforts=['low','high'];
+    ui.showWarningMessage=async(_,opts,approve,adjust)=>{
+      if(adjust)return adjust;
+      if(change==='effort')local.efforts=['low'];else local.context=2048;
+      return approve;
+    };
+    view.choices.push(r=>r.value==='high',r=>r.limit===4096);
+    await view.models.send(request('changing '+change));
+    assert.match((await view.done('not sent')).note,new RegExp(change));
+  }
+  assert.deepEqual(view.data.get(routeKey),prior);
+  assert.deepEqual(local.chat,[]);
+});
+
+test('a stopped override shows its effective cap while busy and restores the pin without replay',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  local.mode='hang';
+  const approve=ui.showWarningMessage;
+  ui.showWarningMessage=async(msg,opts,send,adjust)=>adjust||approve(msg,opts,send);
+  view.choices.push(r=>r.value==='high',r=>r.limit===512);
+  await view.models.send(request('interrupted override'));
+  await waitFor(()=>view.result()?.answer==='partial');
+  assert.match(view.models.status().detail,/effort high · 512 tokens max.*prompt override/);
+  await view.models.stop();
+  const attempt=await view.done('unknown');
+  assert.equal(attempt.route.limit,512);
+  assert.match(view.models.status().detail,/effort low · 2048 tokens max/);
+  const restored=editor(view.data);
+  await assert.rejects(restored.models.send(request('interrupted override')),/uncertain/);
+  assert.equal(local.chat.length,1);
+});
+
+test('saved project permissions are informational, old pins remain editable and paid limits require a separate choice',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  await pick(view,'saveDefaults');
+  const prior=view.data.get(routeKey);
+  delete prior.route.origins;
+  const legacy=editor(view.data,view.personal);
+  await pick(legacy,'limit',r=>r.limit===8192);
+  legacy.inputs.push('Local test');
+  await pick(legacy,'save');
+  await pick(legacy,'policy',r=>r.policy==='local');
+  legacy.choices.push(row=>row.action==='apply' && row.detail.includes('Saved under All reviewed routes') &&
+    row.detail.includes('trusted project · Local Ollama only'));
+  await legacy.models.pick();
+  assert.equal(legacy.models.connectionStatus().policy,'local');
+  await pick(legacy,'policy',r=>r.policy==='all');
+  const selected=structuredClone(legacy.data.get(routeKey));
+  const choose=ui.showQuickPick;
+  let capPicker=false;
+  ui.showQuickPick=async(rows,options)=>{
+    if(options?.title==='Maximum generated tokens'){
+      assert.match(options.placeHolder,/paid API/);
+      capPicker=true;
+      return;
+    }
+    return choose(rows,options);
+  };
+  legacy.choices.push(row=>row.provider==='anthropic');
+  await legacy.models.pick();
+  assert(capPicker);
+  assert.deepEqual(legacy.data.get(routeKey),selected);
+  assert.deepEqual(local.chat,[]);
+});
+
+test('aborting a one-prompt adjustment or changing projects prevents the second review and dispatch',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  const original=structuredClone(view.data.get(routeKey));
+  const signal=new AbortController();
+  let confirmations=0;
+  ui.showWarningMessage=async(_,options,send,adjust)=>{confirmations++;return adjust;};
+  ui.showQuickPick=async rows=>{signal.abort();return rows[0];};
+  await assert.rejects(view.models.send({...request('cancel'),signal:signal.signal}),/stopped/);
+  ui.showQuickPick=async rows=>{view.p.id='other';return rows[0];};
+  await assert.rejects(view.models.send(request('project change')),/intended/);
+  assert.equal(confirmations,2);
+  assert.deepEqual(view.data.get(routeKey),original);
+  assert.deepEqual(local.chat,[]);
+});
+
 test('local picker and streamed turn preserve effort, budget, confirmation, usage and one-pair follow-up',async t=>{
   const local=await service(t);
   const view=editor();

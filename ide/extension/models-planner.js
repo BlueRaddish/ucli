@@ -177,7 +177,7 @@ async function plan(deps) {
     await save(id,{route:update(current),presets:original.presets.map(p=>({...p,route:update(p.route)}))});
     throw new Error('Current usage is blocked or unknown. Check account usage before planning again.');
   }
-  await save(id,{route:{...checked,source:(picked.advice?'local adviser':'task plan')+' · '+task.id+' · '+selected.title}});
+  await save(id,{route:{...checked,origins:undefined,source:(picked.advice?'local adviser':'task plan')+' · '+task.id+' · '+selected.title}});
 }
 
 module.exports={plan,rank,advicePrompt,readVote,tasks};

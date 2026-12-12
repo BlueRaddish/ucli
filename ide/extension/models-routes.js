@@ -7,15 +7,12 @@ const {plan} = require('./models-planner');
 const {createWaits,resetTime} = require('./models-wait');
 const {createDiagnostics,inspect}=require('./models-diagnostics');
 const {createProviders,pinned,native,display,accountTag,permission} = require('./models-providers');
+const {createDefaults,limits,effortName,settings,compatible,fits,origins,edit:override,provenance} = require('./models-defaults');
 const ui = vscode.window;
-const limits = [512, 2048, 4096, 8192];
 const policies={all:'All reviewed routes',noAPI:'Subscriptions and local models',local:'Local Ollama only'};
-const effortName = value => value == null ? 'model default' :
-  typeof value === 'boolean' ? (value ? 'on' : 'off') : value;
 const size = item => (item.size / 1024 ** 3).toFixed(2) + ' GiB';
 const describe = route => route.name + ' · effort ' + effortName(route.effort) +
   (native(route.provider) ? ' · ' + route.profile.label : ' · ' + route.limit + ' tokens max');
-const compatible = (item, effort) => effort == null || item.efforts.includes(effort);
 const valid = route => route && typeof route.name === 'string' &&
   (!route.provider || (pinned(route) && route.profile?.provider === route.provider && typeof route.profile.label === 'string')) &&
   typeof route.digest === 'string' && limits.includes(route.limit) &&
@@ -24,6 +21,7 @@ const pin = (item, effort, limit, source) =>
   ({name:item.name,digest:item.digest,effort:effort ?? null,efforts:item.efforts,context:item.context,limit,source});
 
 function createRoutes(context, {project, refresh, ensure}) {
+  const defaults = createDefaults(context.globalState,ui,ensure);
   const reports=createDiagnostics();
   const providers = createProviders(context,{project,refresh,ensure,observe:reports.update});
   const waits = createWaits(context,{ensure,project,refresh,ui});
@@ -107,64 +105,96 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (current(id) !== route) throw new Error('Selection changed before updating usage.');
     await save(id,{route:observed(route,info)});
   }
-  async function verify(id, route, signal) {
-    if (!valid(route)) throw new Error('Choose a model first.');
-    requireAllowed(id,route.provider);
-    if (pinned(route)) return providers.verify(id,route);
+  async function localInfo(id,route,signal) {
+    if (!valid(route) || pinned(route)) throw new Error('Choose a local model first.');
     const {items,version} = await check(id,signal);
     const item = items.find(i => i.name === route.name && i.digest === route.digest);
     if (!item) throw new Error('The pinned model is missing or changed. Choose it again to review the new digest.');
     const info = await inspectLocal(id,item,signal);
     ensure(id);
-    if (!compatible(info,route.effort)) throw new Error('The model no longer advertises that effort. Edit the model settings.');
     return {...info,version};
   }
-  function detail(id) {
-    const route = current(id);
+  async function verify(id, route, signal) {
+    if (!valid(route)) throw new Error('Choose a model first.');
+    requireAllowed(id,route.provider);
+    if (pinned(route)) return providers.verify(id,route);
+    const info = await localInfo(id,route,signal);
+    if (!compatible(info,route.effort)) throw new Error('The model no longer advertises that effort. Edit the model settings.');
+    if (!fits(info,route.limit)) throw new Error('The output limit exceeds the reported context. Choose a lower limit.');
+    return info;
+  }
+  function restrictions(id,route) {
+    const tools = route.provider === 'codex' ? permission(route) : 'no tools';
+    return 'Permissions · trusted project · ' + policies[state(id).policy] + '\nTools · ' + tools + ' (fixed)';
+  }
+  function detail(id,route=current(id)) {
     if (!route) return 'Choose a native subscription, local model or direct API.';
     if(!allowed(id,route.provider))return 'Blocked by project model permissions · '+policies[state(id).policy];
     const until = waits.until(id,route);
     if (until) return accountTag(route)+' · paused until '+new Date(until).toLocaleString()+' · end wait in model picker';
     if (pinned(route)) return !providers.usable(id,route) ? 'Enter the API key again for this window.' :
-      [accountTag(route),effortName(route.effort),permission(route),route.source].join(' · ');
+      [accountTag(route),effortName(route.effort),permission(route),provenance(route)].join(' · ');
     const lastCheck=reports.get(id,'ollama');
     const cached = lastCheck?.items?.some(i => i.name === route.name && i.digest === route.digest);
     const status = !lastCheck ? 'unverified since restart' :
       lastCheck.check!=='passed' ? 'connection check '+lastCheck.check : cached ? 'catalog checked ' +
         new Date(lastCheck.checkedAt).toLocaleTimeString() : 'pin unavailable';
-    return [describe(route), route.source, status, 'text only'].join(' · ');
+    return [describe(route), provenance(route), status, 'text only'].join(' · ');
   }
 
-  async function chooseEffort(item, prior) {
+  async function chooseEffort(item, prior, once=false) {
     const values = [null, ...item.efforts];
     if (!item.efforts.length && prior == null) return null;
     const rows = values.map(value => ({label:effortName(value), value,
       description:value === prior ? 'Current' : value == null ? 'Omit effort parameter' : 'Advertised by Ollama'}));
-    const selected = await ui.showQuickPick(rows, {title:'Effort · ' + item.name,
+    const selected = await ui.showQuickPick(rows, {title:once ? 'Effort for this prompt' : 'Effort · ' + item.name,
       placeHolder:compatible(item,prior) ? 'Choose effort independently of the token limit' :
         'Previous effort is incompatible. Select a replacement or cancel to keep your current pin.'});
     return selected?.value;
+  }
+
+  async function chooseLimit(item,prior,once=false,paid=false) {
+    const options = limits.filter(value=>fits(item,value)).map(limit=>({label:limit + ' tokens',limit,
+      description:prior === limit ? 'Current' : once && limit > prior ? 'Raises the limit for this prompt only' : ''}));
+    if (!options.length) throw new Error('No supported output limit fits the reported context.');
+    const selected = await ui.showQuickPick(options,{title:once ? 'Output limit for this prompt' : 'Maximum generated tokens',
+      placeHolder:paid ? 'Choose a separate paid API output cap. Charges also depend on model and input.' :
+        'The output limit does not reserve space for your prompt.'});
+    return selected?.limit;
+  }
+
+  async function adjustOnce(route,info,assertCurrent) {
+    if (pinned(route)) throw new Error('Prompt overrides require a local Ollama model.');
+    const effort = await chooseEffort(info,route.effort,true);
+    if (effort === undefined) return;
+    assertCurrent();
+    const limit = await chooseLimit(info,route.limit,true);
+    if (limit === undefined) return;
+    assertCurrent();
+    return override(route,{effort,limit},'prompt override');
   }
 
   async function selectModel(id, route, suggest) {
     const {items, excluded} = await check(id);
     if (!items.length) throw new Error('No local weights were found. Install a local completion model in Ollama first. Excluded ' + excluded + ' cloud or invalid entries.');
     let item, source = 'manual';
-    const effort = route?.effort ?? null;
+    const prior = !route?.provider ? route : undefined;
+    const effort = prior?.effort ?? null;
+    const cap = prior?.limit || 2048;
     if (suggest) {
       const reasons = [];
       for (const candidate of items.slice(0,8)) {
         ensure(id);
         try {
           const info = await inspectLocal(id,candidate);
-          if (compatible(info,effort)) { item = info; break; }
-          reasons.push(candidate.name + ' · incompatible effort');
+          if (compatible(info,effort) && fits(info,cap)) { item = info; break; }
+          reasons.push(candidate.name + ' · incompatible effort or limit');
         } catch { reasons.push(candidate.name + ' · no verified local completion capability'); }
       }
-      if (!item) throw new Error('No compatible local model in the first eight by size. Use manual selection or change the effort pin.');
+      if (!item) throw new Error('No compatible local model in the first eight by size. Choose the model, effort and limit manually.');
       const explanation = ['Smallest installed weights passing the local completion and effort checks.',
         'Size is a storage measure. Speed and quality are unknown.',
-        'Keeps effort ' + effortName(effort) + ' and ' + (route?.limit || 2048) + ' tokens maximum.',
+        'Uses effort ' + effortName(effort) + ' and ' + cap + ' tokens maximum.',
         'Cloud or invalid entries excluded · ' + excluded, ...reasons,
         'Larger or unexamined candidates · ' + (items.length - reasons.length - 1)];
       if (route) explanation.unshift('Replacing ' + route.name + ' only if you accept.');
@@ -182,9 +212,27 @@ function createRoutes(context, {project, refresh, ensure}) {
       item = await inspectLocal(id,choice.candidate);
     }
     ensure(id);
-    const chosen = compatible(item,effort) && route ? effort : await chooseEffort(item, effort);
+    const personal = !prior && !suggest && defaults.read();
+    if (personal) {
+      const usable = compatible(item,personal.effort) && fits(item,personal.limit);
+      const choice = await ui.showQuickPick([
+        ...(usable ? [{label:'Use personal defaults',description:settings(personal),personal:true}] : []),
+        {label:'Choose settings manually',description:usable ? '' : 'Personal effort or limit is incompatible'}
+      ],{title:'Local model settings · ' + item.name,placeHolder:'Only this project selection changes'});
+      if (!choice) return;
+      ensure(id);
+      if (choice.personal) return save(id,{route:override(pin(item,null,cap,source),personal,'personal defaults')});
+    }
+    const keepEffort = (!!prior || suggest) && compatible(item,effort);
+    const chosen = keepEffort ? effort : await chooseEffort(item, effort);
     if (chosen === undefined) return;
-    await save(id, {route:pin(item,chosen,route?.limit || 2048,source)});
+    ensure(id);
+    const limit = fits(item,cap) ? cap : await chooseLimit(item,cap);
+    if (limit === undefined) return;
+    const selected = pin(item,chosen,limit,source);
+    selected.origins = {model:source,effort:prior && keepEffort ? origins(prior).effort : source,
+      limit:limit !== cap ? 'manual' : prior ? origins(prior).limit : 'UCLI default'};
+    await save(id, {route:selected});
   }
 
   async function preview(id) {
@@ -223,7 +271,7 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (state(id) !== original || !choices().some(r=>r.route === route && r.eligible))
       throw new Error('Selection or quota changed. Compare saved quotas again.');
     await save(id,{route:{...observed(route,item.latest),limit:current?.limit ?? route.limit,
-      source:'quota comparison · ' + item.title}});
+      origins:undefined,source:'quota comparison · ' + item.title}});
   }
 
   async function progress(run) {
@@ -268,11 +316,18 @@ function createRoutes(context, {project, refresh, ensure}) {
     if (reset) rows.unshift({label:until?'End account wait…':'Wait for reset…',description:new Date(reset).toLocaleString(),action:'wait'});
     if (route && !native(route.provider)) rows.push({label:'Change response limit…',description:route.limit + ' tokens',action:'limit'});
     if (route) rows.push({label:'Save as project preset…',description:describe(route),action:'save'});
+    rows.push(...defaults.rows(route));
     rows.push({label:'Project model permissions…',description:policies[state(id).policy],action:'policy'});
     if (providers.hasKey(id)) rows.push({label:'Forget API key for this project',action:'forget'});
-    for (const preset of presets) rows.push({label:'Use ' + preset.title, description:describe(preset.route),preset,action:'apply'});
+    for (const preset of presets) {
+      const saved = preset.policy !== state(id).policy && Object.hasOwn(policies,preset.policy) ?
+        'Saved under ' + policies[preset.policy] + ' · ' : '';
+      rows.push({label:'Use ' + preset.title, description:describe(preset.route),preset,action:'apply',
+        detail:display(preset.route) + ' · ' + saved + restrictions(id,preset.route).replace('\n',' · ')});
+    }
     if (presets.length) rows.push({label:'Delete a preset…',action:'delete'});
     if (route) rows.push({label:'Clear selection',description:'Leave attempts and presets intact',action:'clear'});
+    if (route) rows.push({label:'Review current settings…',description:describe(route),detail:provenance(route),action:'sources'});
     for(const choice of rows){
       const target=choice.provider||choice.preset?.route.provider||(choice.action==='inspect'?route.provider:null);
       if(!allowed(id,target)){
@@ -281,15 +336,44 @@ function createRoutes(context, {project, refresh, ensure}) {
       }
     }
     const selected = await ui.showQuickPick(rows,{title:'Model · ' + project().name,
-      placeHolder:route ? display(route) + ' · ' + describe(route) : 'Choose a provider. Nothing sends a prompt until you confirm.'});
+      placeHolder:route ? display(route) + ' · ' + describe(route) + ' · ' + provenance(route) :
+        'Choose a provider. Nothing sends a prompt until you confirm.'});
     if (!selected) return;
     ensure(id);
     if (selected.provider) {
       requireAllowed(id,selected.provider);
-      await providers.choose(id,selected.provider,route,selected.reuse,chosen=>save(id,{route:chosen}));
+      // A local output limit must never become a paid budget without review.
+      let previous = route;
+      if (selected.provider==='anthropic' && route && route.provider!=='anthropic') {
+        const limit = await chooseLimit({},undefined,false,true);
+        if (limit === undefined) return;
+        ensure(id);
+        previous = {limit};
+      }
+      await providers.choose(id,selected.provider,previous,selected.reuse,chosen=>{
+        if (selected.reuse) {
+          const prior = origins(route);
+          chosen.origins = {model:selected.reuse==='model'?'manual':prior.model,
+            effort:selected.reuse==='effort'||chosen.effort!==route.effort?'manual':prior.effort,limit:prior.limit};
+        } else if (chosen.provider==='anthropic') {
+          const limit = route?.provider==='anthropic' ? origins(route).limit : route ? 'manual' : 'UCLI default';
+          chosen.origins = {model:'manual',effort:'provider default',limit};
+        }
+        return save(id,{route:chosen});
+      });
       return;
     }
     switch (selected.action) {
+      case 'sources': return ui.showInformationMessage(display(route) + ' · ' + describe(route),{modal:true,
+        detail:[provenance(route),restrictions(id,route),'Applying presets cannot grant permissions or enable tools.'].join('\n\n')});
+      case 'saveDefaults': return defaults.change(id,route,false);
+      case 'forgetDefaults': return defaults.change(id,route,true);
+      case 'applyDefaults': {
+        const info = await localInfo(id,route);
+        const updated = await defaults.apply(id,route,info);
+        if (updated) await save(id,{route:updated});
+        return;
+      }
       case 'policy': return permissions(id);
       case 'plan': return planner(id);
       case 'wait': return waits.change(id,route);
@@ -303,15 +387,16 @@ function createRoutes(context, {project, refresh, ensure}) {
       }
       case 'select': case 'recommend': return selectModel(id, route, selected.action === 'recommend');
       case 'effort': {
-        const info = await verify(id,{...route,effort:null});
+        const info = await localInfo(id,route);
         const value = await chooseEffort(info,route.effort);
-        if (value !== undefined) await save(id,{route:{...route,effort:value,efforts:info.efforts,context:info.context,source:'manual'}});
+        if (value !== undefined) await save(id,{route:override(route,
+          {effort:value,efforts:info.efforts,context:info.context},'manual')});
         break;
       }
       case 'limit': {
-        const choice = await ui.showQuickPick(limits.map(limit => ({label:limit + ' tokens',limit,
-          description:route.limit === limit ? 'Current' : ''})), {title:'Maximum generated tokens'});
-        if (choice) await save(id,{route:{...route,limit:choice.limit,source:'manual'}});
+        const item = pinned(route) ? route : await localInfo(id,route);
+        const limit = await chooseLimit(item,route.limit,false,route.provider==='anthropic');
+        if (limit) await save(id,{route:override(route,{limit,context:item.context},'manual')});
         break;
       }
       case 'save': {
@@ -321,7 +406,7 @@ function createRoutes(context, {project, refresh, ensure}) {
         const kept = presets.filter(p => p.title.toLowerCase() !== title.toLowerCase());
         if (kept.length === 16) throw new Error('Remove a preset first. Each project can save 16.');
         if (kept.length !== presets.length && !await ui.showWarningMessage('Replace “' + title + '”?',{modal:true},'Replace')) return;
-        await save(id,{presets:[{title,route},...kept]});
+        await save(id,{presets:[{title,route,policy:state(id).policy},...kept]});
         break;
       }
       case 'apply': {
@@ -329,7 +414,7 @@ function createRoutes(context, {project, refresh, ensure}) {
         const info = await verify(id,preset.route);
         const verified = pinned(preset.route) ? observed(preset.route,info) :
           {...preset.route,efforts:info.efforts,context:info.context};
-        return save(id,{route:{...verified,source:'preset · ' + preset.title}});
+        return save(id,{route:{...verified,origins:undefined,source:'preset · ' + preset.title}});
       }
       case 'delete': {
         const choice = await ui.showQuickPick(presets.map(p => ({label:p.title,description:describe(p.route),p})), {title:'Delete preset · active pin stays unchanged'});
@@ -409,7 +494,8 @@ function createRoutes(context, {project, refresh, ensure}) {
       await pick();
     }
   }
-  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,connectionStatus,allowed,requireAllowed};
+  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,
+    connectionStatus,allowed,requireAllowed,restrictions,adjustOnce};
 }
 
 module.exports = {createRoutes, describe};
