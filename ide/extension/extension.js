@@ -549,7 +549,7 @@ async function activate(context){
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
   assistant=createAssistant(context,{project,projects,activity,models,speakResult:request=>voice.speakResult(request),snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
-  const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert});
+  const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,saveReply:request=>assistant.saveVoiceReply(request)});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
   const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot,speakResult:request=>voice.speakResult(request)});
   const publish=createPublish(context,{project});

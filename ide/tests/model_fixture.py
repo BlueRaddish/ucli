@@ -37,7 +37,7 @@ def expected_messages(number):
 
 def request_body(number):
     return {'model': MODEL, 'stream': True, 'think': 'low',
-            'messages': expected_messages(number), 'options': {'num_predict': 2048}}
+            'messages': expected_messages(number), 'options': {'num_predict': 2048 if number == 1 else 512}}
 
 
 def frame(content, done=False):
@@ -253,12 +253,39 @@ class ModelFixture:
         wait_for(ready, 'selected local route')
         check(MODEL in agent.locator('#model').inner_text() and 'effort low' in agent.locator('#route-info').inner_text(),
               'Agent selects the synthetic local model and its advertised effort')
+        def choose(label):
+            wait_for(ready, 'ready for model options')
+            agent.locator('#model').click()
+            enter('Model ·', label)
+
+        choose('Save personal defaults')
+        confirm('Save defaults', 'effort low · 2048 tokens max')
+        choose('Change response limit')
+        enter('Maximum generated tokens','512')
+        choose('Save as project preset')
+        enter('Name this project preset','Compact local')
+        choose('Apply personal defaults')
+        confirm('Apply defaults', 'Current · effort low · 512 tokens max', 'Personal · effort low · 2048 tokens max')
+        wait_for(lambda: ready() and '2048' in agent.locator('#route-info').inner_text(), 'applied personal defaults')
+        choose('Use Compact local')
+        wait_for(lambda: ready() and '512' in agent.locator('#route-info').inner_text(), 'restored project preset')
+        choose('Forget personal defaults')
+        confirm('Forget defaults','Forget personal defaults?')
+        wait_for(ready, 'removed personal defaults')
+        check('512' in agent.locator('#route-info').inner_text() and self.turns==0,
+              'A named project preset survives applying and forgetting personal defaults without sending')
         agent.locator('#request').click()
         confirm('Cancel', self.endpoint, DIGEST, DRAFT, 'effort low')
         wait_for(ready, 'dismissed local request')
         check(self.turns == 0 and not action('state')['attempts'], 'Declining model review starts no attempt')
         agent.locator('#request').click()
-        confirm('Send once', self.endpoint, DIGEST, DRAFT, 'effort low')
+        confirm('Adjust once…', self.endpoint, DIGEST, DRAFT, '512 tokens max')
+        enter('Effort for this prompt','low')
+        enter('Output limit for this prompt','2048')
+        confirm('Send once', self.endpoint, DIGEST, DRAFT, 'model from preset · Compact local',
+                'effort from prompt override', 'limit from prompt override', 'trusted project',
+                'This prompt only.', 'effort low · 512 tokens max')
+        check(True, 'One prompt can override a preset only after final review of every setting source')
         wait_for(lambda: latest(1, 'running', FIRST), 'partial first turn')
         check(self.turns == 1 and not ready(), 'The real Agent renders a partial stream before the server finishes')
         capture('model-stream.png')
@@ -266,6 +293,7 @@ class ModelFixture:
         wait_for(lambda: latest(1, 'finished', ANSWER) and ready(), 'complete first turn')
         follow(FOLLOW, DRAFT, ANSWER)
         wait_for(lambda: latest(2, 'finished', SECOND) and ready(), 'reviewed follow-up')
+        check('512' in agent.locator('#route-info').inner_text(),'The next turn returns to the original 512-token cap')
         check(self.turns == 2, 'Follow-up transmits only the previous prompt, its answer and the new prompt')
         follow(INTERRUPT, FOLLOW, SECOND)
         wait_for(lambda: latest(3, 'running', PARTIAL), 'stream pending interruption')

@@ -42,6 +42,7 @@ local_git('commit','-m','QA baseline')
 
 (PROJECT/'sample.py').write_text('def greeting():\n    return "before"\n')
 (PROJECT/'tasks').mkdir()
+(PROJECT/'voice-target.txt').write_text('before target')
 (PROJECT/'.ucli').mkdir()
 (PROJECT/'.ucli'/'commands.json').write_text(json.dumps({'commands':[{'name':'Project test','cwd':'tasks','command':'echo unexpected > unwanted.txt','kind':'test'},
     {'name':'Approved proof','cwd':'tasks','command':'Add-Content approved.txt UCLI_APPROVED','kind':'build'}]}))
@@ -858,10 +859,63 @@ def main():
         board_text('scope → extra')
         check(True,'Visual workflow editing links a named output to a downstream input')
         page.screenshot(path=str(PROOF/'workflow-plan.png'))
+        action('voiceWaiting')
         action('tool',name='voice')
         page,voice=find_frame('voice')
         voice.locator('body[data-stage="idle"] #mic').wait_for()
         check(voice.evaluate('document.querySelector("#keys").getAttribute("aria-pressed")==="false" && document.querySelector("#stop").disabled'),'Voice opens idle with hotkeys off')
+        voice.evaluate("(()=>{const s=document.querySelector('#destination');s.value='question';s.dispatchEvent(new window.Event('change'));})()")
+        enter('Bind transcript to one question','Confirm the blue branch')
+        response=voice.locator('#voice .editor textarea')
+        response.fill('Keep the blue branch')
+        voice.locator('#use').click()
+        modal=native.locator('.monaco-dialog-box')
+        modal.wait_for()
+        check(all(item in modal.inner_text() for item in ('Confirm the blue branch','voice-session','voice-turn','Keep the blue branch')),
+              'Private voice reply review binds the exact question, session and turn')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Save private reply").click()')
+        end=time.monotonic()+6
+        while time.monotonic()<end and 'Private reply saved' not in voice.locator('body').inner_text():time.sleep(.1)
+        check('Private reply saved' in voice.locator('body').inner_text() and response.input_value()=='Keep the blue branch' and
+              action('voiceUnread')['draft']=='Unsent follow-up survives restart','Saving a private voice reply keeps the alert unread and the Agent draft unchanged')
+        def destination(kind,button):
+            voice.evaluate("(()=>{const s=document.querySelector('#destination');s.value="+json.dumps(kind)+";s.dispatchEvent(new window.Event('change'));})()")
+            end=time.monotonic()+5
+            while time.monotonic()<end and button not in voice.locator('#use').inner_text():time.sleep(.1)
+            assert button in voice.locator('#use').inner_text()
+        destination('editor','Review insertion')
+        response.fill('after')
+        voice.locator('#use').click()
+        modal.wait_for()
+        check('voice-target.txt' in modal.inner_text() and 'before' in modal.inner_text() and 'after' in modal.inner_text(),
+              'Voice shows both sides of an edit to the selection captured before opening')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Insert").click()')
+        action('voiceInsert')
+        check((PROJECT/'voice-target.txt').read_text()=='after target','Confirmed Voice insertion edits only the selected range')
+        destination('assistant','Review command')
+        response.fill('Open reminders')
+        voice.locator('#use').click()
+        modal.wait_for()
+        assert 'Open reminders?' in modal.inner_text()
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Open").click()')
+        picker('Reminders ·')
+        close_picker()
+        check((PROJECT/'voice-target.txt').read_text()=='after target' and action('state')['draft']=='Unsent follow-up survives restart',
+              'A reviewed assistant command opens reminders without inserting text into code or Agent')
+        destination('draft','Append to Agent')
+        response.fill('Reviewed dictation')
+        voice.locator('#use').click()
+        end=time.monotonic()+6
+        while time.monotonic()<end and 'Reviewed dictation' not in action('state')['draft']:time.sleep(.1)
+        page,editor=find_frame()
+        check(editor.locator('#prompt').input_value()=='Unsent follow-up survives restart\n\nReviewed dictation',
+              'Voice appends the selected transcript to the existing draft without a send')
+        editor.locator('#prompt').fill('Unsent follow-up survives restart')
+        assert action('state')['draft']=='Unsent follow-up survives restart'
+        action('tool',name='voice')
+        page,voice=find_frame('voice')
+        voice.locator('#voice .editor textarea').fill('')
+        destination('review','Save take')
         if (PROOF/'qa.wav').exists():
             action('speechFixture')
             transcript=voice.locator('#voice .editor textarea')

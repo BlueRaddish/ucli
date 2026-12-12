@@ -97,6 +97,20 @@ async function run(){
         fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:{endpoint:adapter.endpoint}}));continue;
       }
       if(action.command==='state'){}
+      else if(action.command==='voiceWaiting'){
+        const doc=await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root,'voice-target.txt'));
+        const target=await vscode.window.showTextDocument(doc,{preview:false});
+        target.selection=new vscode.Selection(0,0,0,6);
+        await api.activity.record({id:'qa-voice-question',state:'waiting',source:'QA',title:'Confirm the blue branch',
+          actor:'Reviewer',sessionId:'voice-session',turnId:'voice-turn',paneId:'voice-pane',projectId:api.projects.current().id});
+      }else if(action.command==='voiceInsert'){
+        const doc=vscode.workspace.textDocuments.find(d=>path.basename(d.fileName)==='voice-target.txt');
+        assert(doc);
+        for(let i=0;i<50&&doc.getText()!=='after target';i++)await wait(100);
+        assert.equal(doc.getText(),'after target');assert(await doc.save());
+      }else if(action.command==='voiceUnread'){
+        assert.equal(api.activity.list().find(e=>e.id==='qa-voice-question')?.unread,true);
+      }
       else if(action.command==='reopen'){await vscode.commands.executeCommand('workbench.action.closeActiveEditor');await api.openChat();}
       else if(action.command==='load'){await api.loadConversation(action.conversation);}
       else if(action.command==='sourceContext'){
