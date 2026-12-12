@@ -160,6 +160,8 @@ def main():
         if 'nodes' in locals():
             safe = ['Request access','Close session','Awaiting approval','Pairing failed','Connect','Device name','Atlas','Atlas notes','Sync now','Review keyboard behavior','Disconnected','Mark read','0 unread','1 unread','10-digit pairing code']
             print('Current controls', [key for key in safe if any(key in n.get('text','') for n in nodes)])
+        if recorder and verify():
+            (proof/'idle-diagnostic.txt').write_text(shell('dumpsys','activity','top')[:30000],encoding='utf8')
         raise RuntimeError('Missing expected control '+label)
     with tempfile.TemporaryDirectory(dir=out) as home:
         env=os.environ.copy()

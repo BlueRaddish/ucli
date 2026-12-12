@@ -124,23 +124,31 @@ public final class RecorderActivity extends Activity {
         render();
     }
     private final Runnable tick=new Runnable(){@Override public void run(){render();main.postDelayed(this,250);}};
+    // Updating unchanged text repeatedly keeps accessibility services from seeing an idle window.
+    private static void updateLabel(TextView view,String value){
+        if(!value.contentEquals(view.getText()))view.setText(value);
+    }
+    private Boolean recordingStyle;
     private void render(){
         RecorderService.Session s=RecorderService.active;
         Take take=RecorderService.review;
         boolean active=s!=null,ready=take!=null&&!active;
         String label=active?(s.stop.get()!=null?"Stopping…":s.started?"●  Recording":"Starting…"):ready?"Review take":"Microphone off";
         if(!label.contentEquals(phase.getText()))phase.setText(label);
-        phase.setTextColor(active?RED:MINT);
+        if(recordingStyle==null||recordingStyle!=active){
+            phase.setTextColor(active?RED:MINT);
+            paint(start,active?RED:MINT,DARK);
+            recordingStyle=active;
+        }
         int secs=(active?s.samples:ready?take.count():0)/Take.RATE;
-        duration.setText(String.format(Locale.ROOT,"%02d:%02d",secs/60,secs%60));
-        caption.setText(active?s.name+"  •  "+(s.locked?"Lock screen enabled":"Foreground only"):
+        updateLabel(duration,String.format(Locale.ROOT,"%02d:%02d",secs/60,secs%60));
+        updateLabel(caption,active?s.name+"  •  "+(s.locked?"Lock screen enabled":"Foreground only"):
             saving?"Saving local copy…":RecorderService.status);
         start.setVisibility(ready?View.GONE:View.VISIBLE);
-        start.setText(active?"Stop recording":"Start recording");
+        updateLabel(start,active?"Stop recording":"Start recording");
         start.setEnabled(active||!devices.isEmpty());
         start.setAlpha(start.isEnabled()?1f:.6f);
-        paint(start,active?RED:MINT,DARK);
-        play.setText(player!=null?"Stop playback":"Play take");
+        updateLabel(play,player!=null?"Stop playback":"Play take");
         for(Button b:new Button[]{play,discard,export}){
             b.setVisibility(ready?View.VISIBLE:View.GONE);
             b.setEnabled(ready&&!saving&&pending==null);
