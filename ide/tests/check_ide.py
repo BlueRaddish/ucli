@@ -18,6 +18,7 @@ import uuid
 
 from cdp_view import find_view,find_document,find_workbench,EditorCDP
 from windows_process import DesktopProcess
+from model_fixture import ModelFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / '.build/ide'
@@ -194,6 +195,7 @@ def start_editor(restore=False):
         port=reservation.getsockname()[1]
     environment=os.environ.copy()
     environment['UCLI_IDE_QA_DIR']=str(PROOF)
+    environment['UCLI_IDE_QA_MODEL_PORT']=str(fixture.port)
     environment.pop('UCLI_IDE_OPEN_ROADMAP',None)
     if restore:
         environment['UCLI_IDE_QA_RESTORE']='1'
@@ -680,7 +682,13 @@ def main():
         enter('Daily · 16:29','Run now')
         picker('Briefing ·')
         check('Open full briefing' in quick_text(),'A manual run exposes the saved local briefing')
-        close_picker()
+        enter('Briefing ·','Read briefing aloud once')
+        dialog=native.locator('.monaco-dialog-box')
+        dialog.wait_for()
+        check('Read this result aloud once?' in dialog.inner_text() and 'Saved briefing' in dialog.inner_text(),
+              'A saved briefing requires a separate one-time speech review')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel").click()')
+        time.sleep(.3)
         action('tool',name='schedules')
         enter('Schedules','16:29')
         enter('Daily · 16:29','Inspect schedule')
@@ -755,6 +763,7 @@ def main():
         close_picker()
         state=action('state')
         check(not state['modelConnected'] and not state['attempts'] and state['draft']=='Unsent follow-up survives restart','Cancelling the picker keeps the draft and starts no attempt')
+        fixture.exercise(page=page,agent=agent,native=native,action=action,enter=enter,check=check)
         if any(Path(f).is_file() for f in ('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
                 'C:/Program Files/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe')):
             action('tool',name='browser')
@@ -894,6 +903,22 @@ def main():
             voice.locator('#accept').click()
             check(transcript.input_value()=='Um,  name' and action('state')['draft']=='Unsent follow-up survives restart',
                   'Revert restores the original and leaves the Agent draft intact')
+            voice.locator('#discard').click()
+            transcript.fill('Um,  repair the test')
+            voice.locator('#promptify').click()
+            enter('Promptify','Clarify locally')
+            enter('Clarify locally · Outcome','Green tests')
+            enter('Clarify locally · Constraints','No downloads')
+            enter('Clarify locally · Assumptions','Check the branch')
+            draft='repair the test\n\nOutcome\nGreen tests\n\nConstraints\nNo downloads\n\nAssumptions to verify\nCheck the branch'
+            check(proposal.input_value()==draft and transcript.input_value()=='Um,  repair the test',
+                  'Guided Promptify compares the selected take and the exact answers before replacing it')
+            voice.locator('#accept').click()
+            check(transcript.input_value()==draft,'Explicit review applies the local prompt with assumptions')
+            voice.locator('#accept').click()
+            check(transcript.input_value()=='Um,  repair the test' and action('state')['draft']=='Unsent follow-up survives restart',
+                  'Guided Promptify can be reverted without changing Agent')
+            voice.locator('#discard').click()
             transcript.fill('')
             voice.evaluate("(()=>{const s=document.querySelector('#destination');s.value='conversation';s.dispatchEvent(new window.Event('change'));})()")
             end=time.monotonic()+4
@@ -932,12 +957,15 @@ def main():
     checks.extend(restored['checks'])
     process.wait(timeout=90)
     check(process.returncode==0,'Fresh-process persistence route passed')
+    check(fixture.no_replay(),'Restart produces no model requests or replay')
     stop_editor()
     check(bool(qa_windows) and foreground_stayed_external,'QA windows stayed off the foreground desktop')
     check(user32.GetClipboardSequenceNumber()==original_clipboard,'Checks preserved the clipboard sequence')
 
 
+fixture=None
 try:
+    fixture=ModelFixture(PROOF,EXTENSIONS/f'blueraddish.ucli-ide-{EXTENSION_VERSION}',DRIVER)
     main()
 except Exception:
     (PROOF/'failure.txt').write_text(traceback.format_exc())
@@ -949,6 +977,7 @@ except Exception:
     raise
 finally:
     stop_editor()
+    if fixture:fixture.close()
     server.shutdown();server.server_close()
     unchanged=all(hashlib.sha256((ROOT/p).read_bytes()).hexdigest()==digest for p,digest in source_hashes.items())
     (PROOF/'receipt.json').write_text(json.dumps({'checks':checks,'count':len(checks),

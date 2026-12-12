@@ -12,11 +12,29 @@ async function run(){
   fs.writeFileSync(path.join(proof,'test-started.json'),JSON.stringify({stage:'run entered'}));
   const extension=vscode.extensions.getExtension('blueraddish.ucli-ide');assert(extension,'extension discovered');
   const api=await extension.activate();
+  // Only this disposable test driver redirects the local adapter. Never send to a user's daemon.
+  const fromExtension=name=>{
+    const file=path.join(extension.extensionPath,name).toLowerCase();
+    const entries=Object.values(require.cache).filter(m=>m.filename.toLowerCase()===file);
+    assert.equal(entries.length,1,'Expected one loaded '+name+' in the disposable extension');
+    return entries[0];
+  };
+  const loaded=fromExtension('models-ollama.js');
+  for(const moduleName of ['models-routes.js','models.js']){
+    assert(fromExtension(moduleName).children.includes(loaded),moduleName+' uses the expected adapter');
+  }
+  const adapter=loaded.exports,fixture=require('./fixture-ollama');
+  assert.equal(fixture.endpoint,'http://127.0.0.1:'+process.env.UCLI_IDE_QA_MODEL_PORT);
+  Object.assign(adapter,fixture);
   const root=vscode.workspace.workspaceFolders[0].uri;
   const checks=[];
   if(process.env.UCLI_IDE_QA_RESTORE==='1'){
     const snapshot=api.snapshot();assert.equal(snapshot.messages.length,2);assert.match(snapshot.messages[0].text,/Review this code/);assert.equal(snapshot.draft,'Unsent follow-up survives restart');
     checks.push('Conversation and unsent draft restored in a fresh editor process');
+    assert.deepEqual(snapshot.attempts.map(a=>a.state),['finished','finished','unknown']);
+    assert.equal(snapshot.attempts[2].answer,'Partial result pending stop');
+    assert.equal(snapshot.modelConnected,false);
+    checks.push('Completed and interrupted test attempts survive restart with their partial text and no automatic reconnection');
     const [primary,other]=api.projects.list();
     assert.equal(api.projects.current().id,primary.id);
     assert.equal(api.activity.unread(other.id),1);
@@ -73,6 +91,11 @@ async function run(){
     let action;try{action=JSON.parse(fs.readFileSync(control,'utf8'));}catch{continue;}
     if(action.id===last)continue;last=action.id;
     try{
+      if(action.command==='modelFixture'){
+        for(const key of ['endpoint','catalog','inspect','stream'])assert.equal(adapter[key],fixture[key]);
+        assert.equal(action.endpoint,adapter.endpoint);
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot:{endpoint:adapter.endpoint}}));continue;
+      }
       if(action.command==='state'){}
       else if(action.command==='reopen'){await vscode.commands.executeCommand('workbench.action.closeActiveEditor');await api.openChat();}
       else if(action.command==='load'){await api.loadConversation(action.conversation);}

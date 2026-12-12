@@ -547,11 +547,11 @@ async function activate(context){
   const history=createHistory(context,{project,projects,appendDraft,snapshot,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
   const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
   models=createModels(context,{project,refresh,refreshStream:refreshChat});
-  assistant=createAssistant(context,{project,projects,activity,models,snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
+  assistant=createAssistant(context,{project,projects,activity,models,speakResult:request=>voice.speakResult(request),snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
-  const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot});
+  const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot,speakResult:request=>voice.speakResult(request)});
   const publish=createPublish(context,{project});
   const watch=createWatch(context,{project,projects,refresh:refreshActivity});
   const preview=createPreview(context,{project,appendDraft});

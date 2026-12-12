@@ -126,6 +126,8 @@ The lifecycle tests drive the extension entry point with a disposable HTTP serve
 
 The direct API lifecycle test uses simulated HTTPS responses and synthetic credentials. It checks explicit paid approval, cancellation during a catalog check, key replacement and key loss on restart. No paid request leaves the test process.
 
-## Combined validation still due
+## Editor integration
 
-Use disposable profiles, folders and synthetic prompts in a real editor. Compare prompt text, partial output and per-conversation selection across a full editor restart. Live Ollama inference and adviser quality need their own authorized runs. Automatic account rotation, inferred quotas and proof of provider-side cancellation remain unavailable.
+`python tools/ide.py check` runs VSCodium on an isolated desktop with disposable projects. The test driver checks that both the picker and send path use the same loaded local adapter. It redirects that adapter in the test process to a temporary loopback server. The driver uses a separate copy of the adapter with only the port changed. Neither that copy nor the test driver ships in the extension.
+
+The editor selects a synthetic model and effort, declines a request, confirms two turns and stops a third stream. The server verifies the exact messages and the client disconnect. A fresh process must retain the partial text as uncertain and issue no further requests. This verifies the editor and transport. Live inference, quota accuracy, adviser quality and provider-side cancellation remain unverified.
