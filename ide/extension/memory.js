@@ -17,16 +17,26 @@ function relative(root,file){
     throw new Error('Choose a supported note inside the selected folder.');
   return value;
 }
+// Some Windows virtual drives reject the native final-path query. The JS
+// resolver walks components with lstat/readlink and still resolves symlinks.
+const walkPath=require('node:util').promisify(require('node:fs').realpath);
+async function resolveNotePath(file){
+  try{return await fs.realpath(file);}
+  catch(error){
+    if(process.platform!=='win32'||error.code!=='UNKNOWN')throw error;
+    return walkPath(file);
+  }
+}
 async function rootOf(folder){
   if(!path.isAbsolute(folder)||/^[/\\]{2}/.test(folder))throw new Error('Choose a local notes folder.');
-  const root=await fs.realpath(folder);
+  const root=await resolveNotePath(folder);
   if(!same(root,folder)||same(path.dirname(root),root)||!(await fs.stat(root)).isDirectory())
     throw new Error('Choose a specific local directory without symbolic links.');
   return root;
 }
 async function snapshot(root,file){
   const name=relative(root,file);
-  if(!same(await fs.realpath(file),file))throw new Error('Choose the original note without symbolic links.');
+  if(!same(await resolveNotePath(file),file))throw new Error('Choose the original note without symbolic links.');
   const stat=await fs.lstat(file,{bigint:true});
   if(!stat.isFile()||stat.size>MAX_FILE)throw new Error('Choose a regular note up to 512 KiB.');
   const handle=await fs.open(file,'r');
@@ -48,7 +58,7 @@ async function enumerate(root,filter,stop=()=>false){
   let visits=0,skipped=0;
   while(queue.length&&!stop()){
     const folder=queue.shift();
-    if(!same(await fs.realpath(folder).catch(()=>path.dirname(folder)),folder)){skipped++;continue;}
+    if(!same(await resolveNotePath(folder).catch(()=>path.dirname(folder)),folder)){skipped++;continue;}
     const dir=await fs.opendir(folder).catch(()=>null);
     if(!dir){skipped++;continue;}
     for await(const entry of dir){
@@ -121,4 +131,4 @@ async function excerpt(hit,count){
     throw new Error('Select a visible excerpt of up to 4,000 characters.');
   return {text,end,name:doc.name};
 }
-module.exports={rootOf,enumerate,linked,search,snapshot,excerpt,category,relative};
+module.exports={resolveNotePath,rootOf,enumerate,linked,search,snapshot,excerpt,category,relative};

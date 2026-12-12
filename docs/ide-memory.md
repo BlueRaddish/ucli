@@ -13,13 +13,13 @@ Enter literal text. Matching ignores case. Select a matching line to **Open orig
 
 Each search is local and cancellable. It visits up to 3,000 directory entries, processes up to 240 files and 12 MiB of text, and lists up to 200 matching lines. Individual notes must be regular UTF-8 files up to 512 KiB. Hidden entries, symbolic links and dependency directories are excluded. The result title reports skips and limits. Narrow the directory if results are incomplete. No search index or query history is stored by this feature. **Browse Markdown folder** remains available for filename-only discovery.
 
-## Publish one Inbox note
+## Publish a note or project worklog
 
-Choose **Publish Note to PARA** and select a personal Assistant note. Private replies are excluded. Choose the owning project's README in the mounted vault. Review the exact Markdown and unique Inbox path. **Publish once** approves that submission only. No assistant timer, model or hook can invoke the upload automatically.
+Choose **Publish Note to PARA** and select a personal Assistant note. Private replies are excluded. Choose the owning project's README in the mounted vault. Pick **Inbox note** to capture for later filing or **Project worklog** to record results, decisions and next actions under that project’s sessions folder. Review the exact Markdown and unique destination path. **Publish once** approves that submission only. No assistant timer, model or hook can invoke the upload automatically.
 
 The local helper and validator must support `para-write --prepare SOURCE VAULT_PATH OUTPUT`. This prepares the proposed file outside the vault. UCLI invokes the canonical helper with `OUTPUT VAULT_PATH` only after approval. It checks the approved bytes independently with `para-write --check VAULT_PATH OUTPUT` and requires the helper's matching destination and byte count. The helper compares checksums when available and can fall back to file size. The check relies on that helper and its configured Drive access.
 
-A verified result covers only the linked Inbox file. The project hub, worklog and other filing locations remain untouched. Use the normal filing process for those separate updates.
+A verified result covers one file. A worklog names the selected project and links its hub. The hub and other filing locations remain untouched. A source revision has one destination. Selecting the same revision again can only verify that destination. Use the normal filing process for those separate updates.
 
 ### Recover an uncertain result
 
@@ -27,6 +27,8 @@ A verified result covers only the linked Inbox file. The project hub, worklog an
 - If Drive reports different content, missing coverage or an uncertain result, verify the original destination separately before deciding how to reconcile it. The helper can also report a missing file when Drive is unavailable. UCLI never treats that response as permission to repeat a write.
 - Identical text for the same local note ID or the same captured project file and starting line shares a reservation in the editor profile. Timestamp-only changes do not create a new submission. A changed text revision has its own review. Separate devices, profiles and distinct note identities can have different records.
 - The profile retains a small reservation with destination, owning hub and content fingerprint. Workspace state keeps approved text while verification is pending, including after source deletion. Successful comparison removes that pending copy. Keep this editor profile private and retain it until unresolved submissions have been checked.
+
+On Windows, a mounted drive can reject the native final-path query. When that query returns UNKNOWN, UCLI resolves each component through the filesystem and retains the checks for links and paths outside the selection.
 
 ## Local verification
 

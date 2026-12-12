@@ -25,7 +25,8 @@ async function fixture(t){
   const state={store,p,file,note,assistant,home,approved:true,calls:[],drive:new Map(),project:p};
   const context={workspaceState:{get:(key,d)=>structuredClone(store.get(key)??d),keys:()=>[...store.keys()],
     async update(key,value){store.set(key,structuredClone(value));}},globalStorageUri:{scheme:'file',fsPath:path.join(home,'profile')}};
-  const ui={async showQuickPick(rows){
+  const ui={async showQuickPick(rows,options){
+    if(options.title==='Choose one PARA destination')return rows.find(row=>row.worklog===(state.worklog??false));
     assert.ok(!rows.some(row=>row.label==='Private'));state.rows=rows;return rows.at(-1);
   },async showOpenDialog(){return [{scheme:'file',fsPath:state.file}];},
   async showWarningMessage(title,options,button){
@@ -56,7 +57,8 @@ async function fixture(t){
       return {stdout:'match: '+dest+' ('+Buffer.byteLength(content)+' bytes)\n'};
     }
     assert.equal(args.length,2);
-    assert.match(dest,/^0-Inbox\/ucli-2026-12-20-[a-f0-9-]+\.md$/);
+    if(state.worklog)assert.match(dest,/^1-Projects\/synthetic\/sessions\/2026-12-20-ucli-[a-f0-9-]+\.md$/);
+    else assert.match(dest,/^0-Inbox\/ucli-2026-12-20-[a-f0-9-]+\.md$/);
     const row=[...store.values()].find(v=>v.dest===dest);
     assert.equal(row.status,'unknown');
     assert.equal(row.pending,await fs.readFile(op,'utf8'));
@@ -142,4 +144,26 @@ test('legacy exact-revision receipt is checked on its original destination',asyn
   await s.publish();
   assert.equal(s.action,'Verify only');
   assert.deepEqual(s.calls,['--prepare','--check']);
+});
+
+test('worklog approval binds the original hub, source and destination through missing readback',async t=>{
+  const s=await fixture(t);
+  s.worklog=true;s.missing=true;
+  await assert.rejects(s.publish(),/coverage missing/);
+  const [row]=s.receipts();
+  assert.equal(row.status,'unknown');
+  assert.match(s.detail,/type: worklog/);
+  assert.match(s.detail,/project: "synthetic"/);
+  assert.match(s.detail,/Local sample/);
+  assert.ok(s.detail.includes(row.dest));
+  s.missing=false;s.worklog=false;s.note.updated+=86400000;
+  await s.fresh()();
+  assert.equal(s.receipts()[0].status,'verified');
+  assert.equal(s.drive.size,1);
+  assert.equal(s.calls.filter(c=>c==='upload').length,1);
+  assert.match(s.notice,/Verified project worklog/);
+  const key=[...s.store.keys()].find(k=>k.includes('publication.v2'));
+  const receipt=s.store.get(key);
+  s.store.set(key,{...receipt,hub:'other/README.md'});
+  await assert.rejects(s.fresh()(),/Invalid publication record/);
 });
