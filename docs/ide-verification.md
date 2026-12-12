@@ -1,5 +1,13 @@
 # IDE verification
 
+## Windows development preview 0.11.0
+
+December 20, 2026. Repeat the 0.10.0 Windows and Node commands, plus `python companion/build_android.py --recorder --debug`, `python -B companion/check_recorder.py` and `python -B companion/check_android.py --recorder`. The serial Node suite passed 259 tests. The Windows editor passed 164 checks at `.build/ide/qa-20261220T004450/receipt.json`, including clipboard and foreground preservation.
+
+- The first test driver could not resolve the loaded adapter by drive-letter casing. It now requires a single case-insensitive match and verifies both consumers before connecting to the temporary loopback server. The editor declined a request, streamed two synthetic replies, interrupted the third and restored its uncertain result without replay. No live provider, personal daemon or account was used.
+- Applied and reverted local Promptify edits with outcome, constraints and assumptions. A saved briefing required confirmation before speech. Cancelled without playback. Tests covered one-time reservations for paired results and local briefings. Physical speech output remains unverified.
+- The first recorder launch test could not inspect the idle controls. Removed redundant view updates and repeated the test. Verified two Android emulator launches with microphone permission withheld, a separate APK with no Internet access, 128 interruption cases and byte-exact WAV import up to five minutes. No physical recording, Bluetooth, locked-screen capture, file picker or store signing was tested.
+
 ## Windows development preview 0.10.0
 
 December 20, 2026. Repeat the 0.9.0 commands below and `python companion/check_devices.py`. The serial Node suite passed 250 tests without skips. The editor passed 151 checks with generated audio and disposable workspaces at `.build/ide/qa-20261220T003519/receipt.json`. The driver checked foreground focus and clipboard preservation.

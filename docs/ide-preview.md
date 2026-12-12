@@ -1,4 +1,4 @@
-# UCLI 0.10.0 development preview
+# UCLI 0.11.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -48,6 +48,10 @@ Use [Search memory](ide-memory.md) under Notes for scoped content search and exc
 The browser runs headlessly with a private debugging pipe. UCLI restricts document navigation to the original origin. The site may still make network requests or submit information. Closing the pane stops the owned browser and retains its local profile. Refresh after page changes. Actions consume the capture, expire after two minutes, and require individual confirmation. A dispatched action does not prove that a site accepted a change.
 
 [Voice](ide-voice.md) offers local whole-recording recognition, input selection, WAV import, vocabulary and optional Ctrl+Win gestures. Hold for 300 ms, double-tap for continuous recording or triple-tap to open Voice. In assistant mode a triple tap toggles capture. Global gestures require separate consent. Review the destination and any Promptify request before sending. Spoken conversation also offers **Live phrase** for one locally captioned question on the default Windows input. Approve each model turn separately.
+
+For an offline prompt, select **Promptify → Clarify locally**. Review your answers alongside the original and revert if needed. A saved briefing or an eligible unread paired update can also open a separate one-time speech confirmation. Quiet hours and mute still apply.
+
+The optional [Android recorder](../companion/README.md) is a separate offline development app. Recording starts manually. Review and export a WAV, transfer it yourself and use **Import WAV** in Voice. This build has no network permission.
 
 [Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. **Identity and settings** offers optional labels from existing GitHub accounts and local preference file transfer. The tested build lacks a Settings Sync store. Account labels never grant access. Testing on a phone requires a separately secured forward. The [optional Devices APK](../companion/README.md) uses the same private forward. The separate offline APK uses file transfers.
 
