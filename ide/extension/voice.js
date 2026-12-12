@@ -23,13 +23,13 @@ function helper(program){
   return child;
 }
 
-function createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,launch=helper,gestureClock}){
+function createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,saveReply,launch=helper,gestureClock}){
   const ui=vscode.window;
   let panel,owner,job,keys,input=DEFAULT,destination='review',history=[],lastWave,revision=0;
   let text='',muted=false,pending=false,choosing=false,disposed=false;
   let target,draft,question,previousTake,selectedNote,exchange,wordsEnabled=true;
   const spoken=new Set();
-  let speechReview=0;
+  let reviewTicket=0;
   const local=gesture(action=>trigger(action,false),gestureClock);
   const globalChord=gesture(action=>trigger(action,true),gestureClock);
   const key=()=> 'ucli.voice.words.v1.'+owner.id;
@@ -39,7 +39,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   };
   function trusted(){return !!project()&&vscode.workspace.isTrusted&&!vscode.env.remoteName&&!disposed;}
   function check(view=panel){
-    if(!view||panel!==view||!owner||owner.id!==project()?.id||!trusted())
+    if(!view||panel!==view||!owner||owner.id!==project()?.id||owner.path!==project()?.path||!trusted())
       throw new Error('Reopen Voice in the intended trusted local project.');
   }
   function post(detail,extra={}){
@@ -51,7 +51,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       keys.indicator=indicator;keys.child.stdin.write(indicator+'\n');
     }
     const targetLabel={editor:target?.label||'Open Voice from a single project cursor or selection (up to 4,000 characters).',
-      draft:draft?.title||'Select a conversation first.',question:question?.title||'Choose an unread question first.',
+      draft:draft?.title||'Select a conversation first.',question:question?[question.actor,question.title].filter(Boolean).join(' · '):'Choose an unread question first.',
       conversation:'Local speech · '+(models?.status?.()?.label||'Choose a model')+' · Model turns may use credits · Read aloud when unmuted'}[destination];
     panel.webview.postMessage({detail,stage,targetLabel,live:job?.source==='live',wordsEnabled,hasNote:!!selectedNote,
       exchange:job?.preview||exchange?.answer||'',canBindAlert:!!activity&&!!openAlert,busy:!!job,project:owner.name,input:input.label,destination,
@@ -70,7 +70,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     post(detail,{value:text});return true;
   }
   function cancel(detail='Stopped. The previous transcript is unchanged.'){
-    speechReview++;
+    reviewTicket++;
     local.reset();globalChord.reset();
     const old=job;job=undefined;
     if(old){
@@ -85,7 +85,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     pending=false;post(detail);
   }
   function stop(){
-    speechReview++;
+    reviewTicket++;
     if(!job){if(pending)cancel('Shortcut cancelled.');return;}
     if(job.kind==='live')return cancel('Live captions stopped. No phrase was sent.');
     if(job.kind!=='capture'||!job.ready)return cancel();
@@ -263,9 +263,9 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       throw new Error('Choose a saved result of up to '+LIMIT+' characters.');
     if(choosing||job||pending)throw new Error('Finish the current Voice action first.');
     if(process.platform!=='win32')throw new Error('Reading results aloud requires local Windows speech.');
-    const selectedPath=project()?.path,ticket=++speechReview;
+    const selectedPath=project()?.path,ticket=++reviewTicket;
     const validate=()=>{
-      if(ticket!==speechReview||!trusted()||project()?.id!==projectId||project()?.path!==selectedPath||
+      if(ticket!==reviewTicket||!trusted()||project()?.id!==projectId||project()?.path!==selectedPath||
           panel&&owner?.id!==projectId)
         throw new Error('The project changed. Reopen Voice in the original project.');
       allowSpeech();
@@ -420,10 +420,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   async function assistant(view){
     const command=assistantAction(text);
     if(!command)return post('Try “what needs me”, “open reminders”, “open notes”, “show schedules”, “open inbox” or “open agent”.');
-    const rev=revision;
+    const rev=revision,ticket=reviewTicket;
     const answer=await ui.showInformationMessage(command[0]+'?',{modal:true,detail:owner.path+'\n\n'+text},'Open');
     check(view);
-    if(answer==='Open'&&rev===revision)await vscode.commands.executeCommand(command[1]);
+    if(answer==='Open'&&rev===revision&&ticket===reviewTicket)await vscode.commands.executeCommand(command[1]);
   }
   function readableAlerts(){
     const snoozes=context.workspaceState.get('ucli.assistant.v1')?.snoozes||[];
@@ -468,20 +468,26 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   }
   async function selectDestination(view,value){
     if(job||choosing||!destinations.has(value))return;
+    if(pending)return post('Finish or cancel the gesture before changing destinations.');
+    const ticket=reviewTicket;
     choosing=true;
     try{
       if(value==='question'){
         if(!activity||!openAlert)throw new Error('Question review is unavailable here.');
         const events=activity.list();
-        const choices=events.filter(e=>e.projectId===owner.id&&questionCurrent(events,e,sameEvent)).map(e=>({
-          label:e.title.replaceAll('$(','\\$('),description:e.source,detail:'Turn '+(e.turnId||'unknown'),ref:binding(e)}));
+        const literal=s=>String(s).replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(','\\$(');
+        const choices=events.filter(e=>e.projectId===owner.id&&questionCurrent(events,e,sameEvent)).map(e=>{
+          const ref=binding(e);
+          return {label:literal(e.title),description:literal([e.source,ref.actor].filter(Boolean).join(' · ')),
+            detail:literal('Pane '+e.paneId+' · Session '+(e.sessionId||'unknown')+' · Turn '+(e.turnId||'unknown')),ref};
+        });
         if(!choices.length)return post('No current unread questions in this project.');
-        const picked=await ui.showQuickPick(choices,{title:'Bind transcript to one question · '+owner.name,
+        const picked=await ui.showQuickPick(choices,{title:'Bind transcript to one question · '+owner.name,matchOnDescription:true,matchOnDetail:true,
           placeHolder:'Only the original native prompt can accept an answer.'});
-        if(!picked)return post('Destination unchanged.');
+        if(!picked||ticket!==reviewTicket)return post('Destination unchanged.');
         check(view);checkQuestion(picked.ref);question=picked.ref;
       }
-      if(value==='draft')draft=draftTarget();
+      draft=value==='draft'?draftTarget():undefined;
       if(value!=='question')question=undefined;
       if(value!=='conversation')exchange=undefined;
       destination=value;
@@ -489,9 +495,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     }finally{choosing=false;}
   }
   async function paste(view){
-    const frozen=target,rev=revision;
+    const frozen=target,rev=revision,ticket=reviewTicket;
     const validate=()=>{
       check(view);
+      if(ticket!==reviewTicket)throw new Error('Insertion cancelled. Your transcript is unchanged.');
       if(!frozen||frozen!==target||destination!=='editor'||revision!==rev||!validTarget(frozen,vscode.workspace,owner)){
         target=undefined;
         throw new Error('Target changed. Open Voice again from the intended code selection.');
@@ -521,15 +528,34 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     post('Appended to Agent. Review before sending.');
   }
   async function reviewQuestion(view){
-    const ref=question,rev=revision;
-    checkQuestion(ref);
-    const detail=[ref.source,ref.title,'Session '+(ref.sessionId||'unknown'),'Turn '+(ref.turnId||'unknown'),
-      '',text,'','Opening marks the alert read. The transcript stays in Voice. Nothing will be typed or sent.'].join('\n');
-    if(await ui.showInformationMessage('Review at the original prompt?',{modal:true,detail},'Open prompt')!=='Open prompt')return;
-    check(view);checkQuestion(ref);
-    if(ref!==question||rev!==revision)throw new Error('Review the updated transcript before continuing.');
-    await openAlert(ref.id);
+    const ref=question,rev=revision,body=text.trim(),ticket=reviewTicket;
+    const verify=()=>{
+      check(view);checkQuestion(ref);
+      if(ticket!==reviewTicket||ref!==question||rev!==revision||destination!=='question')
+        throw new Error('Review the updated transcript before continuing.');
+    };
+    verify();
+    const canSave=saveReply&&body.length<=500;
+    const detail=[owner.path,[ref.source,ref.actor].filter(Boolean).join(' · '),ref.title,
+      'Pane '+ref.paneId,'Session '+(ref.sessionId||'unknown'),'Turn '+(ref.turnId||'unknown'),
+      '',body,'','The transcript stays in Voice. Nothing will be typed or sent.',
+      saveReply?(canSave?'Save a private reply in local Notes as plain text and keep the question unread.':
+        'Shorten the reply to 500 characters to save a private note.'):'',
+      ref.source==='Claude Code'?'Review the request before opening its terminal.':'Opening the prompt marks it read.'].join('\n');
+    const choice=await ui.showInformationMessage('Review at the original prompt?',{modal:true,detail},
+      ...(canSave?['Save private reply']:[]),'Open prompt');
+    if(!choice)return;
+    verify();
+    if(canSave&&choice==='Save private reply'){
+      await saveReply({ref,text:body,verify});
+      if(panel===view)post('Private reply saved in Notes. The question remains unread.');
+      return;
+    }
+    if(choice!=='Open prompt')return;
+    if(ref.source==='Claude Code')await vscode.commands.executeCommand('ucli.nativeReview',ref.id);
+    else await openAlert(ref.id);
     if(panel!==view)return;
+    if(questionCurrent(activity.list(),ref,sameEvent))return post('Question still unread. Review the original prompt before replying.');
     question=undefined;destination='review';post('Check the original prompt before replying.');
   }
   const projectNotes=()=>context.workspaceState.get('ucli.assistant.v1')?.items?.filter(
@@ -633,6 +659,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     }
     check(view);
     if(job||choosing)return;
+    if(destinations.has(type)&&type!==destination)return post('Select the intended destination first.');
     choosing=true;
     try{
       if(type==='live')return await livePhrase(view);
@@ -683,7 +710,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   }
   function home(captureEditor=true){
     if(!trusted())throw new Error('Choose a trusted local project first.');
-    if(panel&&owner?.id!==project()?.id)panel.dispose();
+    if(panel&&(owner?.id!==project()?.id||owner.path!==project()?.path))panel.dispose();
     const candidate=captureEditor?captureTarget(ui.activeTextEditor,vscode.workspace,project()):undefined;
     if(panel){
       if(candidate&&(!target||destination!=='editor'||!validTarget(target,vscode.workspace,owner))&&!job&&!choosing)target=candidate;
@@ -720,7 +747,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     });
   }
   context.subscriptions.push(projects.onChange(()=>{
-    if(panel&&owner?.id!==project()?.id){
+    if(panel&&(owner?.id!==project()?.id||owner.path!==project()?.path)){
       local.reset();disable();cancel('Project changed. Return to this project or reopen Voice.');
     }
   }),ui.onDidChangeWindowState(w=>{

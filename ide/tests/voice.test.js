@@ -95,7 +95,9 @@ test('synthetic audio completes locally and cannot submit a draft before user re
   recognition.line('TEXT '+Buffer.from('hello there').toString('base64'));recognition.close();
   assert.equal(h.last().value,'Existing hello there');
   assert.equal(h.drafts.length,0);
-  await h.send('draft');assert.deepEqual(h.drafts,[['Existing hello there','project-1']]);
+  await h.send('draft');assert.equal(h.drafts.length,0);
+  await destination(h,'draft');await h.send('draft');
+  assert.deepEqual(h.drafts,[['Existing hello there','project-1']]);
   await h.send('retry');assert.equal(h.children[2].kind,'transcribe');await h.send('cancel');
   await h.send('clear');assert(!h.last().hasAudio);assert.equal(h.last().value,'');
 });
@@ -123,6 +125,8 @@ test('alert speech checks the frozen alert and respects quiet hours, mute and in
 test('cancelled command review does not open anything, approved navigation never sends text',async t=>{
   const h=fakeHost();t.after(h.end);
   await h.send('edit',{text:'open notes'});
+  h.results.consent='Open';await h.send('assistant');assert.deepEqual(h.calls,[]);
+  await destination(h,'assistant');h.results.consent=undefined;
   await h.send('assistant');assert.deepEqual(h.calls,[]);
   h.results.consent='Open';await h.send('assistant');
   assert.deepEqual(h.calls,['ucli.notes']);assert.deepEqual(h.drafts,[]);
@@ -290,9 +294,15 @@ test('Voice page exposes each reviewed output, restores an exact original and pr
   for(const value of ['review','editor','draft','assistant','question','conversation']){
     assert(html.includes('value="'+value+'"'));
     render({destination:value});
+    assert.equal(q('#rebind').hidden,value!=='question');
+    if(value==='question'){
+      q('#rebind').onclick();assert.equal(messages.at(-1).destination,'question');
+      assert.equal(messages.at(-1).type,'destination');
+    }
     q('#use').onclick();assert.equal(messages.at(-1).type,value==='review'?'keep':value);
   }
-  render({stage:'pending'});assert(!q('#stop').disabled);assert(!q('#cancel').disabled);
+  render({stage:'pending',destination:'question'});assert(q('#destination').disabled&&q('#rebind').disabled);
+  assert(!q('#stop').disabled);assert(!q('#cancel').disabled);
   render({busy:true,stage:'model'});assert(q('#use').disabled);assert(!q('#stop').disabled);
   q('#stop').onclick();assert.equal(messages.at(-1).type,'stop');
 });
@@ -438,4 +448,71 @@ test('live phrase needs explicit consent, holds interim captions apart and never
   h.children[1].line('TEXT '+Buffer.from('stale').toString('base64'));
   h.children[1].close();
   assert(!h.messages.some(m=>m.value?.includes('stale')));
+});
+
+test('question review rejects stale transcripts, cancellation, long saves and a stopped teammate',async t=>{
+  const e={id:'q',projectId:'project-1',paneId:'p',turnId:'turn',sessionId:'s',source:'Claude Code',
+    title:'Confirm?',state:'waiting',unread:true,at:100,native:{kind:'memberQuestion',member:'builder',agentId:'alpha'}};
+  const saved=[],commands=[];
+  const h=fakeHost({events:[e],saveReply:request=>saved.push(request),
+    setup:editor=>{editor.commands.executeCommand=(...args)=>commands.push(args);}});
+  t.after(h.end);h.results.choice=items=>items[0];
+  await destination(h,'question');await h.send('edit',{text:'Reply'});
+  h.results.review=async()=>{await h.send('edit',{text:'Updated reply'});return 'Save private reply';};
+  await h.send('question');assert.match(h.last().detail,/updated transcript/);
+  h.results.review=async()=>{await h.send('cancel');return 'Save private reply';};
+  await h.send('question');assert.match(h.last().detail,/updated transcript/);
+  await h.send('edit',{text:'x'.repeat(501)});
+  h.results.review=(title,{detail},...buttons)=>{
+    assert.match(detail,/500 characters/);assert(!buttons.includes('Save private reply'));return 'Save private reply';
+  };
+  await h.send('question');assert.deepEqual(saved,[]);
+  await h.send('edit',{text:'Updated reply'});
+  h.results.review=()=> 'Open prompt';
+  await h.send('question');assert.deepEqual(commands,[['ucli.nativeReview',e.id]]);
+  h.results.review=()=>{
+    h.events.unshift({...e,id:'stop',state:'log',native:{...e.native,kind:'memberStop'}});return 'Save private reply';
+  };
+  await h.send('question');assert.match(h.last().detail,/expired/);
+  assert.deepEqual(saved,[]);assert.equal(h.calls.length+h.children.length+h.drafts.length,0);
+});
+
+test('switching away from a bound draft rejects late draft messages and recaptures on reselection',async t=>{
+  let id='conversation-a';
+  const h=fakeHost({snapshot:()=>({projectId:'project-1',conversation:{id,title:id},draft:''})});
+  t.after(h.end);await destination(h,'draft');await h.send('edit',{text:'Draft'});
+  await destination(h,'assistant');await h.send('draft');assert.deepEqual(h.drafts,[]);
+  id='conversation-b';await destination(h,'draft');assert.equal(h.last().targetLabel,id);
+  await h.send('draft');assert.deepEqual(h.drafts,[['Draft','project-1']]);
+});
+
+test('reselecting a question keeps the transcript and cancellation retains the original target',async t=>{
+  const a={id:'a',projectId:'project-1',paneId:'p1',turnId:'turn',sessionId:'s',source:'Agent',
+    title:'First question',state:'waiting',unread:true,at:100};
+  const b={...a,id:'b',paneId:'p2',title:'Second question'};
+  const h=fakeHost({events:[a,b]});t.after(h.end);
+  h.results.choice=items=>items[0];
+  await destination(h,'question');await h.send('edit',{text:'My reply'});
+  h.results.choice=async items=>{await h.send('cancel');return items[1];};
+  await destination(h,'question');assert.equal(h.last().targetLabel,a.title);
+  h.results.choice=items=>items[1];
+  await destination(h,'question');assert.equal(h.last().targetLabel,b.title);
+  let reviewed;
+  h.results.review=(title,{detail})=>{reviewed=detail;return 'Open prompt';};
+  await h.send('question');assert.match(reviewed,/Second question[\s\S]*My reply/);
+  assert.deepEqual(h.calls,['b']);assert.deepEqual(h.drafts,[]);
+});
+
+test('pending gestures cannot redirect a take and Stop cancels a pending review',async t=>{
+  const clock=gestureClock(),{h,applied}=codeFixture(t,{gestureClock:clock});
+  await h.send('gesture',{event:'down'});await destination(h,'assistant');assert.equal(h.last().destination,'review');
+  h.voice.stop();clock.to(400);assert.equal(h.children.length,0);
+  await destination(h,'assistant');await h.send('edit',{text:'open notes'});
+  h.results.review=()=>{h.voice.stop();return 'Open';};
+  await h.send('assistant');assert.deepEqual(h.calls,[]);
+  await destination(h,'editor');
+  h.results.review=()=>{h.voice.stop();return 'Insert';};
+  await h.send('editor');assert.equal(applied.length,0);
+  h.results.review=()=> 'Insert';
+  await h.send('editor');assert.equal(applied.length,1);
 });

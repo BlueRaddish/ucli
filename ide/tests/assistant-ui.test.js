@@ -403,3 +403,62 @@ test('saved briefing review binds to the original project and survives interrupt
   assert.equal(reopened.data().jobs[0].history[0].text,run.text);
   assert.equal(requests.length,1);
 });
+
+test('Voice saves a reviewed reply for the chosen teammate and keeps it private across restart',async t=>{
+  const {fakeHost,destination}=require('./voice-fixture');
+  const disk=new Map(),app=await fixture(t,disk);app.editor.workspace.isTrusted=true;
+  const a={...question,title:'Review changes',source:'Claude Code',
+    native:{kind:'memberQuestion',team:'demo',member:'reader',agentId:'alpha'}};
+  const b={...a,id:'teammate',native:{...a.native,member:'builder',agentId:'beta'}};
+  await app.activity.record(a);await app.activity.record(b);
+  const h=fakeHost({project:first,activity:app.activity,saveReply:app.assistant.saveVoiceReply});
+  t.after(h.end);
+  h.results.choice=options=>{
+    assert.equal(options.length,2);
+    return options.find(o=>o.description.includes('reader'));
+  };
+  await destination(h,'question');
+  assert.match(h.last().targetLabel,/reader.*alpha/);
+  await h.send('edit',{text:'Keep the earlier change.'});
+  h.results.review=(title,{detail},...buttons)=>{
+    assert.match(detail,/reader.*alpha[\s\S]*Session s1[\s\S]*Turn t1[\s\S]*Keep the earlier change/);
+    assert(buttons.includes('Save private reply'));return 'Save private reply';
+  };
+  await h.send('question');assert.match(h.last().detail,/Private reply saved/);
+  assert.equal(app.activity.unread(first.id),2);
+  await h.send('question');assert.match(h.last().detail,/already saved/);
+  assert.equal(app.data().items.length,1);
+  const note=app.data().items[0];
+  assert.equal(note.source.id,a.id);assert.equal(note.source.actor,'demo · reader · alpha');
+  assert.equal(note.text,'Keep the earlier change.');
+  assert.doesNotMatch(briefing(first,app.data(),app.activity.list(),Date.now()).text,/earlier change/);
+  assert.equal(h.calls.length+h.children.length+h.drafts.length,0);
+  app.close();
+  const reopened=await fixture(t,disk);
+  await reopened.run('notes',note.text,o=>{
+    assert(!o.items.some(i=>/linked checklist|Agent draft/.test(i.label)));
+    return 'Review private reply';
+  });
+  assert.match(reopened.shown.at(-1),/reader.*alpha[\s\S]*Turn t1[\s\S]*earlier change/);
+  await reopened.run('notes',note.text,'Open original source');
+  assert.deepEqual(reopened.commands,[['ucli.nativeReview',a.id]]);
+});
+
+test('private reply commit rechecks trust, owner, cancellation, current turn and unread state',async t=>{
+  const {binding}=require('../extension/assistant-store');
+  const app=await fixture(t);
+  await app.activity.record(question);
+  const ref=binding(app.activity.list()[0]);
+  const save=async(verify=()=>{})=>app.assistant.saveVoiceReply({ref,text:'Private answer',verify});
+  await assert.rejects(save(),/trusted project/);
+  app.editor.workspace.isTrusted=true;
+  await app.projects.select(second.id);
+  await assert.rejects(save(),/trusted project/);
+  await app.projects.select(first.id);
+  await assert.rejects(save(()=>{throw new Error('Stopped');}),/Stopped/);
+  await app.activity.record(later);
+  await assert.rejects(save(),/question changed/);
+  await app.activity.markRead(later.id);
+  await assert.rejects(app.assistant.saveVoiceReply({ref:binding(app.activity.list()[0]),text:'Answer',verify(){}}),/was read/);
+  assert.equal(app.data()?.items.length||0,0);
+});

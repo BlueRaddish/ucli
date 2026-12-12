@@ -1,6 +1,7 @@
 'use strict';
 
 const path=require('node:path');
+const {current:nativeCurrent}=require('./workNative');
 
 function captureTarget(editor,workspace,owner){
   const doc=editor?.document,range=editor?.selection;
@@ -39,8 +40,12 @@ function cleanup(text){
 }
 
 function questionCurrent(events,ref,sameEvent){
-  const latest=events.find(e=>e.projectId===ref.projectId&&e.paneId===ref.paneId&&e.state!=='log');
-  return latest?.state==='waiting'&&latest.unread&&sameEvent(latest,ref);
+  if(!ref?.paneId)return false;
+  const event=events.find(e=>e.id===ref.id&&sameEvent(e,ref));
+  if(event?.state!=='waiting'||!event.unread)return false;
+  // Separate team members can have questions open in the same Claude pane.
+  if(event.source==='Claude Code')return nativeCurrent(events,event);
+  return events.find(e=>e.projectId===ref.projectId&&e.paneId===ref.paneId&&e.state!=='log')===event;
 }
 
 module.exports={captureTarget,validTarget,searchTakes,cleanup,questionCurrent};

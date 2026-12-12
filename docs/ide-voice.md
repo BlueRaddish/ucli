@@ -76,9 +76,21 @@ or change projects to end monitoring. It is off at startup.
   Selecting this destination freezes the conversation and current draft.
   If either changes, switch destinations and choose **Agent draft** again.
 * **Agent question** binds the transcript to one current unread question.
-  **Review at prompt** shows its source, session and turn. Opening the native
-  prompt marks the alert read. The transcript stays in Voice. A newer turn
-  in that pane prevents navigation. Reply manually in the native client.
+  Search by team member, pane, session or turn. **Change question** keeps
+  the transcript while you select another target. Cancel to keep the first
+  target. A new request from the same actor or a stopped member makes the
+  original target stale. Other teammates may have pending questions in
+  the same pane.
+* Choose **Review reply** to check the project, actor, turn and text.
+  **Save private reply** keeps up to 500 characters as a plain text note
+  linked to that question. The question stays unread. Open **Assistant →
+  Notes → Review private reply** to find the answer after closing Voice.
+  Private replies stay out of draft actions, briefing sources and **Add
+  note**. The editable transcript stays in Voice until cleared or closed.
+* **Open prompt** takes you to the source. Claude Code opens the native
+  request inspector, where you can check the exact request before showing
+  a live terminal. Opening the original prompt marks it read. Enter any
+  reply manually in the native client. Voice cannot approve permissions.
 * **Review command** recognizes only “what needs me”, “open notes”, “open
   reminders”, “show schedules”, “open inbox” and “open agent”. Confirm before
   opening a view. The command does not type replies or approve permissions.

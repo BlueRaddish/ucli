@@ -35,6 +35,12 @@ exact observation. Another teammate's question does not redirect a reply.
 A later turn, a newer request from the same actor, or a member stopping can
 make the earlier request historical. It stays available for inspection.
 
+To prepare a reply from dictation, choose **Agent question** in [Voice](ide-voice.md),
+select one current question, then use **Review reply → Save private reply**.
+You can save up to 500 characters locally. The question stays unread and the
+transcript remains editable in Voice. Repeating the same save for the same
+question leaves one copy. To correct it, choose the note and **Edit**.
+
 ## Choose delivery channels
 
 Choose **Dismiss alert** to mark one item read. **Snooze** hides an alert

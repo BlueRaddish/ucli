@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const {windowsDelivery}=require('./assistant-notify');
 const {current:nativeCurrent}=require('./workNative');
+const {questionCurrent}=require('./voice-review');
 const {windowsRequest,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
 const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
@@ -131,6 +132,22 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const e=activity.list().find(item=>sameEvent(item,ref));
     if(!e)throw new Error('This alert expired. No other session was selected.');
     return e;
+  }
+  async function saveVoiceReply({ref,text,verify}) {
+    if(typeof text!=='string'||validTitle(text))throw new Error('Keep a private reply to 1–500 characters.');
+    await store.update(state=>{
+      verify();
+      const owner=getProject(ref.projectId);
+      if(!vscode.workspace.isTrusted||project()?.id!==owner.id||project()?.path!==owner.path)
+        throw new Error('Reopen Voice in the original trusted project.');
+      const event=alertFor(ref);
+      if(!questionCurrent(activity.list(),ref,sameEvent))
+        throw new Error('The question changed or was read. Review the current question.');
+      if(state.items.some(i=>i.kind==='note'&&i.text===text.trim()&&sameEvent(event,i.source)))
+        throw new Error('This private reply is already saved in Notes.');
+      state.items.unshift({kind:'note',id:randomUUID(),projectId:owner.id,text:text.trim(),
+        updated:Date.now(),due:null,source:binding(event),done:false});
+    });
   }
   async function snoozeTime() {
     const choice=await choose('Snooze until',[15,60,240,1440].map(n=>({
@@ -878,6 +895,6 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       'Search work or choose an action · Local to this editor workspace');
     if(choice)await choice.action();
   }
-  return {home,reminders,quiet,notes,schedules,status:summary,visible};
+  return {home,reminders,quiet,notes,schedules,status:summary,visible,saveVoiceReply};
 }
 module.exports={createAssistant};

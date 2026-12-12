@@ -36,6 +36,7 @@ module.exports=(nonce,source,asset)=>`<!doctype html>
       <option value="question" hidden>Agent question</option>
       <option value="conversation">Spoken conversation</option>
     </select>
+    <button id="rebind" class="quiet" aria-describedby="target" hidden>Change question…</button>
     <button id="keys" class="quiet" aria-pressed="false">Ctrl + Win off</button>
   </div>
   <p id="target" hidden></p>

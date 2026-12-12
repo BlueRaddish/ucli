@@ -8,7 +8,7 @@ const Module=require('node:module');
 function fakeHost(config={}){
   const state=new Map(),calls=[],messages=[],children=[],drafts=[];
   const results={consent:undefined,choice:undefined};
-  let owner={name:'Demo',id:'project-1',path:'C:/test'},current=owner;
+  let owner=config.project||{name:'Demo',id:'project-1',path:'C:/test'},current=owner;
   const hooks={};
   const bind=name=>fn=>{hooks[name]=fn;return {dispose(){}};};
   const panel={visible:true,viewColumn:1,reveal(){this.visible=true;},dispose(){hooks.closed();},
@@ -39,8 +39,8 @@ function fakeHost(config={}){
   const events=config.events||[{id:'alert1',projectId:'project-1',title:'Ready',source:'Test',unread:true,at:100}];
   const voice=createVoice(context,{project:()=>current,projects:{onChange:bind('project')},
     gestureClock:config.gestureClock,appendDraft:async (...args)=>drafts.push(args),models:config.models||{status:()=>({enabled:false})},
-    openAlert:async id=>calls.push(id),snapshot:config.snapshot,
-    activity:{list:()=>events.map(e=>({...e}))},launch(kind){
+    openAlert:async id=>calls.push(id),snapshot:config.snapshot,saveReply:config.saveReply,
+    activity:config.activity||{list:()=>events.map(e=>({...e}))},launch(kind){
       const child=new EventEmitter();
       Object.assign(child,{kind,stdin:new PassThrough(),stdout:new PassThrough(),
         kill(){child.killed=true;},line(text){child.stdout.write(text+'\n');},

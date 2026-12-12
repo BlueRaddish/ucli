@@ -4,7 +4,7 @@ const editor=q('#voice .editor textarea'),status=q('[role=status]'),proposal=q('
 let state={},previous,started,clock,space=false,until=0;
 const send=(type,extra={})=>api.postMessage({type,...extra});
 const options={review:['Save take','keep'],draft:['Append to Agent','draft'],assistant:['Review command…','assistant'],
-  editor:['Review insertion…','editor'],question:['Review at prompt…','question'],conversation:['Review turn…','conversation']};
+  editor:['Review insertion…','editor'],question:['Review reply…','question'],conversation:['Review turn…','conversation']};
 
 function controls(){
   const has=!!editor.value.trim(),busy=!!state.busy;
@@ -17,6 +17,8 @@ function controls(){
   q('#caption').textContent=state.caption||'';
   editor.readOnly=!!state.live;
   q('#commands').hidden=active!=='assistant';
+  q('#rebind').hidden=active!=='question';
+  q('#rebind').disabled=busy||state.stage==='pending';
   q('#target').hidden=!state.targetLabel;
   q('#target').textContent=state.targetLabel||'';
   q('#exchange').hidden=!state.exchange;
@@ -32,6 +34,7 @@ function controls(){
   q('#alert').disabled=busy||state.muted;
   q('#stop').disabled=q('#cancel').disabled=!busy&&state.stage!=='pending';
   for(const id of ['mic','input','import','destination','clear','vocabulary','accept','next','context'])q('#'+id).disabled=busy;
+  q('#destination').disabled||=state.stage==='pending';
   q('#recent').disabled=busy||!state.history;
   q('#retry').disabled=busy||!state.hasAudio;
   q('#keys').disabled=busy&&!state.hotkeys;
@@ -41,6 +44,7 @@ editor.addEventListener('input',edit);
 for(const id of ['live','mic','stop','cancel','read','alert','reply','keep','recent','input','import','retry','vocabulary','keys','mute','clear','promptify','context','next'])
   q('#'+id).onclick=()=>send(id);
 q('#use').onclick=()=>send(options[state.destination||'review'][1]);
+q('#rebind').onclick=()=>send('destination',{destination:'question'});
 q('#destination').onchange=event=>send('destination',{destination:event.target.value});
 
 function clearProposal(){
