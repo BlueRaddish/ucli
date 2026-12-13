@@ -11,20 +11,163 @@ function storeDraft(text){
 }
 function draftResult(message){
   if(message.revision!==pendingDraft?.revision||pendingDraft?.key!==taskKey)return;
-  pendingDraft=undefined;
+  if(message.saved)pendingDraft=undefined;
   document.getElementById('status').textContent=message.saved?'Saved locally':'Draft not saved';
 }
 function post(message){vscode.postMessage({...message,projectId:state?.projectId});}
 function el(tag,className,text){const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=text;return n;}
 function action(label,type,className='quiet'){const b=el('button',className,label);b.type='button';b.addEventListener('click',()=>post({type}));return b;}
+// Fences are the only markup. Scan whole lines so a delimiter in a string
+// cannot end a block. Keep line endings and the unfinished streaming tail.
+function replyParts(text){
+  const parts=[];
+  let start=0,at=0,marker='',language='';
+  while(at<text.length){
+    const end=text.indexOf('\n',at),after=end<0?text.length:end+1;
+    const line=text.slice(at,end<0?after:end).replace(/\r$/,'');
+    const match=/^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if(match){
+      const fence=match[1],info=line.slice(match[0].length).trim();
+      if(marker){
+        if(!info&&fence[0]===marker[0]&&fence.length>=marker.length){
+          parts.push({text:text.slice(start,at),language,closed:true});
+          start=after;marker='';
+        }
+      }else if(fence[0]!=='`'||!info.includes('`')){
+        // Bound DOM work for answers containing thousands of tiny fences.
+        if(parts.length>=128)break;
+        if(at>start)parts.push({text:text.slice(start,at)});
+        const name=info.split(/\s/,1)[0];
+        language=/^[a-z0-9+#._-]{1,32}$/i.test(name)?name:'Code';
+        marker=fence;start=after;
+      }
+    }
+    at=after;
+  }
+  if(marker)parts.push({text:text.slice(start),language,closed:false});
+  else if(start<text.length)parts.push({text:text.slice(start)});
+  return parts;
+}
+
+// Keep existing text nodes and selection boundaries while appending deltas.
+// A closing fence may have arrived one character at a time.
+function updateText(node,value){
+  const current=node.firstChild;
+  if(!current){if(value)node.textContent=value;return;}
+  const before=current.data;
+  if(before===value)return;
+  if(value.startsWith(before))current.appendData(value.slice(before.length));
+  else{
+    let common=0;
+    while(common<before.length&&before[common]===value[common])common++;
+    current.replaceData(common,before.length-common,value.slice(common));
+  }
+}
+function copyControl(label,read,description=label){
+  const group=el('span','copy-control'),button=el('button','quiet',label),result=el('span','copy-result');
+  button.type='button';button.setAttribute('aria-label',description);
+  result.setAttribute('role','status');
+  let copying=false,timer;
+  button.addEventListener('click',async event=>{
+    if(!event.isTrusted||!group.isConnected||copying)return;
+    const text=read();
+    if(!text)return;
+    copying=true;clearTimeout(timer);
+    result.textContent='';
+    try{
+      await navigator.clipboard.writeText(text);
+      button.textContent='Copied';
+      result.classList.add('spoken');
+      result.textContent='Copied to clipboard.';
+    }catch{
+      button.textContent=label;
+      result.classList.remove('spoken');
+      result.textContent='Copy unavailable. Select text and use Ctrl+C.';
+    }finally{
+      copying=false;
+      timer=setTimeout(()=>{button.textContent=label;result.textContent='';},4000);
+    }
+  });
+  group.append(button,result);
+  return group;
+}
+function updateProse(container,text,copy=false){
+  if(container.source===text)return;
+  container.source=text;
+  const parts=replyParts(text);
+  let codeNumber=0;
+  parts.forEach((part,i)=>{
+    const code=part.language!==undefined;
+    if(code)codeNumber++;
+    let block=container.children[i];
+    if(!block||code!==block.classList.contains('codeblock')){
+      const next=el('div',code?'codeblock':'paragraph');
+      if(code){
+        const head=el('div','codehead'),pre=el('pre'),body=el('code');
+        pre.tabIndex=0;pre.append(body);head.append(el('span','language'));
+        if(copy)head.append(copyControl('Copy code',()=>body.textContent,'Copy code block '+codeNumber));
+        next.append(head,pre);
+      }
+      if(block)block.replaceWith(next);else container.append(next);
+      block=next;
+    }
+    if(!code){updateText(block,part.text);return;}
+    updateText(block.querySelector('.language'),part.language+(part.closed?'':' · Incomplete block'));
+    updateText(block.querySelector('code'),part.text);
+    if(copy)block.querySelector('button').disabled=!part.text;
+  });
+  while(container.children.length>parts.length)container.lastChild.remove();
+}
 function prose(text){
   const container=el('div','prose');
-  const chunks=(text||'').split(/```([^\n]*)\n([\s\S]*?)```/g);
-  for(let i=0;i<chunks.length;i++){
-    if(i%3===1){const block=el('div','codeblock'),head=el('div','codehead',chunks[i]||'Code');block.append(head,el('pre','',chunks[++i]));container.append(block);}
-    else if(chunks[i])container.append(el('div','paragraph',chunks[i]));
-  }
+  updateProse(container,text);
   return container;
+}
+
+function replyStatus(run){
+  switch(run.state){
+    case 'preparing':return 'Preparing request…';
+    case 'dispatching':return 'Sending request…';
+    case 'accepted':return 'Waiting for a reply…';
+    case 'running':return run.answer?'Streaming · Copy captures the text so far.':'Waiting for text…';
+    case 'stop requested':return 'Stop requested. Cancellation is unconfirmed.';
+    case 'finished':return run.answer||run.note?'':'No text returned.';
+    case 'not sent':return 'Request not sent.';
+    default:return (run.answer?'Partial reply. ':'')+'Review this attempt before sending again.';
+  }
+}
+function createReply(run){
+  const block=el('article','message model-reply'),request=el('details','model-request');
+  request.dataset.id=run.id;
+  request.append(el('summary','','Request · '+run.prompt.slice(0,72)),prose(run.prompt));
+  const meta=el('div','reply-meta'),status=el('div','reply-status');
+  const answer=el('div','prose answer'),copy=copyControl('Copy answer',()=>answer.source,'Copy answer from '+run.model);
+  status.setAttribute('role','status');
+  meta.append(el('span','role',run.model),el('span','state'),eventAction('Review','attempt',run.id),copy);
+  const activity=el('details','reply-activity');
+  activity.append(el('summary'),el('ol'));
+  block.append(request,meta,status,activity,answer);
+  return block;
+}
+function updateReply(block,run){
+  const activity=block.querySelector('.reply-activity'),events=run.events||[];
+  const status=block.querySelector('.reply-status');
+  const issue=['unknown','failed','interrupted','not sent'].includes(run.state);
+  status.classList.toggle('issue',issue);
+  updateText(block.querySelector('.state'),run.state);
+  updateText(status,[replyStatus(run),run.note].filter(Boolean).join(' '));
+  activity.hidden=!events.length;
+  if(events.length){
+    updateText(activity.querySelector('summary'),'Activity ('+events.length+') · '+events.at(-1));
+    const list=activity.querySelector('ol');
+    events.forEach((text,i)=>{
+      if(!list.children[i])list.append(el('li'));
+      updateText(list.children[i],text);
+    });
+    while(list.children.length>events.length)list.lastChild.remove();
+  }
+  block.querySelector('.reply-meta .copy-control').hidden=!run.answer;
+  updateProse(block.querySelector('.answer'),run.answer,true);
 }
 function send(){if(!state||saving)return;const input=document.getElementById('prompt').value;if(input.trim()){saving=true;document.getElementById('send').disabled=true;post({type:'send',input});}}
 function buildChat(){
@@ -53,12 +196,65 @@ function buildChat(){
   const context=el('div','context-note','No model connected · Enter saves locally.');context.id='route-info';
   footer.append(notice,composer,bottom,context);app.append(header,thread,footer);
 }
+// Follow the live edge only while the reader is there. Preserve the visible
+// paragraph when older attempts roll out or the current status changes height.
+function keepReading(thread,changed){
+  const selection=window.getSelection(),previous=thread.scrollTop;
+  const reading=thread.contains(document.activeElement)||
+    (!selection?.isCollapsed&&thread.contains(selection?.anchorNode));
+  if(changed||(!reading&&previous+thread.clientHeight>=thread.scrollHeight-2))
+    return ()=>{thread.scrollTop=thread.scrollHeight;};
+  const top=thread.getBoundingClientRect().top;
+  const visible=node=>node.getBoundingClientRect().bottom>top;
+  const row=Array.from(thread.children).find(visible);
+  const anchor=row&&([...row.querySelectorAll('summary,.reply-meta,.reply-status,li,.paragraph,.codeblock')].find(visible)||row);
+  const offset=anchor?.getBoundingClientRect().top;
+  return ()=>{
+    if(anchor?.isConnected)thread.scrollTop+=anchor.getBoundingClientRect().top-offset;
+    else thread.scrollTop=previous;
+  };
+}
+function renderThread(thread,next,prompt,changed){
+  if(changed)thread.replaceChildren();
+  if(!next.messages.length&&!next.attempts?.length){
+    const empty=el('div','empty');empty.append(el('div','eyebrow','UCLI AGENT'),el('h1','','What are we building?'),el('p','','Start a draft or add code from your editor. Choose a model when you’re ready to send.'));
+    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();storeDraft(text);});hints.append(b);}empty.append(hints);thread.replaceChildren(empty);
+    return;
+  }
+  const current=new Map(Array.from(thread.children,node=>[node.dataset.row,node]));
+  const rows=[];
+  for(const message of next.messages){
+    const key='prompt-'+message.id;
+    let user=current.get(key);
+    if(!user){
+      user=el('article','message user');user.dataset.row=key;
+      const meta=el('div','reply-meta');meta.append(el('span','role','You'),el('span','state','Saved prompt'));
+      user.append(meta,prose(message.text));
+    }
+    current.delete(key);rows.push(user);
+  }
+  for(const run of next.attempts||[]){
+    const key='reply-'+run.id;
+    const block=current.get(key)||createReply(run);
+    block.dataset.row=key;
+    updateReply(block,run);
+    current.delete(key);rows.push(block);
+  }
+  for(const stale of current.values())stale.remove();
+  rows.forEach((row,index)=>{
+    if(thread.children[index]!==row)thread.insertBefore(row,thread.children[index]||null);
+  });
+}
 function render(next){
+  const thread=document.getElementById('thread');
+  const draftChanged=saving||next.draft!==state?.draft;
   state=next;document.querySelector('.workspace').textContent=next.workspace;
   saving=false;document.getElementById('send').disabled=false;
   const prompt=document.getElementById('prompt'),newKey=next.projectId+' / '+(next.conversation?.id||'new');
-  if(taskKey!==newKey)pendingDraft=undefined;
-  if(!pendingDraft&&prompt.value!==next.draft)prompt.value=next.draft;
+  const changed=taskKey!==newKey,restore=keepReading(thread,changed);
+  if(changed)pendingDraft=undefined;
+  // An older stream snapshot can arrive after a draft acknowledgement.
+  if(!pendingDraft&&(changed||draftChanged)&&prompt.value!==next.draft)prompt.value=next.draft;
   taskKey=newKey;
   if(!pendingDraft)document.getElementById('status').textContent=next.status;
   document.getElementById('notice').textContent=next.notice||'';
@@ -69,31 +265,12 @@ function render(next){
   request.hidden=!!route.busy||!route.enabled;request.disabled=!route.enabled;
   document.getElementById('stop-model').hidden=!route.busy;
   document.getElementById('route-info').textContent=(route.enabled||route.busy?route.detail:'No model connected')+' · Enter saves locally · Shift+Enter for a new line';
-  const signature=JSON.stringify([newKey,next.messages,next.attempts]);if(signature===rendered)return;rendered=signature;
-  const thread=document.getElementById('thread'),atBottom=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-90,previous=thread.scrollTop;
-  const expanded=new Set([...thread.querySelectorAll('details[open]')].map(n=>n.dataset.id));
-  const focused=document.activeElement?.closest('details')?.dataset.id;
-  thread.replaceChildren();
-  if(!next.messages.length&&!next.attempts?.length){
-    const empty=el('div','empty');empty.append(el('div','eyebrow','UCLI AGENT'),el('h1','','What are we building?'),el('p','','Start a draft or add code from your editor. Choose a model when you’re ready to send.'));
-    const hints=el('div','hints');for(const text of ['Explain the selected code','Plan a focused change','Review an agent result']){const b=el('button','suggestion',text);b.addEventListener('click',()=>{prompt.value=text;prompt.focus();storeDraft(text);});hints.append(b);}empty.append(hints);thread.append(empty);
+  const signature=JSON.stringify([newKey,next.messages,next.attempts]);
+  if(signature!==rendered){
+    renderThread(thread,next,prompt,changed);
+    rendered=signature;
   }
-  for(const message of next.messages){
-    const user=el('article','message user'),meta=el('div','reply-meta');meta.append(el('span','role','You'),el('span','state','Saved prompt'));
-    user.append(meta,prose(message.text));thread.append(user);
-  }
-  for(const run of next.attempts||[]){
-    const block=el('article','message model-reply'),request=el('details','model-request');
-    request.dataset.id=run.id;request.open=expanded.has(run.id);
-    request.append(el('summary','','Request · '+run.prompt.slice(0,72)),prose(run.prompt));
-    const meta=el('div','reply-meta');
-    meta.append(el('span','role',run.model),el('span','state',run.state),eventAction('Review','attempt',run.id));
-    block.append(request,meta);
-    if(run.answer)block.append(prose(run.answer));
-    thread.append(block);
-    if(focused===run.id)request.querySelector('summary').focus({preventScroll:true});
-  }
-  thread.scrollTop=atBottom?thread.scrollHeight:previous;
+  restore();
 }
 function eventAction(label,type,id){
   const b=el('button','quiet',label);

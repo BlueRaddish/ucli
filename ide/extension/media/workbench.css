@@ -64,3 +64,38 @@ body[data-view=chat] nav button{padding:6px 8px;font-size:12px}
 #request[hidden],#stop-model[hidden]{display:none}
 @media(max-width:600px){.empty h1{font-size:23px}.empty{margin-top:12px}.thread{padding-inline:14px}.empty .hints{gap:5px}.bottomline{gap:5px 10px}.context-note{font-size:10px}.bottomline button{padding:3px 0}textarea{min-height:68px;max-height:18vh;padding:12px}}
 @media(max-height:540px){body[data-view=chat] #app{min-height:420px}body[data-view=chat] footer{overflow:auto;max-height:54vh}}
+
+/* Conversation controls stay with their own answer or code sample. */
+.thread{overflow-anchor:none}
+.model-request summary,.reply-activity summary{max-width:100%;overflow-wrap:anywhere;cursor:pointer}
+.model-reply .reply-meta{gap:3px 8px;margin-bottom:5px}
+.model-reply .role{font-size:13px;min-width:0}
+.model-reply .state{font-size:12px;margin-inline-end:auto}
+.model-reply .state::first-letter{ text-transform:uppercase }
+.reply-meta button,.codehead button{
+  padding:4px 7px;min-height:28px;font-size:12px;line-height:1.35;
+  color:var(--vscode-textLink-foreground);border:1px solid transparent
+}
+.reply-meta button:hover,.codehead button:hover{color:var(--vscode-textLink-activeForeground,var(--vscode-textLink-foreground));text-decoration:underline}
+.copy-control:not([hidden]){display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px 7px;max-width:100%}
+.copy-result{font-size:12px;color:var(--vscode-foreground);overflow-wrap:anywhere}
+.copy-result.spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.copy-result:empty,.reply-status:empty{display:none}
+.reply-status,.reply-activity{color:var(--vscode-descriptionForeground);font-size:12px;line-height:1.5;margin-bottom:10px}
+.reply-status.issue{color:var(--vscode-editor-foreground);border-inline-start:3px solid var(--vscode-editorWarning-foreground);padding:3px 10px}
+.reply-activity ol{padding-inline-start:24px;margin-block:6px}
+.reply-activity li{margin-block:4px}
+.thread .codeblock{margin:8px 0 12px}
+.codehead{display:flex;justify-content:space-between;align-items:center;gap:3px 8px;flex-wrap:wrap;padding:4px 7px 4px 12px;min-height:32px;font-size:12px}
+.codehead .language{font-family:var(--vscode-editor-font-family);overflow-wrap:anywhere}
+.thread pre{font-size:13px;line-height:1.55;padding:12px 14px;tab-size:4}
+.thread code{font:inherit}
+.thread summary:focus-visible,.thread pre:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:-2px}
+@media(max-width:480px){
+  .model-reply .reply-meta{gap:2px 5px}
+  .model-reply .role{flex-basis:100%}
+  .model-request{margin-bottom:9px}
+  .thread pre{font-size:12px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .model-reply{margin-bottom:20px}
+  .reply-meta button,.codehead button{padding-inline:5px}
+}
