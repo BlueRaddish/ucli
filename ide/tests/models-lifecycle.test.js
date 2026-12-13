@@ -46,12 +46,13 @@ async function waitFor(predicate) {
 }
 function editor(data=new Map(),personal=new Map()) {
   const p={id:'p',name:'Synthetic',path:fixture};
-  const choices=[],inputs=[],warnings=[],errors=[],snapshots=[],output=[];
+  const choices=[],inputs=[],warnings=[],errors=[],snapshots=[],output=[],show=[],renders=[],storage={};
   const workspaceState={get:(k,d)=>structuredClone(data.get(k)??d),update:async(k,v)=>{
+    await storage.beforeWrite?.(k,v);
     data.set(k,structuredClone(v));
     if (k===key) snapshots.push(structuredClone(v[0]));
   }};
-  ui.createOutputChannel=()=>({show(){},clear(){},append:s=>output.push(s),appendLine:s=>output.push(s)});
+  ui.createOutputChannel=()=>({show:preserve=>show.push(preserve),clear(){},append:s=>output.push(s),appendLine:s=>output.push(s)});
   ui.showErrorMessage=async msg=>errors.push(msg);
   ui.showInformationMessage=async()=>undefined;
   ui.showWarningMessage=async (msg,options,button)=>{warnings.push({msg,options,button});return button;};
@@ -67,7 +68,7 @@ function editor(data=new Map(),personal=new Map()) {
   const globalState={get:k=>structuredClone(personal.get(k)),
     update:async(k,v)=>v===undefined?personal.delete(k):personal.set(k,structuredClone(v))};
   const models=createModels({workspaceState,globalState,subscriptions:[],globalStorageUri:{fsPath:fixture}},
-    {project:()=>p,refresh(){}});
+    {project:()=>p,refresh(){},refreshStream(){renders.push(models.messages('conversation').at(-1));}});
   const result=()=>data.get(key)?.[0];
   async function done(state='finished') {
     await waitFor(()=>!models.status().busy);
@@ -75,7 +76,7 @@ function editor(data=new Map(),personal=new Map()) {
     assert.equal(result()?.state,state,result()?.note);
     return result();
   }
-  return {models,p,choices,inputs,warnings,snapshots,data,output,result,done,personal};
+  return {models,p,choices,inputs,warnings,snapshots,data,output,result,done,personal,show,renders,storage};
 }
 
 async function service(t) {
@@ -469,7 +470,8 @@ function nativeClient(t,provider) {
       });
     } else {
       child.stdin.on('data',chunk=>{
-        const {id,method,params}=JSON.parse(chunk);
+        const {id,method,params,error}=JSON.parse(chunk);
+        if (!method && error) {state.denied={id,error};return;}
         if (!id) return;
         state.calls.push({method,params});
         const threadId='thread-fixture';
@@ -488,6 +490,7 @@ function nativeClient(t,provider) {
         };
         if (method==='turn/start') {
           state.turns.push(params);
+          state.emitTurn=(method,params={},id)=>emit({id,method,params:{threadId,turnId,...params}});
           if(!state.silent)emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:'first'}});
         }
         emit({id,result:responses[method]});
@@ -1015,6 +1018,135 @@ test('start fresh reviews only the selected prompt and never silently replays fo
   assert.equal(fresh.parentId,undefined);
   assert.equal(view.warnings.at(-1).button,'Send again');
   assert.deepEqual(local.chat[2].messages,[{role:'user',content:'second'}]);
+});
+
+test('only scoped Codex notifications add safe, live activity and the output panel opens on demand',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  client.silent=true;
+  client.hang=true;
+  await selectNative(view,'codex');
+  await view.models.send(request('observe progress'));
+  const latest=()=>view.models.messages('conversation').at(-1);
+  await waitFor(()=>view.result()?.state==='accepted');
+  assert.match(latest().note,/Waiting for the first text/);
+  assert.deepEqual(view.show,[]);
+  const item={type:'commandExecution',command:'PRIVATE-ARG',cwd:'PRIVATE-PATH',aggregatedOutput:'PRIVATE-LOG'};
+  client.emitTurn('item/started',{threadId:'different-thread',item});
+  client.emitTurn('item/started',{turnId:'another-turn',item});
+  client.emitTurn('item/started',{turn:{id:'conflicting-turn'},item});
+  client.emitTurn('item/started',{turnId:undefined,item});
+  client.emitTurn('item/started',{item:{type:'PRIVATE-KIND'}});
+  client.emitTurn('item/started',{item:{type:'reasoning',text:'PRIVATE-REASONING'}});
+  client.emitTurn('item/commandExecution/requestApproval',{item},77);
+  client.emitTurn('item/started',{item});
+  await waitFor(()=>view.result()?.activity?.length===1);
+  assert.equal(client.denied.id,77);
+  assert.equal(client.denied.error.code,-32601);
+  assert.equal(latest().state,'running');
+  assert.match(latest().events.at(-1),/Codex · Command started/);
+  assert.match(latest().note,/Waiting for text/);
+  assert.deepEqual(view.show,[]);
+  assert.deepEqual(view.models.messages('other'),[]);
+  view.choices.push(r=>r.do==='stream');
+  await view.models.attempt(latest().id);
+  assert.deepEqual(view.show,[true]);
+  client.emitTurn('item/completed',{item});
+  await waitFor(()=>view.renders.at(-1)?.events.at(-1).endsWith('Command ended'));
+  client.emitTurn('item/agentMessage/delta',{delta:'Visible reply'});
+  client.emitTurn('item/started',{item:{type:'mcpToolCall',server:'PRIVATE-HOST',arguments:'PRIVATE-ARGS'}});
+  client.emitTurn('error',{error:{message:'PRIVATE-ERROR'}});
+  client.emitTurn('thread/tokenUsage/updated',{tokenUsage:{last:{inputTokens:'PRIVATE-COUNT',outputTokens:4}}});
+  client.emitTurn('turn/completed',{turn:{id:'turn-1',status:'failed',error:{message:'PRIVATE-ERROR'}}});
+  const done=await view.done('failed');
+  assert.equal(done.answer,'Visible reply');
+  assert.match(latest().note,/Input unknown · output 4 tokens/);
+  assert.deepEqual(latest().events.map(s=>s.slice(s.indexOf(' · ')+3)),[
+    'Preparing','Dispatch recorded','Accepted','Codex · Command started','Codex · Command ended',
+    'First text','Codex · MCP tool started','Codex reported an error','Failed'
+  ]);
+  assert(!JSON.stringify([[...view.data],view.warnings,view.renders,view.output,view.snapshots]).includes('PRIVATE-'));
+  const restored=editor(view.data);
+  assert.deepEqual(restored.models.messages('conversation').at(-1),latest());
+  assert.equal(client.turns.length,1);
+});
+
+test('rapid activity is bounded, durable during a pause and superseded by the final receipt',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  client.hang=true;
+  await selectNative(view,'codex');
+  await view.models.send(request('checkpoint'));
+  await waitFor(()=>view.result()?.answer==='first');
+  for(let i=0;i<50;i++){
+    client.emitTurn('item/started',{item:{type:'webSearch',query:'PRIVATE-SEARCH'}});
+    client.emitTurn('item/completed',{item:{type:'webSearch',result:'PRIVATE-RESULT'}});
+  }
+  // Hold the trailing save while the turn ends. The final write must wait
+  // behind it, even though the provider has already reported completion.
+  let release,checkpoint;
+  const slow=new Promise(resolve=>{release=resolve;});
+  view.storage.beforeWrite=async(k,value)=>{
+    if(k===key&&value[0].state==='running'&&value[0].answer==='first chunk'){
+      checkpoint=new Map([[key,structuredClone(value)]]);
+      await slow;
+    }
+  };
+  try {
+    client.emitTurn('item/agentMessage/delta',{delta:' chunk'});
+    await waitFor(()=>checkpoint);
+    assert.equal(checkpoint.get(key)[0].activity.length,6);
+    assert(!JSON.stringify(checkpoint.get(key)).includes('PRIVATE-'));
+    assert(view.snapshots.length<15);
+    assert(view.renders.length<10);
+    client.emitTurn('turn/completed',{turn:{id:'turn-1',status:'completed'}});
+    await waitFor(()=>view.models.messages('conversation')[0].state==='finished');
+    assert.equal(view.result().state,'running');
+    assert(view.models.status().busy);
+  } finally { release(); }
+  await view.done();
+  const saved=view.models.messages('conversation')[0];
+  assert.equal(saved.events.length,11);
+  assert(saved.events.at(-1).endsWith('Finished'));
+  const recovered=editor(checkpoint).models.messages('conversation')[0];
+  assert.equal(recovered.state,'unknown');
+  assert.equal(recovered.answer,'first chunk');
+  assert(recovered.events.at(-1).endsWith('Web search ended'));
+  assert.deepEqual(editor(view.data).models.messages('conversation'),[saved]);
+});
+
+test('unexpected native errors are replaced before retention, warnings, status or display',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  t.mock.method(fakeFS,'realpath',async()=>{throw new Error('PRIVATE-LOCAL-PATH');});
+  await view.models.send(request('redacted'));
+  const run=await view.done('not sent');
+  assert.equal(run.note,'Request not sent. Check the connection and settings.');
+  assert(!JSON.stringify([[...view.data],view.warnings,view.output,view.models.messages('conversation')]).includes('PRIVATE-'));
+  assert.deepEqual(client.turns,[]);
+});
+
+test('completed local turns show token counts and interrupted partial streams keep timestamps after restart',async t=>{
+  const local=await service(t),view=editor();
+  await selectLocal(view);
+  await view.models.send(request('first'));
+  await view.done();
+  const first=view.models.messages('conversation')[0];
+  assert.match(first.note,/Input 12 · output 3 tokens · stop/);
+  assert(first.events[0].endsWith('Preparing')&&first.events.at(-1).endsWith('Finished'));
+  local.mode='hang';
+  await view.models.send(request('next'));
+  await waitFor(()=>view.result()?.answer==='partial');
+  const partial=view.models.messages('conversation').at(-1);
+  assert.match(partial.note,/Receiving/);
+  assert(partial.events.at(-1).endsWith('First text'));
+  await view.models.stop();
+  await view.done('unknown');
+  const current=view.models.messages('conversation');
+  assert.deepEqual(view.show,[]);
+  assert(current.at(-1).events.at(-2).endsWith('Stop requested'));
+  assert(current.at(-1).events.at(-1).endsWith('Outcome uncertain'));
+  assert.match(current.at(-1).note,/unconfirmed/);
+  assert.deepEqual(editor(view.data).models.messages('conversation'),current);
+  assert.equal(local.chat.length,2);
 });
 
 test('no-output accepted turn stays stoppable and loss of its listener is never a confirmed interruption',async t=>{

@@ -48,7 +48,8 @@ test('opening, status, dismissing picker or connections, and cancelling send nev
 test('startup preserves uncertain attempts, blocks identical resubmission, isolates conversations and credentials',async()=>{
   const models=fixture('codex',[{id:'a',projectId:'p',conversationId:'c',state:'running',messages:[{role:'user',content:'draft'}],answer:'partial'}]);
   assert.deepEqual(models.messages('other'),[]);
-  assert.deepEqual(models.messages('c'),[{id:'a',state:'unknown',model:'Codex · test-model',prompt:'draft',answer:'partial'}]);
+  assert.deepEqual(models.messages('c'),[{id:'a',state:'unknown',model:'Codex · test-model',prompt:'draft',answer:'partial',
+    note:'Interrupted before a final response was recorded. Check local activity before repeating.',events:[]}]);
   await assert.rejects(models.send({text:'draft',projectId:'p'}),/uncertain/);
   await assert.rejects(models.send({text:'x',projectId:'other'}),/intended/);
   await assert.rejects(fixture('anthropic').send({text:'draft',projectId:'p'}),/Reconnect/);
@@ -63,4 +64,27 @@ test('untrusted model send fails before metadata checks',async()=>{
     await assert.rejects(models.send({text:'test',projectId:'p'}),/Trust/);
     assert.deepEqual(calls,[]);
   } finally { workspace.isTrusted=true; }
+});
+
+test('legacy notes, arbitrary metrics, malformed activity and free-form tool output never reach chat',()=>{
+  const at='2026-10-03T09:10:00.000Z';
+  const raw={id:'run',projectId:'p',conversationId:'c',state:'finished',messages:[{role:'user',content:'prompt'}],
+    answer:'reply',note:'PRIVATE-ERROR',events:['PRIVATE-EVENT'],at,
+    metrics:{reason:'PRIVATE-STOP',input:'PRIVATE-INPUT',output:4},
+    activity:[
+      {at,kind:'PRIVATE-EVENT'},{at:'PRIVATE-TIME',kind:'commandExecutionStart'},
+      {at,kind:'mcpToolCallStart',arguments:'PRIVATE-ARG'},{at,kind:'__proto__'}
+    ]};
+  const [restored]=fixture('codex',[raw]).messages('c');
+  assert(!JSON.stringify(restored).includes('PRIVATE-'));
+  assert.equal(restored.note,'Input unknown · output 4 tokens · other');
+  assert.equal(restored.events.length,2);
+  assert(restored.events[0].endsWith('Preparing'));
+  assert(restored.events[1].endsWith('Codex · MCP tool started'));
+  const [other]=fixture('claude',[raw]).messages('c');
+  assert.equal(other.events.length,1);
+  const [unknown]=fixture('codex',[{...raw,state:'unknown',cause:'PRIVATE-CAUSE'}]).messages('c');
+  assert.match(unknown.note,/Verify the outcome/);
+  assert(!JSON.stringify(unknown).includes('PRIVATE-'));
+  assert.deepEqual(calls,[]);
 });

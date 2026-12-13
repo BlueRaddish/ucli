@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const {createRoutes, describe} = require('./models-routes');
 const {provenance} = require('./models-defaults');
+const {events,record,recover,metrics,quota,failure,note} = require('./models-events');
 const {attempts:attemptSnapshot}=require('./models-diagnostics');
 const ollama = require('./models-ollama');
 const {pinned,display,accountTag} = require('./models-providers');
@@ -13,8 +14,6 @@ const iso = () => new Date().toISOString();
 const literal = value => value.replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(', '\\$(');
 const transcript = messages => messages.map(m => (m.role === 'user' ? 'You' : 'Model') +
   ' · ' + Buffer.byteLength(m.content) + ' bytes\n\n' + m.content).join('\n\n──────────────\n\n');
-const quota = run => run.metrics ? 'Input ' + (run.metrics.input ?? 'unknown') + ' · output ' +
-  (run.metrics.output ?? 'unknown') + ' tokens · ' + run.metrics.reason : 'Token counts unavailable';
 
 function createModels(context, {project, refresh, refreshStream = refresh}) {
   const key = id => 'ucli.ide.models.attempts.v1.' + id;
@@ -59,15 +58,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
             !Array.isArray(row.messages) || !row.messages.length || !row.route ||
             !row.messages.every(m => ['assistant','user'].includes(m?.role) && typeof m.content === 'string') ||
             typeof row.answer !== 'string') throw new Error('Unexpected local model record. Sending is disabled for this project.');
-        // A process exit does not tell us whether a request reached Ollama.
-        if (row.state === 'preparing') {
-          row.state = 'not sent';
-          row.note = 'The window closed before dispatch.';
-        } else if (!['finished','failed','interrupted','not sent','unknown'].includes(row.state)) {
-          row.state = 'unknown';
-          row.note = 'Interrupted before a final response was recorded. Check local activity before repeating.';
-        }
-        items.push(row);
+        items.push(recover(row));
       }
       history.set(id,items);
     }
@@ -97,7 +88,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       return rows(id).filter(run => (run.conversationId || '') === (conversationId || ''))
         .slice(0,6).reverse().map(run => ({
           id:run.id,model:display(run.route) + ' · ' + run.route.name,prompt:run.messages.at(-1).content,
-          answer:run.answer,state:run.state
+          answer:run.answer,state:run.state,note:note(run),events:events(run)
         }));
     } catch { return []; } // status() exposes invalid storage and disables sending.
   }
@@ -174,11 +165,24 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       retained.splice(index,1);
     }
     const list = [run,...retained];
-    const save = () => persist(projectId,list);
+    // A trailing checkpoint can already be writing when a turn ends. Queue
+    // writes so a stale stream snapshot can never replace the final receipt.
+    let checkpointTimer, pending = Promise.resolve(), warned = false;
+    const save = () => {
+      clearTimeout(checkpointTimer);
+      checkpointTimer = undefined;
+      const written = pending.then(()=>persist(projectId,list));
+      pending = written.catch(()=>{});
+      return written;
+    };
     await save();
-    let dispatched = false;
+    let dispatched = false, renderTimer;
     try {
       assertCurrent(task);
+      // Prepare the view for an explicit Show stream without opening a pane.
+      output.clear();
+      output.appendLine(project().name + ' · ' + display(route) + ' · ' + describe(route) + ' · ' + run.id);
+      refresh();
       const beforeSend = async metadata => {
         assertCurrent(task);
         Object.assign(run,metadata);
@@ -186,9 +190,6 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         run.dispatchIntentAt = iso();
         await save();
         assertCurrent(task);
-        output.clear();
-        output.appendLine(project().name + ' · ' + display(route) + ' · ' + describe(route) + ' · ' + run.id);
-        output.show(true);
         refresh();
         dispatched = true;
         run.dispatchedAt = iso();
@@ -196,11 +197,47 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       const started = async metadata => {
         Object.assign(run,metadata);
         run.acceptedAt = iso();
+        if (controller.signal.aborted) throw new Error('Stop requested.');
         run.state = 'accepted';
         await save();
         if (!disposed) refresh();
       };
       let lastCheckpoint = Date.now(), lastRender = 0, bytes = 0;
+      const render = () => {
+        clearTimeout(renderTimer);
+        renderTimer = undefined;
+        if (disposed || active !== task || project()?.id !== projectId) return;
+        lastRender = Date.now();
+        refreshStream();
+      };
+      const changed = async immediate => {
+        // Deliver a trailing refresh even if this is the last chunk before a
+        // long wait. Completed turns and project switches cannot repaint it.
+        const wait = 500 - (Date.now() - lastRender);
+        if (wait <= 0 || immediate) render();
+        else if (!renderTimer) renderTimer = setTimeout(render,wait);
+        const untilSave = 1000 - (Date.now() - lastCheckpoint);
+        if (immediate || untilSave <= 0) {
+          lastCheckpoint = Date.now();
+          await save();
+        } else if (!checkpointTimer) {
+          checkpointTimer = setTimeout(()=>{
+            lastCheckpoint = Date.now();
+            void save().catch(()=>{
+              if (disposed || warned) return;
+              warned = true;
+              void ui.showWarningMessage('A progress checkpoint failed. Recent activity may be lost on restart.');
+            });
+          },untilSave);
+        }
+      };
+      const onActivity = async kind => {
+        if (controller.signal.aborted) throw new Error('Stop requested.');
+        const first = !run.activity?.length;
+        if (!record(run,kind)) return;
+        run.state = 'running';
+        await changed(first);
+      };
       const onContent = async content => {
         if (controller.signal.aborted) throw new Error('Stop requested.');
         if (typeof content !== 'string') throw new Error('Unexpected model reply.');
@@ -212,20 +249,13 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         if (bytes > maxAnswer) throw new Error('The answer exceeded the 192 KiB storage limit.');
         run.answer += content;
         output.append(content);
-        if (Date.now() - lastRender >= 500 && !disposed && project()?.id === projectId) {
-          lastRender = Date.now();
-          refreshStream();
-        }
-        if (firstText || Date.now() - lastCheckpoint >= 1000) {
-          await save();
-          lastCheckpoint = Date.now();
-        }
+        await changed(firstText);
       };
       if (pinned(route)) {
         run.metrics = await routes.providers.send(projectId,route,{
           signal:controller.signal,parent:task.parent,messages,
           text:messages.length === 1 ? messages[0].content : transcript(messages),
-          beforeSend,started,checkActive:()=>assertCurrent(task),onContent,
+          beforeSend,started,checkActive:()=>assertCurrent(task),onContent,onActivity,
           observe:info=>{ task.observation=info; }
         });
       } else {
@@ -236,19 +266,16 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         assertCurrent(task);
         run.metrics = await ollama.stream(route,messages,controller.signal,onContent);
       }
-      if (route.provider==='codex'&&['failed','interrupted'].includes(run.metrics?.outcome)){
-        run.state=run.metrics.outcome;
-        run.note=quota(run)+'. Check the native turn before repeating this request.';
-      }else{
-        run.state = 'finished';
-        run.note = run.answer ? quota(run) : 'Provider finished without a text answer. ' + quota(run);
-      }
+      run.metrics = metrics(run.metrics);
+      run.state = route.provider==='codex' && run.metrics?.outcome ? run.metrics.outcome : 'finished';
     } catch (error) {
       run.state = dispatched ? 'unknown' : 'not sent';
-      run.note = controller.signal.aborted ? (dispatched ?
-        'Stopped listening. Server cancellation is unconfirmed.' : 'Cancelled before dispatch.') :
-        error.message + (dispatched ? ' Verify the outcome before repeating.' : '');
+      run.cause = controller.signal.aborted ? 'cancel' : failure(error);
+    } finally {
+      clearTimeout(renderTimer);
+      clearTimeout(checkpointTimer);
     }
+    run.note = note(run);
     run.endedAt = iso();
     await save();
     if (!disposed && route.provider === 'codex' && project()?.id === projectId) {
@@ -338,8 +365,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         if(!disposed&&task.run?.state==='finished'&&project()?.id===projectId)
           onFinish?.(task.run.answer);
       })
-      .catch(error => {
-        if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying. ' + error.message);
+      .catch(() => {
+        if (!disposed) void ui.showErrorMessage('Local attempt could not be retained. Check Output before retrying.');
       }).finally(() => {
         lifecycle.finish();
         if (task.limited && !disposed && project()?.id === projectId) void offerAlternatives(task);
@@ -407,16 +434,15 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     else if (!active) actions.push({label:'Delete retained attempt…',do:'delete'});
     const choice = resumeOnly ? {do:'resume'} : await ui.showQuickPick(actions,{title:run.state + ' · ' + describe(run.route),
       placeHolder:active?.run === run ? 'Live steering unavailable · stop listening or wait to follow up' :
-        run.note || 'Open the transcript to inspect this attempt'});
+        note(run)});
     if (!choice) return;
     ensure(id);
     if (choice.do === 'open') return document([
-      project().path,run.id + ' · ' + run.at,run.state + ' · ' + (run.note || 'In progress'),
+      project().path,run.id + ' · ' + run.at,run.state + ' · ' + note(run),
       describe(run.route)+' · '+provenance(run.route),run.restrictions || 'Original project permissions were not recorded.',
       pinned(run.route) ? accountTag(run.route) : run.route.digest,
       display(run.route) + ' · ' + run.version,run.sessionId || '',run.turnId || '',
-      [['Dispatch recorded',run.dispatchIntentAt],['Provider accepted',run.acceptedAt],['First text',run.firstTextAt],
-       ['Stop requested',run.stopRequestedAt],['Ended',run.endedAt]].filter(([,time])=>time).map(pair=>pair.join(' · ')).join('\n'),
+      events(run).join('\n'),
       transcript(run.messages), 'Model' + (run.state === 'finished' ? '' : ' · partial'),run.answer
     ].join('\n\n'),'Model-attempt');
     if (choice.do === 'stream' || choice.do === 'stop') {

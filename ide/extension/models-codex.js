@@ -1,6 +1,7 @@
 'use strict';
 
 const {childIO,hash,samePath,parse} = require('./models-process');
+const {codexEvent} = require('./models-events');
 const policy = {type:'readOnly',networkAccess:false};
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{5,128}$/.test(id);
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,119}$/;
@@ -142,11 +143,18 @@ async function send(rpc, options) {
   let usage, finalText = '', streamed = false;
   for (;;) {
     if (signal.aborted) throw new Error('Codex listener stopped.');
-    const {method,params:p} = await rpc.next();
+    const {id,method,params:p} = await rpc.next();
+    if (id != null) continue;
     if (method === 'account/updated') throw new Error('Codex account updated during execution.');
     if (method === 'model/rerouted' && p?.threadId === threadId)
       throw new Error('Codex reported a model reroute. Review the native turn.');
     if (!p || p.threadId !== threadId || (p.turnId || p.turn?.id) !== turnId) continue;
+    // Observe only notifications scoped to the accepted turn. Requests with
+    // an id are rejected by client.next(), never answered by this listener.
+    if (p.turnId === turnId && (p.turn == null || p.turn.id === turnId)) {
+      const kind = codexEvent(method,p.item);
+      if (kind) await options.onActivity?.(kind);
+    }
     if (method === 'item/agentMessage/delta' && typeof p.delta === 'string') {
       streamed = true;
       await onContent(p.delta);
