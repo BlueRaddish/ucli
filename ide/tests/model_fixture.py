@@ -16,8 +16,8 @@ DIGEST = '1' * 64
 DRAFT = 'Unsent follow-up survives restart'
 FOLLOW = 'Synthetic follow-up for the local fixture'
 INTERRUPT = 'Synthetic interruption for the local fixture'
-FIRST = 'Streaming local fixture'
-ANSWER = FIRST + ' complete ☕'
+FIRST = 'Streaming local fixture\n~~~js\nconst sample = "<img src=x>";'
+ANSWER = FIRST + '\n~~~\nComplete ☕'
 SECOND = 'Confirmed follow-up pair'
 PARTIAL = 'Partial result pending stop'
 BOUNDARY = b"const host = '127.0.0.1', port = 11434;"
@@ -240,7 +240,7 @@ class ModelFixture:
             agent.evaluate('document.querySelector(".model-reply:last-child .reply-meta button").click()')
             enter('finished · ' + MODEL, 'Follow up')
             enter('Follow up with ' + MODEL, text)
-            confirm('Send once', self.endpoint, MODEL, previous, answer, text)
+            confirm('Send once', self.endpoint, MODEL, previous, answer.splitlines()[0], text)
 
         proof = action('modelFixture', endpoint=self.endpoint)
         if not isinstance(proof, dict) or proof.get('endpoint') != self.endpoint:
@@ -286,11 +286,24 @@ class ModelFixture:
                 'effort from prompt override', 'limit from prompt override', 'trusted project',
                 'This prompt only.', 'effort low · 512 tokens max')
         check(True, 'One prompt can override a preset only after final review of every setting source')
-        wait_for(lambda: latest(1, 'running', FIRST), 'partial first turn')
+        wait_for(lambda: latest(1, 'running', FIRST.splitlines()[0]), 'partial first turn')
         check(self.turns == 1 and not ready(), 'The real Agent renders a partial stream before the server finishes')
+        check(agent.evaluate('document.querySelector(".answer code").textContent')==FIRST.splitlines()[-1]
+              and 'Incomplete block' in agent.locator('.answer').inner_text()
+              and agent.locator('.answer img').count()==0 and agent.locator('.answer button').count()==1,
+              'An unfinished fenced code block renders as inert text with an explicit copy control')
+        agent.locator('#prompt').fill('Next unsent question')
+        wait_for(lambda: action('state')['draft']=='Next unsent question', 'typing during stream')
+        agent.evaluate('document.querySelector(".model-request").open=true')
         capture('model-stream.png')
         self.release.set()
-        wait_for(lambda: latest(1, 'finished', ANSWER) and ready(), 'complete first turn')
+        wait_for(lambda: latest(1, 'finished', 'Complete ☕') and ready(), 'complete first turn')
+        check(agent.evaluate('document.querySelector(".model-request").open') and
+              agent.locator('#prompt').input_value()=='Next unsent question' and
+              'Incomplete block' not in agent.locator('.answer').inner_text(),
+              'Finishing a split UTF-8 stream preserves expanded details and the next draft')
+        agent.locator('#prompt').fill(DRAFT)
+        wait_for(lambda: action('state')['draft']==DRAFT, 'restore QA draft')
         follow(FOLLOW, DRAFT, ANSWER)
         wait_for(lambda: latest(2, 'finished', SECOND) and ready(), 'reviewed follow-up')
         check('512' in agent.locator('#route-info').inner_text(),'The next turn returns to the original 512-token cap')
@@ -301,7 +314,19 @@ class ModelFixture:
         confirm('Stop listening', 'Stop this model request?', MODEL)
         wait_for(lambda: latest(3, 'unknown', PARTIAL) and self.disconnected.is_set() and ready(), 'uncertain stop')
         check(self.turns == 3 and not self.rejected, 'Stop disconnects the selected request and retains the uncertain partial answer')
+        last='.model-reply:last-child '
+        timeline=agent.evaluate('document.querySelector(".model-reply:last-child .reply-activity").textContent')
+        check('Stop requested' in timeline and 'Outcome uncertain' in timeline and
+              'unconfirmed' in agent.locator(last+'.reply-status').inner_text(),
+              'Stopped stream has a visible timeline and an explicit uncertain cancellation notice')
         capture('model-interruption.png')
+        agent.get_by_role('button',name='Attempts',exact=True).click()
+        enter('Model attempts', INTERRUPT)
+        enter('unknown · '+MODEL,'Review uncertain outcome')
+        confirm('Cancel','Acknowledge the unknown outcome?','A future send could repeat this request')
+        wait_for(ready,'declined review')
+        check(self.turns==3 and action('state')['attempts'][-1]['state']=='unknown',
+              'Searching and cancelling review of an uncertain attempt never resubmits it')
         agent.locator('#model').click()
         enter('Model ·', 'Clear selection')
         wait_for(lambda: not ready() and 'Choose model' in agent.locator('#model').inner_text(), 'clear model selection')

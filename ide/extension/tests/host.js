@@ -33,6 +33,8 @@ async function run(){
     checks.push('Conversation and unsent draft restored in a fresh editor process');
     assert.deepEqual(snapshot.attempts.map(a=>a.state),['finished','finished','unknown']);
     assert.equal(snapshot.attempts[2].answer,'Partial result pending stop');
+    assert.match(snapshot.attempts[2].events.join(' '),/Stop requested.*Outcome uncertain/);
+    assert.match(snapshot.attempts[0].answer,/Complete ☕/);
     assert.equal(snapshot.modelConnected,false);
     checks.push('Completed and interrupted test attempts survive restart with their partial text and no automatic reconnection');
     const [primary,other]=api.projects.list();
@@ -383,6 +385,13 @@ async function run(){
         const uri=vscode.Uri.file(path.join(root.fsPath,'qa-history.jsonl'));
         await vscode.window.showTextDocument(uri,{preview:false});
         void vscode.commands.executeCommand('ucli.externalSessions');
+      }else if(action.command==='digestSource'){
+        for(let i=0;i<50&&vscode.window.activeTextEditor?.document.uri.scheme!=='ucli-report';i++)await wait(100);
+        const {selection,document}=vscode.window.activeTextEditor;
+        assert.equal(document.uri.scheme,'ucli-report');
+        assert.equal(document.getText(selection),document.lineAt(selection.start.line).text);
+        assert.match(document.getText(selection),/^1\. .*Check the aqua branch/);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
       }else if(action.command==='checkSchedule'){
         const currentText=()=>vscode.window.activeTextEditor?.document.getText()||'';
         for(let i=0;i<60&&!currentText().includes('Schedule ID');i++)await wait(100);

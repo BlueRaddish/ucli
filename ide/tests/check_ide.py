@@ -491,6 +491,16 @@ def main():
                   all(secret not in json.dumps(state) for secret in ['Unsent follow-up','Review this code','sample.py',str(PROJECT)]),
                   operation+' exposes versioned project metadata without private draft or file content')
             cli(operation,next(p['id'] for p in inventory['projects'] if p['id']!=inventory['current']),fail=True)
+        spaces=cli('workspaces')
+        check(spaces['api']==1 and spaces['current']==inventory['current'] and
+              {p['id'] for p in spaces['projects']}=={p['id'] for p in inventory['projects']},
+              'CLI and IDE agree on versioned workspaces and active project')
+        cli('review','connections',secondary['id'],fail=True)
+        request=approved_operation('Open review','Model connections','review','connections',inventory['current'])
+        picker('Model connections ·').press('Escape')
+        check(request=={'api':1,'projectId':inventory['current'],'review':'connections','dispatched':True},
+              'A reviewed CLI request opens the native picker and returns only its dispatch receipt')
+        time.sleep(.4)
         overview=cli('overview',inventory['current'])
         check(overview['projectId']==inventory['current'] and not overview['model']['attempts'] and
               'Unsent follow-up' not in json.dumps(overview) and 'Review this code' not in json.dumps(overview),
@@ -668,6 +678,9 @@ def main():
         native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel").click()')
         time.sleep(.3)
         check(action('state')['draft']=='Unsent follow-up survives restart','Cancelling memory attachment keeps the original draft')
+        action('tool',name='notes')
+        enter('Local notes','New local note')
+        enter('New note','Check the aqua branch')
         action('tool',name='schedules')
         enter('Schedules','Schedule a local briefing')
         enter('Local briefing ·','16:29')
@@ -690,6 +703,33 @@ def main():
               'A saved briefing requires a separate one-time speech review')
         native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel").click()')
         time.sleep(.3)
+        def open_digest():
+            action('tool',name='schedules')
+            enter('Schedules','16:29')
+            enter('Daily · 16:29','Manual')
+            enter('Briefing ·','Offline digest')
+            picker('Offline digest ·')
+        open_digest()
+        check('[Recent notes 1]' in quick_text() and 'Check the aqua branch' in quick_text(),
+              'Offline digest shows a numbered excerpt of the selected local note')
+        enter('Offline digest ·','Recent notes 1')
+        action('digestSource')
+        check(True,'A digest citation highlights the exact saved source line')
+        open_digest()
+        enter('Offline digest ·','Preview digest in Agent draft')
+        dialog.wait_for()
+        check('Append offline digest to Agent?' in dialog.inner_text() and 'Check the aqua branch' in dialog.inner_text(),
+              'Digest handoff previews the destination and excerpt before changing a draft')
+        native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Append").click()')
+        end=time.monotonic()+6
+        while time.monotonic()<end and 'Offline digest' not in action('state')['draft']:time.sleep(.1)
+        page,editor=find_frame()
+        check('Check the aqua branch' in editor.locator('#prompt').input_value(),'A reviewed digest reaches the intended unsent draft')
+        editor.locator('#prompt').fill('Unsent follow-up survives restart')
+        assert action('state')['draft']=='Unsent follow-up survives restart'
+        open_digest()
+        check('Preview digest in Agent draft' not in quick_text(),'A saved receipt prevents duplicate digest handoff')
+        close_picker()
         action('tool',name='schedules')
         enter('Schedules','16:29')
         enter('Daily · 16:29','Inspect schedule')
