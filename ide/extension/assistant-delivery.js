@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
+const {offlineDigest}=require('./assistant-digest');
 
 const labels={
   pending:'Draft outcome unconfirmed',uncertain:'Draft outcome unconfirmed',
@@ -19,12 +20,18 @@ const matches=(a,b)=>a&&b&&a.id===b.id&&a.draft===b.draft;
 
 // Persist intent before the first possible edit. An interrupted pending
 // attempt is never automatically resent, even if appending threw an error.
-async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft}){
+async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft,digestText}){
   if(!reviewed||!run.id||!run.text?.trim())throw new Error('Review a saved briefing first.');
+  const digest=digestText!==undefined,text=digest?digestText:run.text;
   const attempt=randomUUID();
   await store.update(state=>{
     const saved=storedRun(state,projectId,jobId,run);
     if(!canDeliver(saved))throw new Error('Check the previous draft delivery before taking further action.');
+    if(digest){
+      const preview=offlineDigest(saved);
+      if(!preview?.entries.length||preview.text!==text)
+        throw new Error('Reopen the saved briefing and review its offline digest again.');
+    }
     saved.delivery={attempt,status:'pending',at:Date.now(),conversation:reviewed.id,
       attempts:(saved.delivery?.attempts||0)+1};
   });
@@ -32,19 +39,20 @@ async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft}){
   try{
     const current=target();
     if(!matches(reviewed,current))detail='The project, conversation or draft changed. Review it again.';
-    else if(current.draft.includes(run.text)){
+    else if(current.draft.includes(text)){
       status='delivered';detail='This text was already present in the selected draft.';
-    }else if(Buffer.byteLength(current.draft+'\n\n'+run.text)>128*1024){
+    }else if(Buffer.byteLength(current.draft+'\n\n'+text)>128*1024){
       detail='The combined draft exceeds 128 KiB. Shorten the draft before retrying.';
     }else{
       status='uncertain';
-      await appendDraft(run.text,projectId,'briefing/'+run.id);
+      await appendDraft(text,projectId,'briefing/'+run.id);
       status='delivered';detail='Added to the reviewed local draft. No prompt sent.';
     }
   }catch{
     detail=status==='uncertain'?'Check the original draft. The append may have succeeded.':
       'The destination could not be verified. Review it again.';
   }
+  if(digest)detail='Offline digest · '+detail;
   await store.update(state=>{
     const saved=storedRun(state,projectId,jobId,run);
     if(saved.delivery?.attempt!==attempt)throw new Error('The draft receipt changed. Inspect the original conversation.');

@@ -9,6 +9,7 @@ const {questionCurrent}=require('./voice-review');
 const {windowsRequest,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
 const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
+const {offlineDigest}=require('./assistant-digest');
 const {localZone,canonicalZone,zoneTime,missed,skipMissed,logReceipt,claimStore,modelPrompt,summaryAttempt,summarize}=require('./assistant-schedule');
 
 const ui = vscode.window;
@@ -39,12 +40,17 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
   }),vscode.workspace.onDidCloseTextDocument(doc=>{
     if(doc.uri.scheme===scheme)reports.delete(doc.uri.path);
   }));
-  async function openText(content){
+  async function openText(content,citation){
     const uri=vscode.Uri.from({scheme,path:'/Assistant report '+randomUUID()+'.txt'});
     reports.set(uri.path,content);
     try{
       const doc=await vscode.workspace.openTextDocument(uri);
-      return await ui.showTextDocument(doc,{preview:true});
+      const options={preview:true};
+      if(citation){
+        if(doc.lineAt(citation.line).text!==citation.raw)throw new Error('Open the full briefing to inspect this entry.');
+        options.selection=new vscode.Range(citation.line,0,citation.line,citation.raw.length);
+      }
+      return await ui.showTextDocument(doc,options);
     }catch(error){reports.delete(uri.path);throw error;}
   }
   let stopped=false, ticking=false, lastError, lastQuiet;
@@ -365,17 +371,19 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     return {id:conversation?.id||'',title:conversation?.title||'New conversation',
       draft:live?live.draft||'':conversation?.draft||saved?.scratch||''};
   }
-  async function handoff(p,jobId,run){
+  async function handoff(p,jobId,run,digestText){
     if(project()?.id!==p.id)throw new Error('Switch to the original project before reviewing this draft.');
     const reviewed=draftTarget(p.id);
     if(!reviewed)throw new Error('The draft changed. Review this briefing in its original project.');
     const detail=[p.path,'Conversation · '+reviewed.title,
-      'Append this saved result once. It stays editable. No prompt will be sent.',run.text].join('\n\n');
-    if(await ui.showInformationMessage('Append briefing to Agent?',{modal:true,detail},'Append')!=='Append')return;
+      'Choose one draft handoff for this run. The full briefing and its digest share a receipt.',
+      'The draft stays editable. No prompt will be sent.',digestText||run.text].join('\n\n');
+    const title=digestText?'Append offline digest to Agent?':'Append briefing to Agent?';
+    if(await ui.showInformationMessage(title,{modal:true,detail},'Append')!=='Append')return;
     if(transferring.has(run.id))throw new Error('A transfer for this briefing is in progress.');
     transferring.add(run.id);
     let result;
-    try{result=await deliver({store,projectId:p.id,jobId,run,reviewed,target:()=>draftTarget(p.id),appendDraft});}
+    try{result=await deliver({store,projectId:p.id,jobId,run,reviewed,digestText,target:()=>draftTarget(p.id),appendDraft});}
     finally{transferring.delete(run.id);}
     if(result.status==='delivered')message(result.detail);
     else void ui.showWarningMessage(result.detail);
@@ -476,6 +484,30 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
       }),
       check:()=>{saved(store.read());}});
   }
+  async function showDigest(p,jobId,run,digest){
+    const actions=[row('Open offline digest',()=>openText(digest.text),
+      digest.entries.length?'Saved excerpts only':'No matching items',
+      'Up to two entries per selected section. Check omissions and empty sections in the report.')];
+    if(digest.entries.length&&canDeliver(run)){
+      actions.push(row(run.delivery?'Retry digest handoff…':'Preview digest in Agent draft…',
+        ()=>handoff(p,jobId,run,digest.text),'Manual review','Shares one draft handoff with the full briefing.'));
+    }else if(run.delivery){
+      actions.push(row('Inspect generation and delivery',()=>openText(runInfo(run)),deliveryLabel(run)));
+    }
+    actions.push(row('Open full briefing',()=>openText(run.text),'Original saved text'));
+    if(digest.entries.length)actions.push(section('Select an entry to highlight its original text'));
+    const events=activity.list(),items=store.read().items;
+    for(const entry of digest.entries){
+      const {ref}=entry;
+      const available=ref.kind==='alert'?events.some(e=>e.projectId===p.id&&sameEvent(e,ref.ref)):
+        items.some(i=>i.projectId===p.id&&i.id===ref.id&&!i.source?.paneId);
+      actions.push(row(entry.citation,()=>openText(run.text,entry),
+        available?'Saved entry':'Current source unavailable',entry.excerpt));
+    }
+    const choice=await choose('Offline digest · '+display(p)+' · '+localTime(run.at),actions,
+      'Search saved excerpts or open the digest for section coverage');
+    if(choice)await choice.action();
+  }
   async function viewBriefing(p,run,jobId) {
     const actions=[row('Open full briefing',()=>openText(run.text),'Local text'),
       row('Inspect generation and delivery',()=>openText(runInfo(run)),deliveryLabel(run))];
@@ -488,6 +520,13 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
         throw new Error('Select the original conversation before reviewing this delivery.');
       await openChat();
     },'No automatic retry'));
+    if(jobId){
+      const digest=offlineDigest(run);
+      actions.push(digest?row('Offline digest…',()=>showDigest(p,jobId,run,digest),'No model',
+        'Review saved excerpts and trace each one to a numbered entry.'):
+        row('Offline digest unavailable',()=>openText(run.text),'Open full briefing',
+          'The saved sections could not be matched to their sources.'));
+    }
     if(jobId&&models&&project()?.id===p.id){
       const route=models.status(),review=run.modelReview;
       if(!review||review.status==='not sent'){

@@ -13,13 +13,13 @@ const later={...question,id:'q2',title:'Second question',turnId:'t2'};
 
 // Exercise the real activity queue, Assistant state, timers and picker callbacks.
 // Fixtures substitute only the editor boundary and user gestures.
-async function fixture(t,disk=new Map(),windows,speakResult){
+async function fixture(t,disk=new Map(),windows,speakResult,draft={}){
   const context={subscriptions:[],workspaceState:{
     get:(key,otherwise)=>structuredClone(disk.get(key)??otherwise),
     update:async(key,value)=>{disk.set(key,structuredClone(value));}
   }};
   let owner=first;
-  const commands=[],steps=[],opened=[],shown=[],messages=[],inputs=[],sessions=new Map(),terminals=new Map();
+  const commands=[],steps=[],opened=[],shown=[],selections=[],messages=[],inputs=[],sessions=new Map(),terminals=new Map();
   const projects={list:()=>[first,second],select:async id=>{owner=projects.list().find(p=>p.id===id);}};
   const activity=createActivity(context);
   const next=async input=>{
@@ -29,18 +29,23 @@ async function fixture(t,disk=new Map(),windows,speakResult){
   };
   const editor={
     QuickPickItemKind:{Separator:-1},
+    Range:class{constructor(...args){this.args=args;}},
     Uri:{from:value=>value},
     commands:{executeCommand:async(...args)=>commands.push(args)},
     workspace:{
       isTrusted:!!windows,
       registerTextDocumentContentProvider(scheme,provider){this.provider=provider;return {dispose(){}};},
       onDidCloseTextDocument(){return {dispose(){}};},
-      async openTextDocument(uri){return uri.scheme==='ucli-report'?{content:this.provider.provideTextDocumentContent(uri)}:uri;}
+      async openTextDocument(uri){
+        if(uri.scheme!=='ucli-report')return uri;
+        const content=this.provider.provideTextDocumentContent(uri);
+        return {content,lineAt:i=>({text:content.split('\n')[i]})};
+      }
     },
     window:{
       showInformationMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title,...options});},
       showWarningMessage:async(title,options)=>{messages.push(title);if(options?.modal)return next({title});},
-      showTextDocument:async doc=>{shown.push(doc.content||doc.fsPath);},
+      showTextDocument:async(doc,options)=>{shown.push(doc.content||doc.fsPath);selections.push(options?.selection?.args);},
       async showQuickPick(items,options){
         const choice=await next({...options,items});
         if(choice===undefined)return;
@@ -70,11 +75,12 @@ async function fixture(t,disk=new Map(),windows,speakResult){
   }finally{Module._load=load;delete require.cache[key];}
   const assistant=createAssistant(context,{project:()=>owner,projects,activity,sessions,terminals,windows,speakResult,
     openAlert:async id=>{opened.push(id);await activity.markRead(id);},
-    showSession:async id=>opened.push(id),appendDraft:()=>assert.fail('Unrequested Agent append')});
+    showSession:async id=>opened.push(id),snapshot:draft.snapshot,models:draft.models,
+    appendDraft:draft.appendDraft||(()=>assert.fail('Unrequested Agent append'))});
   const close=()=>{for(const d of context.subscriptions.splice(0))d.dispose();};
   t.after(()=>{close();assert.equal(steps.length,0,'Unused UI actions');});
   await new Promise(resolve=>setImmediate(resolve));
-  return {assistant,activity,projects,editor,sessions,terminals,disk,opened,shown,messages,inputs,close,commands,
+  return {assistant,activity,projects,editor,sessions,terminals,disk,opened,shown,messages,inputs,close,commands,selections,
     data:()=>structuredClone(disk.get('ucli.assistant.v1')),
     run:async(command,...actions)=>{
       steps.push(...actions);
@@ -461,4 +467,58 @@ test('private reply commit rechecks trust, owner, cancellation, current turn and
   await app.activity.markRead(later.id);
   await assert.rejects(app.assistant.saveVoiceReply({ref:binding(app.activity.list()[0]),text:'Answer',verify(){}}),/was read/);
   assert.equal(app.data()?.items.length||0,0);
+});
+
+test('offline digest picker highlights removed source text and shares reviewed delivery with the full result',async t=>{
+  const now=Date.now(),writes=[];
+  const job={id:'job',projectId:first.id,time:'08:00',zone:'UTC',weekdays:false,next:now+86400000,
+    sources:['notes','activity']};
+  const item={id:'deleted',kind:'note',text:'My original sentence',updated:now,projectId:first.id};
+  const run={id:'run',...briefing(first,{items:[item]},[],now,job)};
+  const disk=new Map([['ucli.assistant.v1',{jobs:[{...job,history:[run]}],items:[],held:[],snoozes:[],notify:[],delivered:[]}]]);
+  const live={projectId:first.id,conversation:{id:'conversation',title:'Draft target'},draft:'Existing'};
+  const services={snapshot:()=>live,appendDraft:async(...args)=>writes.push(args),
+    models:{status:()=>({enabled:true,label:'Test model'}),send:()=>assert.fail('Unexpected model request')}};
+  const app=await fixture(t,disk,undefined,undefined,services);
+  const source=['schedules','Daily · 08:00 · UTC',localTime(now)];
+  const select=o=>{
+    assert(o.items.some(i=>i.label==='Request model summary…'&&i.description==='Test model'));
+    return 'Offline digest…';
+  };
+  await app.run(...source,select,'Open offline digest');
+  const text=app.shown.at(-1);
+  assert.match(text,/\[Recent notes 1\].*My original sentence/);
+  assert.match(text,/Unread activity · No matching items/);
+  await app.run(...source,select,o=>{
+    const entry=o.items.find(i=>i.label==='[Recent notes 1]');
+    assert.equal(entry.description,'Current source unavailable');return entry;
+  });
+  assert.equal(app.shown.at(-1),run.text);
+  const lines=run.text.split('\n'),n=lines.findIndex(line=>line.endsWith(item.text));
+  assert.deepEqual(app.selections.at(-1),[n,0,n,lines[n].length]);
+  const review=choice=>o=>{
+    assert.equal(o.title,'Append offline digest to Agent?');
+    assert(o.detail.includes(text)&&o.detail.includes('Draft target'));return choice;
+  };
+  await app.run(...source,select,'Preview digest in Agent draft…',review(undefined));
+  assert.equal(app.data().jobs[0].history[0].delivery,undefined);
+  await app.run(...source,select,'Preview digest in Agent draft…',o=>{
+    live.draft='Changed';return review('Append')(o);
+  });
+  assert.equal(app.data().jobs[0].history[0].delivery.status,'failed');
+  assert.deepEqual(writes,[]);
+  await app.run(...source,select,'Retry digest handoff…',review('Append'));
+  assert.deepEqual(writes,[[text,first.id,'briefing/run']]);
+  assert.equal(app.data().jobs[0].history[0].text,run.text);
+  app.close();
+  const restart=await fixture(t,disk,undefined,undefined,services);
+  await restart.run(...source,o=>{
+    assert(!o.items.some(i=>i.label.includes('Preview in Agent')));
+    return select(o);
+  },o=>{
+    assert(!o.items.some(i=>i.label.includes('handoff')||i.label.includes('Preview digest')));
+    return 'Inspect generation and delivery';
+  });
+  assert.match(restart.shown.at(-1),/Offline digest · Added to the reviewed local draft/);
+  assert.equal(writes.length,1);
 });

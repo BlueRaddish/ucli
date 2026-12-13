@@ -7,6 +7,7 @@ const path=require('node:path');
 const {createStore,advance,makeRun}=require('../extension/assistant-store');
 const {canonicalZone,nextRun,zoneTime,claimStore,missed,skipMissed,summarize,summaryAttempt}=require('../extension/assistant-schedule');
 const {deliver}=require('../extension/assistant-delivery');
+const {offlineDigest}=require('../extension/assistant-digest');
 
 const project={id:'fixture',name:'Demo',path:'/fixture'};
 const due=Date.parse('2026-12-21T09:00:00Z');
@@ -200,4 +201,34 @@ test('only one editor can reserve a saved run for Voice even with stale workspac
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   assert.match(results.find(r=>r.status==='rejected').reason.message,/already claimed/);
   assert((await open()).read().jobs[0].history[0].speech);
+});
+
+test('a digest and a full briefing race for one durable draft handoff',async t=>{
+  const {open}=await diskFixture(t);
+  const initial=await open();await tick(initial);
+  const run=initial.read().jobs[0].history[0],digestText=offlineDigest(run).text,writes=[];
+  const args={projectId:project.id,jobId:job().id,run,reviewed:{id:'c',draft:''},
+    target:()=>({id:'c',draft:''}),appendDraft:async(...args)=>writes.push(args)};
+  const [a,b]=await Promise.all([open(),open()]);
+  const results=await Promise.allSettled([deliver({...args,store:a,digestText}),deliver({...args,store:b})]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.deepEqual(writes,[[results[0].status==='fulfilled'?digestText:run.text,project.id,'briefing/'+run.id]]);
+  const restarted=await open();
+  assert.equal(restarted.read().jobs[0].history[0].text,run.text);
+  await assert.rejects(deliver({...args,store:restarted,digestText}),/previous draft delivery/);
+  await assert.rejects(deliver({...args,store:restarted}),/previous draft delivery/);
+});
+
+test('digest writes reject altered text and freeze both variants on uncertain delivery',async t=>{
+  const {open}=await diskFixture(t),store=await open();await tick(store);
+  const run=store.read().jobs[0].history[0],digestText=offlineDigest(run).text;
+  let attempts=0;
+  const args={store,projectId:project.id,jobId:job().id,run,reviewed:{id:'c',draft:''},
+    target:()=>({id:'c',draft:''}),appendDraft:async()=>{attempts++;throw new Error('Lost response');}};
+  await assert.rejects(deliver({...args,digestText:digestText+' Altered'}),/review its offline digest/);
+  assert.equal(store.read().jobs[0].history[0].delivery,undefined);
+  assert.equal((await deliver({...args,digestText})).status,'uncertain');
+  assert.equal(attempts,1);
+  await assert.rejects(deliver({...args,store:await open()}),/previous draft delivery/);
+  assert.equal(attempts,1);
 });

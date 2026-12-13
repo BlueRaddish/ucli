@@ -122,6 +122,34 @@ counts, incomplete or empty sections, model review and draft handoff. Job
 history keeps up to eight results and 24 run receipts. If manual results
 would displace unread scheduled work, open earlier results first.
 
+### Offline digest
+
+From **Schedules**, choose a schedule and a saved run, then **Offline digest**
+and **Open offline digest**. This reads the saved text locally. The existing
+**Request model summary** action remains a separate, optional choice when a
+project model is available.
+
+The digest quotes the first two entries in each selected section, up to
+140 characters per excerpt. It preserves the saved order and makes no
+inference about priority. Section counts distinguish entries omitted from
+the digest, entries missing from the original eight-item snapshot and
+shortened text. Unselected sections and sections with no matches are
+identified separately. Instructions stay in the full briefing.
+
+To check a quote, select its numbered reference, such as **[Recent notes 1]**,
+in the **Offline digest** picker. The editor highlights the original line in
+the saved briefing, even if you edited or deleted the note later. A missing
+live source is flagged in the picker. Older snapshots and ambiguous line
+breaks can prevent reliable matching. **Offline digest unavailable** opens
+the full saved text in that case.
+
+Choose **Preview digest in Agent draft** to review the exact excerpts,
+coverage and destination before appending. This option needs at least one
+excerpt. A digest and its full briefing share one draft handoff per saved
+run. The original briefing remains available. Changing the target during
+review leaves the draft alone and allows **Retry digest handoff**. Check
+**Inspect generation and delivery** after an interruption.
+
 ### Optional model summary
 
 An occurrence only assembles local text. In your active project, open a saved
