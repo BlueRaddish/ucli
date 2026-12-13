@@ -1,4 +1,4 @@
-# UCLI 0.11.0 development preview
+# UCLI 0.12.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -13,6 +13,14 @@ From a checkout with the portable Windows editor already prepared, run `python t
 | Ctrl+Alt+Shift+V | Voice |
 | Ctrl+Alt+Shift+F | Search saved local prompts |
 | Ctrl+Alt+Shift+I | Jump to the next visible unread item |
+
+## Review settings and replies
+
+Select a local model in Agent, then open the picker again to save compatible personal defaults or name a project preset. **Adjust once** changes effort and output limit for one local request. Review the effective sources in the final confirmation. A follow-up uses the active project selection.
+
+In Voice, choose **Agent question** before recording. Review the question, actor, session and turn before saving a private reply. The message stays in local Notes and the question stays unread. Return to the original client to send it.
+
+**Publish Note to PARA** offers an Inbox note or a worklog under the selected project. Review the exact path and text. A repeated request for that source revision verifies the original destination.
 
 ## Continue work
 

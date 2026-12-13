@@ -1,5 +1,13 @@
 # IDE verification
 
+## Windows development preview 0.12.0
+
+December 20, 2026. The serial Node suite passed 273 tests. The Windows editor passed 173 checks at `.build/ide/qa-20261220T005355/receipt.json` with generated speech and the local test listener. Reproduce with `node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js` and `$env:UCLI_CHECK_SPEECH='1'` followed by `python tools/ide.py check`.
+
+- Exercised personal effort and output defaults, a named local preset, a one-prompt change and follow-up. The temporary server saw the confirmed limits of 2,048, 512 and 512. An interrupted reply persisted without replay. This verifies the actual controls and local attempt state, with synthetic responses. Live accounts, execution and quotas are still open.
+- Reviewed a reply bound to one simulated question, saved a private note, confirmed the alert remained unread, edited only the captured text selection, opened reminders and appended a transcript to a draft without sending. No microphone, speaker or global key capture was used.
+- Fixed the mounted Windows path lookup after the native final-path operation returned UNKNOWN on an existing hub. Read the actual project hub, prepared the required project worklog through the validator, published it once and verified the original Drive destination from a second process. This used the production publisher and canonical helper with a separate state directory and simulated editor choices. No other personal note was used. The failover cases use disposable fixtures.
+
 ## Windows development preview 0.11.0
 
 December 20, 2026. Repeat the 0.10.0 Windows and Node commands, plus `python companion/build_android.py --recorder --debug`, `python -B companion/check_recorder.py` and `python -B companion/check_android.py --recorder`. The serial Node suite passed 259 tests. The Windows editor passed 164 checks at `.build/ide/qa-20261220T004450/receipt.json`, including clipboard and foreground preservation.
