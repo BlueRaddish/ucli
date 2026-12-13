@@ -6,7 +6,7 @@ const crypto=require('node:crypto');
 const {createProjects}=require('./projects');
 const {createActivity}=require('./activity');
 const {createDesktop}=require('./desktop');
-const {createControl,operations}=require('./control');
+const {createControl,operations,reviews}=require('./control');
 const {createHistory}=require('./history');
 const {createModels}=require('./models');
 const {nativeConnections}=require('./models-native');
@@ -431,7 +431,22 @@ async function activate(context){
     if(!vscode.workspace.isTrusted)throw new Error('Trusted workspace required.');
     const list=inventory();
     if(action==='list')return list;
-    if(action==='capabilities')return {api:1,operations,requiresReview:['tool','draft','output','page','click','fill','navigate'],
+    if(action==='workspaces')return {api:1,current:list.current,projects:list.projects};
+    if(action==='review'){
+      if(!Object.hasOwn(reviews,kind))throw Error('Unknown review destination.');
+      const owner=project();
+      if(!id||owner?.id!==id)throw Error('Select this project in the IDE first.');
+      const [label,command]=reviews[kind];
+      const choice=await vscode.window.showInformationMessage('Open '+label+' for a local control request?',{
+        modal:true,detail:[owner.path,label,'Only this screen is requested. Your choices and the screen contents stay in the IDE.'].join('\n\n')
+      },'Open review');
+      if(choice!=='Open review'||!valid()||project()?.id!==id||project()?.path!==owner.path||!vscode.workspace.isTrusted)
+        throw Error('Review declined or expired.');
+      // Dispatch locally. Do not wait on a picker result or return it to the caller.
+      void vscode.commands.executeCommand(command).then(undefined,report);
+      return {api:1,projectId:id,review:kind,dispatched:true};
+    }
+    if(action==='capabilities')return {api:1,operations,reviewSections:Object.keys(reviews),requiresReview:['review','tool','draft','output','page','click','fill','navigate'],
       disabled:{send:'Review and send from Agent',shellInput:'Use the project command preview',approvals:'Review requests in the original terminal'}};
     if(action==='tools')return {api:1,tools:desktop.list()};
     if(action==='tool')return desktop.run(id,valid,true);
@@ -474,7 +489,7 @@ async function activate(context){
       const target=list.panes.find(p=>p.id===id),session=sessions.get(id);
       if(action==='events'&&(target||session?.owned)){
         const events=activity.list().filter(e=>e.paneId===id).map(({id,state,at,paneId,projectId})=>({id,state,at,paneId,projectId}));
-        return {events,closed:!target};
+        return {api:1,events,closed:!target};
       }
       const owner=project();
       if(!target||!owner||owner.id!==target.projectId)throw new Error('Choose a live pane in the active project.');
@@ -522,7 +537,7 @@ async function activate(context){
   const output=vscode.window.createOutputChannel('UCLI local control');
   context.subscriptions.push(output);
   async function startControl(){
-    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states, provider names, attempt states, workflow dependencies and attention counts. Registered desktop tools, draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
+    const answer=await vscode.window.showWarningMessage('Allow local control for this window?',{modal:true,detail:'Programs with the session file can list project paths, create and focus panes and read event states, provider names, attempt states, workflow dependencies and attention counts. Requests to open review screens, registered desktop tools, draft changes, tracked output and isolated browser operations each require separate confirmation.'},'Enable for this window');
     if(answer!=='Enable for this window')return;
     const info=await control.start();
     output.clear();output.appendLine('Local control enabled. Keep the session file private. Disable with UCLI: Disable Local CLI Control.');

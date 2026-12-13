@@ -12,13 +12,22 @@ const REQUEST_LIMIT = 4096, RESPONSE_LIMIT = 1024 * 1024;
 const random = () => crypto.randomBytes(32).toString('hex');
 const isHex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const validId = id => typeof id === 'string' && /^[^\s\x00-\x1f\x7f]{1,256}$/u.test(id);
-const operations=['capabilities','tools','tool','connections','attempts','sessions','attention','workflows','list','inspect','focus','create','overview','events','watch','draft','output','page','click','fill','navigate'];
-const usage = 'Usage: node ucli-ide.js --session <file> capabilities | connections|attempts|sessions|attention|workflows <projectId> | tools | tool <registrationId> | list | overview <projectId> | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | page <browserId> | click <browserId> <snapshot> <index> | fill <browserId> <snapshot> <index> <text> | navigate <browserId> <snapshot> <url> | draft <agentId> <requestId> <text>';
+// Fixed destinations only. A client never supplies an IDE command or arguments.
+const reviews=Object.freeze({
+  connections:['Model connections','ucli.connections'],attempts:['Model attempts','ucli.attempts'],
+  attention:['Assistant','ucli.assistant'],events:['Inbox','ucli.inbox'],
+  sessions:['Pane switcher','ucli.pickPane'],workspaces:['Project switcher','ucli.selectProject'],
+  tools:['Registered desktop tools','ucli.desktop'],workflows:['Workflow board','ucli.workflows']
+});
+const operations=['capabilities','workspaces','review','tools','tool','connections','attempts','sessions','attention','workflows','list','inspect','focus','create','overview','events','watch','draft','output','page','click','fill','navigate'];
+const usage = 'Usage: node ucli-ide.js --session <file> capabilities | workspaces | review <section> <projectId> | connections|attempts|sessions|attention|workflows <projectId> | tools | tool <registrationId> | list | overview <projectId> | inspect <id> | focus <id> | create cli|agent|web [projectId] | events <paneId> | watch <paneId> | output <paneId> | page <browserId> | click <browserId> <snapshot> <index> | fill <browserId> <snapshot> <index> <text> | navigate <browserId> <snapshot> <url> | draft <agentId> <requestId> <text>';
 
 function parse(args) {
   if (Array.isArray(args)) {
     const [action, target, projectId] = args;
-    if (['list','capabilities','tools'].includes(action) && args.length === 1) return {action};
+    if (['list','workspaces','capabilities','tools'].includes(action) && args.length === 1) return {action};
+    if(action==='review'&&args.length===3&&typeof target==='string'&&Object.hasOwn(reviews,target)&&validId(projectId))
+      return {action,kind:target,id:projectId};
     if (['overview','tool','connections','attempts','sessions','attention','workflows'].includes(action) && args.length===2 && validId(target))return {action,id:target};
     if (action === 'draft' && args.length === 4 && validId(target) && typeof projectId === 'string' &&
         /^[a-zA-Z0-9_-]{12,96}$/.test(projectId) && typeof args[3] === 'string' &&
@@ -232,4 +241,4 @@ async function request(file, args) {
   }
 }
 
-module.exports = {operations, parse, createControl, request, usage};
+module.exports = {reviews, operations, parse, createControl, request, usage};

@@ -177,3 +177,18 @@ test('status subcommands name their project and discovery never contacts the edi
     await assert.rejects(request(session.descriptor,[action,id,'unexpected']));
   }
 });
+
+test('review requests accept only named screens and a single project ID, completion works offline',async t=>{
+  const {control}=setup(t);
+  const session=await control.start();
+  const sections=['connections','attempts','attention','events','sessions','workspaces','tools','workflows'];
+  for(const kind of sections)assert.deepEqual(await request(session.descriptor,['review',kind,'p']),{action:'review',kind,id:'p'});
+  for(const kind of ['constructor','__proto__','toString','ucli.stopModel','commands','send','tool'])
+    await assert.rejects(request(session.descriptor,['review',kind,'p']));
+  await assert.rejects(request(session.descriptor,['review','tools','p','extra']));
+  await assert.rejects(request(session.descriptor,['review','sessions','']));
+  assert.deepEqual(await cli(session,['workspaces']),{action:'workspaces'});
+  await control.stop();
+  const result=await execute(process.execPath,[session.cli,'complete','review','a'],{windowsHide:true});
+  assert.deepEqual(result.stdout.trim().split(/\s+/),['attempts','attention']);
+});
