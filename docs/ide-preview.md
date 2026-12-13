@@ -1,4 +1,4 @@
-# UCLI 0.12.0 development preview
+# UCLI 0.13.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -13,6 +13,12 @@ From a checkout with the portable Windows editor already prepared, run `python t
 | Ctrl+Alt+Shift+V | Voice |
 | Ctrl+Alt+Shift+F | Search saved local prompts |
 | Ctrl+Alt+Shift+I | Jump to the next visible unread item |
+
+## Check a result
+
+While an answer streams, expand **Activity** to inspect its progress. You can scroll back, continue drafting and copy a code block or the visible answer. A stopped reply stays marked as uncertain if cancellation was never confirmed.
+
+On a saved briefing, choose **Offline digest** to read short excerpts grouped by source. Select one to highlight the original saved line. Review the digest before appending it to your Agent draft. A full briefing and its digest share one delivery receipt.
 
 ## Review settings and replies
 
@@ -74,6 +80,9 @@ Enable local control in one trusted window first. Keep its session descriptor pr
 ```powershell
 node ide/extension/ucli-ide.js complete
 node ide/extension/ucli-ide.js capabilities
+node ide/extension/ucli-ide.js workspaces
+node ide/extension/ucli-ide.js complete review a
+node ide/extension/ucli-ide.js review connections PROJECT_ID
 node ide/extension/ucli-ide.js tools
 node ide/extension/ucli-ide.js tool REGISTRATION_ID
 node ide/extension/ucli-ide.js overview PROJECT_ID
@@ -91,6 +100,8 @@ node ide/extension/ucli-ide.js watch PANE_ID
 node ide/extension/ucli-ide.js output PANE_ID
 node ide/extension/ucli-ide.js draft AGENT_ID unique_request_001 "Review the latest result"
 ```
+
+**workspaces** lists open projects and the active project ID. **review** asks to open a named screen for that active project. Select **Open review** in the editor to dispatch it. The receipt confirms dispatch only. Later decisions stay local. A script cannot supply a command, confirm a prompt or retrieve the picker selection.
 
 **capabilities** returns the local API version, operation names and approval requirements. **complete** prints names matching an optional prefix offline. **overview** requires the active project ID and reports counts, provider and attempt states, plus workflow steps and dependencies. It omits account IDs, prompts, answers and notes.
 

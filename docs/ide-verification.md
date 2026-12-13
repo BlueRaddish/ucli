@@ -1,5 +1,14 @@
 # IDE verification
 
+## Windows development preview 0.13.0
+
+December 20, 2026. Repeat the 0.12.0 Windows and Node commands and run `python -B ide/tests/check_chat.py`. Node passed 288 tests. VSCodium passed 184 checks at `.build/ide/qa-20261220T010250/receipt.json`.
+
+- Asked a separate CLI process to open a model connection review in the selected project. A different project was rejected. The Windows editor required approval, opened the actual picker and returned only a dispatch receipt.
+- Stored a local note, generated an offline digest, opened the cited line in the saved briefing and reviewed a draft handoff. A second handoff was unavailable. This tests source-linked excerpts without a model call.
+- The Agent pane displayed a partial code block as inert text. A split Unicode reply finished while the next draft and expanded prompt stayed intact. The interrupted request showed the stop request and an uncertain result in its timeline. Search and a cancelled history review sent nothing. The timeline and answer survived restart.
+- Offline Chromium checks covered selection, scroll position, draft updates, code copying and permission denial with a replacement clipboard. Native clipboard transfers, live providers and actual provider tool events remain unverified.
+
 ## Windows development preview 0.12.0
 
 December 20, 2026. The serial Node suite passed 273 tests. The Windows editor passed 173 checks at `.build/ide/qa-20261220T005355/receipt.json` with generated speech and the local test listener. Reproduce with `node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js` and `$env:UCLI_CHECK_SPEECH='1'` followed by `python tools/ide.py check`.
