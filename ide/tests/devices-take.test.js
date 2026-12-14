@@ -167,6 +167,34 @@ test('a wrong nonce consumes the pipe without sharing audio or admitting retries
   assert.equal((await offer()).state,'open');
 });
 
+test('the editor rejects short, oversized, altered and noncanonical bytes even on the expected local pipe',pipeTest,async()=>{
+  const changed=Buffer.from(sample);
+  changed[changed.length-1]^=1;
+  const malformed=Buffer.from(sample);
+  malformed.writeUInt32LE(48000,24);
+  for(const payload of [sample.subarray(0,-2),Buffer.concat([sample,Buffer.alloc(2)]),changed,malformed]){
+    const take={id:randomUUID(),deviceId:randomUUID(),state:'ready',until:Date.now()+30000,bytes:sample.length,
+      digest:digest(payload===malformed?malformed:sample)};
+    const nonce=secret();
+    const pipeId=digest(JSON.stringify(['ucli-wav-v1',nonce,take.id,take.deviceId,take.until,take.bytes,take.digest]));
+    const prefix=process.platform==='win32'?'\\\\.\\pipe\\ucli-wav-':'\0ucli-wav-';
+    let connected=false;
+    const server=net.createServer(socket=>{
+      socket.on('error',()=>{});
+      socket.once('data',()=>{
+        connected=true;
+        socket.end(payload);
+      });
+    });
+    server.listen(prefix+pipeId);
+    await once(server,'listening');
+    try{
+      await assert.rejects(receiveTake({nonce,pipeId,bytes:sample.length},take),/failed or expired/);
+      assert(connected);
+    }finally{await new Promise(resolve=>server.close(resolve));}
+  }
+});
+
 for(const action of ['stop','revoke','forget','timeout'])test('an unclaimed pipe is disabled by '+action,pipeTest,async t=>{
   const {e,a,admin,offer,current,advance}=await fixture(t);
   await e.upload(a.token,(await offer()).id,stream());
