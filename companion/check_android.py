@@ -151,8 +151,12 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
         wait_screen('0 unread')
         if wav:check_wav(pending['id'])
         admin('revoke',id=pending['id'])
-        click('Sync now')
+        assert not admin('status')['devices']
+        # A scheduled refresh can already have removed the dashboard. Wait for
+        # the actual revocation result instead of clicking a disappearing button.
         nodes = wait_screen('Request access')
+        assert any('Disconnected' in n['text'] for n in nodes)
+        assert not any('Sync now' in n['text'] for n in nodes)
         assert not any('Review keyboard' in n['text'] for n in nodes)
         print('Sync, read and revocation passed',flush=True)
     finally:
