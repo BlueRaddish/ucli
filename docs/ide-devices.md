@@ -27,6 +27,39 @@ On hosts that advertise a supported sync store, **Share preference snapshot with
 3. Name the device, enter the single-use ten-digit code, then select **Review request** in UCLI. Compare the twelve characters displayed on both screens. Approve only a match. Invitations and pending approvals each expire after two minutes. Five wrong codes invalidate the invitation.
 4. **Revoke a device** rejects future requests immediately. Existing copies can remain on a disconnected device. The browser clears its displayed data on the next rejected sync. **Stop device service** ends all grants. Reloading the tab loses its in-memory credential. Remove abandoned tabs through the editor to reclaim one of the six slots.
 
+## Receive a recording in Voice
+
+Use an approved tab and a trusted local Windows workspace. Restart a worker
+from an older build and pair the tab again before using this feature.
+
+1. Select **Devices → Receive one WAV**. Choose the exact tab by name and
+   ID. Review the project path and tab ID, then choose **Allow for 2 minutes**.
+   Only that tab can send one file. The time limit covers upload and review.
+2. On that tab, find **Send to desktop Voice**. Select **Choose exported WAV**,
+   inspect the recording details, then select **Send once**. Use a WAV from
+   the offline Recorder or a matching file with a standard 44-byte PCM
+   header, 16 kHz mono samples and 16-bit depth. The limit is five minutes.
+3. Return to **Devices → Receive one WAV**. Use **Refresh status** if
+   necessary. **Discard transfer** ends the invitation and releases the
+   worker's audio. When ready, choose **Review in Voice**.
+4. Check the project, device, size, duration and effect on the existing
+   transcript and **Retry audio**. **Transcribe locally** collects the
+   recording once. Cancelling this dialog leaves it pending until expiry.
+   A busy Voice tab or another project's open transcript blocks collection.
+
+Voice switches to **Transcript**. Recognition appends to the existing
+text. The new take replaces retry audio and clears any rewrite preview,
+note selection, spoken conversation and previous output target. It cannot
+start a microphone, play sound, issue a command, send a prompt or edit a
+file. Use **Retry audio** to retry recognition. **Clear** or closing Voice
+releases the recording.
+
+The worker and editor handle the audio in memory over a one-use local
+pipe. The exported file on the sending device remains under your control.
+If Voice stops or the project or transcript changes during collection, an
+already claimed transfer can be lost. Check Devices before sending again.
+The transfer never retries automatically.
+
 ## Choose where an alert appears
 
 For manual shares, select a route and review the complete text. **Every route stores the same copy in the shared inbox, visible to all current and future approved tabs.** The choice changes which device can interrupt you. A worker started before these options existed needs to be stopped and restarted.

@@ -4,7 +4,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
-const {configure,heartbeat,owner,HOUR,DAY,voiceFingerprint}=require('./devices-worker');
+const {configure,heartbeat,owner,HOUR,DAY,voiceFingerprint,receiveTake}=require('./devices-worker');
 const {localTime,parseTime,quietAt,sameEvent}=require('./assistant-store');
 const {createProfile}=require('./devices-profile');
 const {createRouting,reference}=require('./devices-routing');
@@ -41,7 +41,7 @@ function reviewUpdate({context,p,info,row,activity,ensure,call,routing,speakResu
       if(!result?.ok)throw new Error('Shared speech reservation unavailable.');
     }});
 }
-function createDevices(context,{project,activity,appendDraft,snapshot,speakResult,refresh=()=>{}}){
+function createDevices(context,{project,activity,appendDraft,snapshot,speakResult,importTake,refresh=()=>{}}){
   const storage=context.storageUri;
   let busy=false,view;
   function ensure(p){
@@ -142,6 +142,78 @@ function createDevices(context,{project,activity,appendDraft,snapshot,speakResul
     if(!await confirm(p,'Revoke “'+choice.label+'”?',[choice.id,'Future requests will be rejected. Previously viewed or copied content cannot be withdrawn.'],'Revoke'))return;
     await call(p,info,'revoke',{id:choice.id});
     say('Device access revoked.');
+  }
+  function takeLabel(data){
+    if(data.wav!==1)return 'Restart the service to enable WAV transfers';
+    const take=data.take;
+    if(!take)return 'One paired tab · Two minutes';
+    const device=data.devices.find(d=>d.id===take.deviceId);
+    const status={open:'Waiting',receiving:'Receiving',ready:'Ready'}[take.state];
+    return status+' · '+(device?label(device.name):'Device unavailable');
+  }
+  async function receive(p,info,data){
+    if(data.wav!==1||!importTake||!receiveTake)throw new Error('Restart the device service on this build for WAV transfers.');
+    if(!data.take){
+      if(!data.devices.length)return say('Pair a tab before receiving a WAV.');
+      const choice=await ui.showQuickPick(data.devices.map(device=>({
+        label:label(device.name),description:device.id,detail:'Approved '+localTime(device.at),device
+      })),{title:'Receive one WAV · '+p.name,placeHolder:'Choose the exact approved tab',matchOnDescription:true});
+      if(!choice)return;
+      const {device}=choice;
+      if(!await confirm(p,'Allow one WAV from this tab?',[
+        p.path,choice.label+' · '+device.id,
+        'Only this tab can transfer one mono 16 kHz, 16-bit PCM WAV up to five minutes. The invitation expires in two minutes.',
+        'Audio stays in memory. Return to Devices to review or discard it. Nothing is transcribed automatically.'
+      ],'Allow for 2 minutes'))return;
+      const offer=await call(p,info,'offerTake',{deviceId:device.id});
+      ensure(p);
+      if(offer?.deviceId!==device.id||offer.state!=='open')throw new Error('Check the current transfer in Devices.');
+      return say('Waiting for '+choice.label+' until '+new Date(offer.until).toLocaleTimeString()+
+        '. Send one WAV on that tab, then return to Devices → Receive one WAV.');
+    }
+    const {id,deviceId}=data.take;
+    const device=data.devices.find(d=>d.id===deviceId);
+    const verify=current=>{
+      ensure(p);
+      if(!device||current.wav!==1||current.take?.id!==id||current.take.deviceId!==deviceId||
+        current.take.until<=Date.now()||!current.devices.some(d=>d.id===deviceId&&d.name===device.name))
+        throw new Error('This transfer changed or expired. Reopen Devices.');
+    };
+    for(;;){
+      verify(data);
+      const take=data.take;
+      const choices=[{label:'Refresh status',action:'refresh'},{label:'Discard transfer',action:'discard'}];
+      if(take.state==='ready')choices.unshift({label:'Review in Voice…',action:'review',
+        description:take.bytes+' bytes',detail:'Review the transcript and retry audio before local transcription.'});
+      const picked=await ui.showQuickPick(choices,{title:takeLabel(data)+' · '+p.name,
+        placeHolder:device.id+' · Expires '+new Date(take.until).toLocaleTimeString()});
+      if(!picked)return;
+      verify(data);
+      if(picked.action==='discard'){
+        if(await confirm(p,'Discard this WAV transfer?',[p.path,label(device.name)+' · '+deviceId,
+          'Ends this invitation and releases any received audio from memory.'],'Discard')){
+          await call(p,info,'cancelTake',{id});say('WAV transfer discarded.');
+        }
+        return;
+      }
+      if(picked.action==='refresh'){data=await call(p,info,'status');continue;}
+      if(picked.action!=='review'||take.state!=='ready')return;
+      return importTake({projectId:p.id,projectPath:p.path,deviceId,deviceName:label(device.name),
+        bytes:take.bytes,digest:take.digest,until:take.until,
+        async claim(check){
+          const current=await call(p,info,'status');
+          verify(current);
+          if(current.take.state!=='ready'||current.take.digest!==take.digest||
+            current.take.bytes!==take.bytes||current.take.until!==take.until)
+            throw new Error('The WAV changed. Review the current transfer in Devices.');
+          check();
+          const receipt=await call(p,info,'collectTake',{id,deviceId,digest:take.digest});
+          ensure(p);check();
+          const audio=await receiveTake(receipt,take);
+          ensure(p);check();
+          return audio;
+        }});
+    }
   }
   async function publish(p,info,data){
     if(data.routing!==1)throw new Error('Restart this device service to use reviewed delivery routes.');
@@ -280,7 +352,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,speakResul
     if(!answer)return;
     await call(p,info,'quiet',{value:answer.value});
   }
-  const commands={settings,pair,stop,revoke,review,publish,updates,schedules,quiet};
+  const commands={settings,pair,stop,revoke,review,receive,publish,updates,schedules,quiet};
   function status(){
     if(!view||project()?.id!==view.id||view.until<Date.now())return {label:'Devices',detail:'Check local worker status'};
     return {label:'Devices · '+view.count,detail:'Last checked '+localTime(view.checked)+' · '+view.pending+' pending requests'};
@@ -318,6 +390,7 @@ function createDevices(context,{project,activity,appendDraft,snapshot,speakResul
           ['review','Review device requests…',pending+' waiting'],
           ['publish','Share an update…','Preview one message, draft or event'],
           ['updates','Shared inbox…',data.entries.length+' updates'],
+          ...(importTake&&process.platform==='win32'?[['receive','Receive one WAV…',takeLabel(data)]]:[]),
           ['schedules','Device schedules…',data.jobs.length+' jobs'],
           ['quiet','Notification rules…',data.quiet==='mute'?'Muted':data.quiet?data.quiet.start+'–'+data.quiet.end:'No quiet hours'],
           ['settings','Identity and settings…','Optional GitHub label · Delivery preferences'],

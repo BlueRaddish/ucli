@@ -11,6 +11,7 @@ const {guidedPrompt}=require('./voice-guided');
 const {captureTarget,validTarget,searchTakes,cleanup,questionCurrent}=require('./voice-review');
 const {MAX_MS,MAX_WAV,LIMIT,gesture,normalizeWav,encodePCM,validRule,cleanWord,applyVocabulary,assistantAction}=require('./voice-core');
 const layout=require('./voice-view');
+const {canonical:canonicalTake}=require('./devices-take');
 const DEFAULT={label:'Windows default microphone',token:'default'};
 const destinations=new Set(['review','editor','draft','assistant','question','conversation']);
 
@@ -29,7 +30,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
   let text='',muted=false,pending=false,choosing=false,disposed=false;
   let target,draft,question,previousTake,selectedNote,exchange,wordsEnabled=true;
   const spoken=new Set();
-  let reviewTicket=0;
+  let reviewTicket=0,takeOwner;
   const local=gesture(action=>trigger(action,false),gestureClock);
   const globalChord=gesture(action=>trigger(action,true),gestureClock);
   const key=()=> 'ucli.voice.words.v1.'+owner.id;
@@ -301,6 +302,50 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(!chosen)return;
     check(view);input=chosen;
     post('Input selected. The microphone is off.');
+  }
+  async function importTake({projectId,projectPath,deviceId,deviceName,bytes,digest,until,claim}){
+    if(process.platform!=='win32')throw new Error('Local transcription requires Windows speech.');
+    if(job||pending||choosing)throw new Error('Finish the current Voice action before receiving a WAV.');
+    if(!deviceId||!deviceName||!Number.isInteger(bytes)||bytes<=44||bytes%2||bytes>MAX_MS*32+44||
+      !/^[0-9a-f]{64}$/.test(digest)||!Number.isSafeInteger(until)||typeof claim!=='function')
+      throw new Error('Invalid WAV transfer. Check Devices.');
+    if(text.trimEnd().length>=LIMIT-1)throw new Error('Shorten your Voice transcript before receiving a WAV.');
+    const view=panel,ticket=++reviewTicket,rev=revision,retry=lastWave,mode=destination;
+    const checkTake=()=>{
+      if(!trusted()||project()?.id!==projectId||project()?.path!==projectPath||
+        panel&&(owner?.id!==projectId||owner.path!==projectPath))
+        throw new Error('Reopen Devices in the original trusted Voice project.');
+      if(Date.now()>=until)throw new Error('The WAV transfer expired. Request a new transfer.');
+      if(ticket!==reviewTicket||rev!==revision||panel!==view||lastWave!==retry||mode!==destination||job||pending)
+        throw new Error('Voice changed or stopped. Check the transfer in Devices before retrying.');
+    };
+    checkTake();
+    choosing=true;takeOwner={projectId,projectPath};
+    try{
+      const seconds=(bytes-44)/32000;
+      const detail=[projectPath,deviceName+' · '+deviceId,
+        bytes+' bytes · '+(seconds<0.01?'<0.01':seconds.toFixed(2))+' seconds · 16 kHz mono PCM',
+        'Expires '+new Date(until).toLocaleTimeString()+' · Collected once after confirmation.',
+        text?'Append recognized words to your current transcript ('+text.length+' characters).':'Start an editable transcript.',
+        retry?'Replace the current Retry audio with this WAV.':'Keep this WAV in memory for Retry audio.',
+        'Switch to Transcript and clear any pending rewrite, note, conversation and destination binding.',
+        'No microphone, playback, model request or automatic send. Clear or close Voice to release the audio.'
+      ].join('\n\n');
+      if(await ui.showInformationMessage('Transcribe this WAV on this computer?',{modal:true,detail},
+        'Transcribe locally')!=='Transcribe locally')return;
+      checkTake();
+      const wave=await claim(checkTake);
+      checkTake();
+      // Keep only canonical PCM from the reviewed, single-use transfer.
+      if(!canonicalTake(wave)||wave.length!==bytes||crypto.createHash('sha256').update(wave).digest('hex')!==digest)
+        throw new Error('The received WAV does not match the review. Request a new transfer.');
+      home(false);
+      check();
+      target=draft=question=previousTake=selectedNote=exchange=undefined;
+      destination='review';lastWave=wave;
+      post('WAV received. Preparing the transcript.',{value:text,reset:true});
+      transcribe('the reviewed WAV from '+deviceName);
+    }finally{choosing=false;takeOwner=undefined;}
   }
   async function importFile(view,chosen){
     const result=chosen?[chosen]:await ui.showOpenDialog({title:'Transcribe a local or transferred phone recording',
@@ -735,7 +780,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     view.webview.onDidReceiveMessage(async msg=>{
       if(panel!==view)return;
       try{
-        if(msg.type==='ready')return post('Microphone off',{value:text});
+        if(msg.type==='ready')return post(job?.kind==='transcribe'?'Transcribing on this computer…':'Microphone off',{value:text});
         if(msg.type==='cancel'||msg.type==='stop')return await action(view,msg.type);
         check(view);
         if(msg.type==='edit'){saveCurrent(msg.text);return;}
@@ -747,6 +792,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     });
   }
   context.subscriptions.push(projects.onChange(()=>{
+    if(!panel&&takeOwner&&(project()?.id!==takeOwner.projectId||project()?.path!==takeOwner.projectPath))reviewTicket++;
     if(panel&&(owner?.id!==project()?.id||owner.path!==project()?.path)){
       local.reset();disable();cancel('Project changed. Return to this project or reopen Voice.');
     }
@@ -757,7 +803,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       if(job&&job.source!=='global'&&['live','liveFixture','capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
-  return {home,stop,speakResult,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
+  return {home,stop,speakResult,importTake,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
     importAudio:async()=>{home();await action(panel,'import');},
     liveFixture:async uri=>{
       if(!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');
