@@ -7,6 +7,7 @@ const http=require('node:http');
 const {randomUUID,randomInt,createHash}=require('node:crypto');
 const {quietAt}=require('./assistant-store');
 const {html,script,style}=require('./devices-page');
+const {createTakes,receiveTake}=require('./devices-take');
 
 const HOUR=3600000,DAY=24*HOUR;
 const isId=id=>typeof id==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
@@ -127,6 +128,11 @@ function advance(state,now){
 function createEngine(cfg,initial,save,clock=Date.now){
   let data=initial,code,waiting,chain=Promise.resolve(),closed=false;
   const devices=new Map();
+  const takes=createTakes(clock);
+  const visibleTake=deviceId=>{
+    const take=takes.view(deviceId);
+    return take?{take}:{};
+  };
   requireValue(data?.version===1&&data.id===cfg.id&&Array.isArray(data.entries)&&Array.isArray(data.jobs)&&
     Array.isArray(data.requests)&&data.entries.length<=100&&data.jobs.length<=32&&data.requests.length<=200,
     'Unsupported device storage.');
@@ -134,6 +140,7 @@ function createEngine(cfg,initial,save,clock=Date.now){
     const op=chain.then(async()=>{
       requireValue(!closed,'Service stopped.');
       const now=clock();
+      takes.expire();
       if(code&&now>=code.until)code=undefined;
       if(waiting&&now>=waiting.until)waiting=undefined;
       return task(now);
@@ -156,10 +163,15 @@ function createEngine(cfg,initial,save,clock=Date.now){
   function admin(m){
     return serialize(now=>{
       if(m.action==='status')return {
-        routing:1,voice:1,project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
+        routing:1,voice:1,wav:1,...visibleTake(),project:cfg.project,entries:data.entries,jobs:data.jobs,requests:data.requests,quiet:data.quiet,
         devices:[...devices.values()].map(d=>({id:d.id,name:d.name,at:d.at,last:d.last})),
         waiting:waiting&&{name:waiting.name,id:waiting.id,check:waiting.check,until:waiting.until}
       };
+      if(m.action==='cancelTake')return takes.cancel(m.id);
+      if(m.action==='offerTake'||m.action==='collectTake'){
+        requireValue(isId(m.deviceId)&&[...devices.values()].some(d=>d.id===m.deviceId),'Device not connected.');
+        return m.action==='offerTake'?takes.offer(m.deviceId):takes.collect(m);
+      }
       if(m.action==='voiceStatus'||m.action==='claimVoice'){
         const entry=data.entries.find(row=>row.id===m.id);
         requireValue(entry&&isId(m.id)&&voiceFingerprint(entry)===m.fingerprint,'The shared result changed or expired.');
@@ -195,11 +207,13 @@ function createEngine(cfg,initial,save,clock=Date.now){
       if(m.action==='revoke'){
         const key=[...devices].find(([,d])=>d.id===m.id)?.[0];
         requireValue(key,'Device not connected.');
+        takes.revoke(m.id);
         devices.delete(key);
         return {ok:true};
       }
       if(m.action==='stop'){
         closed=true;
+        takes.stop();
         devices.clear();code=undefined;waiting=undefined;
         return {stopping:true};
       }
@@ -294,6 +308,17 @@ function createEngine(cfg,initial,save,clock=Date.now){
     });
   }
 
+  async function upload(secret,id,req){
+    const receive=await serialize(now=>{
+      requireValue(validSecret(secret)&&isId(id));
+      const device=devices.get(digest(secret));
+      requireValue(device,'Pairing required.');
+      const read=takes.reserve(device.id,id,req);
+      device.last=now;
+      return read;
+    });
+    return receive();
+  }
   function phone(secret,m){
     return serialize(async now=>{
       requireValue(validSecret(secret)&&m&&typeof m.action==='string');
@@ -313,9 +338,10 @@ function createEngine(cfg,initial,save,clock=Date.now){
       const device=devices.get(hash);
       requireValue(device,'Pairing required.');
       device.last=now;
-      if(m.action==='forget'){devices.delete(hash);return {ok:true};}
+      if(m.action==='forget'){takes.revoke(device.id);devices.delete(hash);return {ok:true};}
       if(m.action==='sync')return {
         project:cfg.project,name:device.name,at:now,quiet:data.quiet==='mute'||quietAt(data.quiet,now),
+        ...visibleTake(device.id),
         entries:data.entries.map(publicEntry),
         jobs:data.jobs.map(({id,text,kind,due,every,paused,last,revision=0})=>({id,text,kind,due,every,paused,last,revision})),
         requests:data.requests.filter(r=>r.device===device.id).map(({id,state,kind,target,at,operation})=>({id,state,kind,target,at,operation}))
@@ -374,7 +400,7 @@ function createEngine(cfg,initial,save,clock=Date.now){
       });
     });
   }
-  return {admin,phone,tick,closed:()=>closed};
+  return {admin,phone,upload,tick,closed:()=>closed};
 }
 
 function serve(engine,port){
@@ -391,8 +417,25 @@ function serve(engine,port){
     if(req.headers.host!==authority||req.socket.remoteAddress!=='127.0.0.1')return reply(403,'{}');
     if(req.method==='GET'&&assets.has(req.url))return reply(200,...assets.get(req.url));
     if(req.method!=='POST'||req.url!=='/device'||req.headers.origin!=='http://'+authority||
-       req.headers['content-type']!=='application/json'||!/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization||''))
+       !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization||'')||
+       ['host','origin','content-type','authorization'].some(key=>req.headersDistinct[key]?.length!==1))
       return reply(403,'{}');
+    if(req.headers['content-type']==='audio/wav'){
+      const id=req.headers['x-ucli-take'];
+      if(!isId(id)||req.headers['content-encoding']!==undefined||req.headers['transfer-encoding']!==undefined)
+        return reply(403,'{}');
+      try{
+        const ok=await engine.upload(req.headers.authorization.slice(7),id,req);
+        if(!res.destroyed)reply(200,JSON.stringify(ok));
+      }catch(error){
+        if(!res.destroyed){
+          res.setHeader('Connection','close');
+          reply(error.message==='Pairing required.'?401:error.statusCode===413?413:400,'{}');
+        }
+      }
+      return;
+    }
+    if(req.headers['content-type']!=='application/json'||req.headers['x-ucli-take']!==undefined)return reply(403,'{}');
     if(!(Number(req.headers['content-length'])>0&&Number(req.headers['content-length'])<=16384))return reply(413,'{}');
     try{
       const chunks=[];
@@ -416,10 +459,11 @@ async function run(root,id,lease){
   let engine;
   // A fixed, exclusive loopback listener fences concurrent starts for this
   // profile. Never advertise status before the process owns the port.
-  const server=serve({phone:(...args)=>{
+  const dispatch=method=>(...args)=>{
     requireValue(engine,'Service starting.');
-    return engine.phone(...args);
-  }},cfg.port);
+    return engine[method](...args);
+  };
+  const server=serve({phone:dispatch('phone'),upload:dispatch('upload')},cfg.port);
   await new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen({host:'127.0.0.1',port:cfg.port,exclusive:true},resolve);
@@ -469,4 +513,4 @@ async function run(root,id,lease){
 }
 
 if(require.main===module)run(...process.argv.slice(2)).catch(()=>{process.exitCode=1;});
-module.exports={createEngine,createData,voiceFingerprint,configure,heartbeat,owner,run,HOUR,DAY};
+module.exports={createEngine,createData,voiceFingerprint,configure,heartbeat,owner,receiveTake,run,HOUR,DAY};
