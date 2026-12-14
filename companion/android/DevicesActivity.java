@@ -2,7 +2,10 @@ package dev.blueraddish.ucli.companion;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -16,7 +19,9 @@ import java.io.IOException;
 /** The dashboard has no file bridge, persistent sign-in or general navigation. */
 public final class DevicesActivity extends Activity {
     private LinearLayout root;
-    private WebView dashboard;
+    private WebView dashboard, source;
+    private static final int OPEN_WAV = 66;
+    private ValueCallback<Uri[]> pending;
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -103,7 +108,13 @@ public final class DevicesActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptCookie(false);
-        dashboard.setWebChromeClient(new WebChromeClient());
+        dashboard.setSaveEnabled(false);
+        dashboard.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                                        FileChooserParams params) {
+                return pick(view, origin, callback, params);
+            }
+        });
         dashboard.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return true;
@@ -125,6 +136,56 @@ public final class DevicesActivity extends Activity {
         dashboard.loadUrl(origin + "/");
     }
 
+    // Never hand a broad URI permission, FileProvider URL or camera intent to
+    // the dashboard. Only the system document picker's single local WAV.
+    private boolean pick(WebView view, String origin, ValueCallback<Uri[]> callback,
+                         WebChromeClient.FileChooserParams params) {
+        boolean allowed = view == dashboard && (origin + "/").equals(view.getUrl()) &&
+            pending == null && params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN &&
+            !params.isCaptureEnabled();
+        String[] types = params == null ? null : params.getAcceptTypes();
+        if (types == null || types.length == 0) allowed = false;
+        else for (String type : types)
+            if (!"audio/wav".equals(type) && !"audio/x-wav".equals(type)) allowed = false;
+        if (!allowed) {
+            callback.onReceiveValue(null);
+            return true;
+        }
+        pending = callback;
+        source = view;
+        Intent request = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/wav", "audio/x-wav", "audio/wave"})
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+        try { startActivityForResult(request, OPEN_WAV); }
+        catch (RuntimeException unavailable) { finishPick(null); }
+        return true;
+    }
+
+    private void finishPick(Uri uri) {
+        ValueCallback<Uri[]> callback = pending;
+        pending = null;
+        source = null;
+        if (callback != null) callback.onReceiveValue(uri == null ? null : new Uri[]{uri});
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != OPEN_WAV || pending == null) return;
+        Uri chosen = null;
+        if (result == RESULT_OK && data != null && source == dashboard && data.getClipData() == null) {
+            Uri uri = data.getData();
+            try {
+                if (uri != null && "content".equals(uri.getScheme()) &&
+                    DocumentsContract.isDocumentUri(this, uri) && !DocumentsContract.isTreeUri(uri) &&
+                    checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED) chosen = uri;
+            } catch (RuntimeException unavailable) { /* Invalid or inaccessible provider. */ }
+        }
+        finishPick(chosen);
+    }
+
     private void confirmClose() {
         new android.app.AlertDialog.Builder(this).setTitle("Close this session?")
             .setMessage("Unsent changes will be lost. Revoke access in the editor or use Disconnect this tab before closing.")
@@ -137,6 +198,7 @@ public final class DevicesActivity extends Activity {
     }
 
     private void dispose() {
+        finishPick(null);
         root.removeAllViews();
         if (dashboard != null) {
             dashboard.stopLoading();

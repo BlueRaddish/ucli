@@ -41,6 +41,21 @@ const html=`<!doctype html>
     <button id="retry">Retry this request</button>
     <button id="drop">Stop retrying</button>
   </div>
+  <section id="wav" hidden aria-labelledby="wavTitle">
+    <span class="overline">Voice · One recording</span>
+    <h2 id="wavTitle">Send to desktop Voice</h2>
+    <p id="wavScope" class="hint"></p>
+    <p id="wavStatus" role="status"></p>
+    <div id="wavReview" hidden>
+      <p id="wavDetails"></p>
+      <p class="hint">Send only this recording through your private connection. The editor must approve local transcription. No model request will run.</p>
+      <div class="actions">
+        <button id="wavCancel">Cancel</button>
+        <button id="wavSend" class="primary">Send once</button>
+      </div>
+    </div>
+    <button id="wavPick">Choose exported WAV</button>
+  </section>
   <nav aria-label="View">
     <button id="inboxTab" aria-pressed="true">Inbox</button>
     <button id="jobsTab" aria-pressed="false">Schedules</button>
@@ -109,7 +124,7 @@ nav{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:20px 0}
 nav button{border:none;border-radius:0;background:none;color:var(--muted);flex:auto;padding-inline:4px}
 nav button[aria-pressed=true]{color:var(--accent);box-shadow:inset 0 -3px var(--accent)}
 .bar{margin-bottom:12px}
-article,#outbox{border-radius:12px;border:1px solid var(--line);background:var(--paper);padding:18px;margin:12px 0}
+article,#outbox,#wav{border-radius:12px;border:1px solid var(--line);background:var(--paper);padding:18px;margin:12px 0}
 article[data-unread=yes]{border-inline-start:4px solid var(--accent)}
 .meta strong{color:var(--accent)}
 .actions{margin-top:14px;justify-content:flex-end}
@@ -119,6 +134,8 @@ footer p{flex:1 1 240px}
 #notice[data-error=yes],#problem{color:var(--warning)}
 dialog{width:min(480px,92vw);max-height:90vh;overflow:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px}
 dialog::backdrop{background:#09131e99}
+#wav h2{margin-top:4px}
+#wav .actions{margin-top:10px}
 #context{max-height:15vh;overflow:auto;font-size:14px;color:var(--muted)}
 #time{margin-top:6px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
@@ -161,7 +178,127 @@ function mobile(){
       return await result.json();
     }finally{clearTimeout(timer);}
   }
+  // One active desktop invitation. Keep its bytes out of the text request
+  // queue and discard them when this tab, grant or invitation changes.
+  let take;
+  function discardAudio(t){
+    t.bytes?.fill(0);
+    t.bytes=undefined;
+    $('wavDetails').textContent='';
+    $('wavReview').hidden=true;
+  }
+  function forgetTake(){
+    if(!take)return;
+    clearTimeout(take.timer);
+    take.controller?.abort();
+    take.picker.remove();
+    discardAudio(take);
+    take=undefined;
+    $('wav').hidden=true;
+    $('wavScope').textContent=$('wavStatus').textContent='';
+  }
+  function wavStatus(text,canPick=false){
+    $('wavStatus').textContent=text;
+    $('wavPick').hidden=!canPick;
+  }
+  function openTake(t){
+    return t&&t===take&&secret&&paired&&!t.attempted&&t.state==='open'&&Date.now()<t.deadline;
+  }
+  function canonicalWav(bytes){
+    if(bytes.length<46||bytes.length>9600044||bytes.length%2)return false;
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+    const word=offset=>view.getUint32(offset,true);
+    const short=offset=>view.getUint16(offset,true);
+    return word(0)===0x46464952&&word(4)===bytes.length-8&&word(8)===0x45564157&&
+      word(12)===0x20746d66&&word(16)===16&&short(20)===1&&short(22)===1&&
+      word(24)===16000&&word(28)===32000&&short(32)===2&&short(34)===16&&
+      word(36)===0x61746164&&word(40)===bytes.length-44;
+  }
+  async function chooseWav(t){
+    if(!openTake(t)||t.reading||t.bytes)return;
+    const file=t.picker.files[0];
+    t.picker.value='';
+    if(!file)return;
+    t.reading=true;
+    wavStatus('Checking the WAV on this device…');
+    let bytes;
+    try{
+      if(file.size<46||file.size>9600044)throw new Error();
+      bytes=new Uint8Array(await file.slice(0,9600045).arrayBuffer());
+      if(!openTake(t))return;
+      if(file.size!==bytes.length||!canonicalWav(bytes))throw new Error();
+      const seconds=((bytes.length-44)/32000).toFixed(2);
+      $('wavDetails').textContent=seconds+' seconds · '+bytes.length+' bytes · 16 kHz mono';
+      t.bytes=bytes;
+      wavStatus('Review this recording before sending.');
+      $('wavReview').hidden=false;
+      $('wavCancel').focus();
+    }catch{
+      if(openTake(t))wavStatus('Choose a WAV exported by UCLI Recorder, up to five minutes.',true);
+    }finally{
+      if(bytes&&t.bytes!==bytes)bytes.fill(0);
+      t.reading=false;
+    }
+  }
+  function showTake(data){
+    const offer=data.take;
+    if(!offer||offer.until<=data.at){forgetTake();return;}
+    if(!take||take.id!==offer.id||take.deviceId!==offer.deviceId){
+      forgetTake();
+      // Each picker belongs to just one grant, even across delayed OS callbacks.
+      const picker=el('input');
+      picker.type='file';picker.accept='audio/wav,audio/x-wav';picker.hidden=true;picker.autocomplete='off';
+      $('wav').append(picker);
+      const t=take={id:offer.id,deviceId:offer.deviceId,picker,deadline:Date.now()+offer.until-data.at};
+      picker.onchange=()=>void chooseWav(t);
+      t.timer=setTimeout(()=>{
+        if(t===take){forgetTake();notice('Voice invitation expired. Check the editor before trying again.');}
+      },offer.until-data.at);
+      $('wavScope').textContent=data.project+' · Until '+when(t.deadline);
+      $('wav').hidden=false;
+      wavStatus('Select one WAV exported from UCLI Recorder.',true);
+    }
+    take.state=offer.state;
+    if(take.state==='ready'||take.state==='receiving'){
+      discardAudio(take);
+      take.attempted=true;
+      wavStatus(take.state==='ready'?'Recording received. Review it in the editor.':'Desktop is receiving this take…');
+    }
+  }
+  $('wavPick').onclick=event=>{
+    if(event.isTrusted&&openTake(take)&&!take.reading&&!take.bytes)take.picker.click();
+  };
+  $('wavCancel').onclick=()=>{
+    if(!openTake(take))return;
+    discardAudio(take);
+    wavStatus('Selection cleared. Nothing sent.',true);
+    $('wavPick').focus();
+  };
+  $('wavSend').onclick=async event=>{
+    const t=take;
+    if(!event.isTrusted||!openTake(t)||!t.bytes)return;
+    t.attempted=true;
+    const controller=t.controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),30000);
+    wavStatus('Sending once. Check the editor if the connection drops.');
+    $('wavReview').hidden=true;
+    try{
+      const result=await fetch('/device',{method:'POST',cache:'no-store',redirect:'error',
+        credentials:'omit',signal:controller.signal,headers:{'Content-Type':'audio/wav',
+          'Authorization':'Bearer '+secret,'X-UCLI-Take':t.id},body:t.bytes});
+      if(t!==take)return;
+      if(result.status===401){clear('Access expired. Request a new code.');return;}
+      if(!result.ok||(await result.json()).ok!==true)throw new Error();
+      if(t===take)wavStatus('Recording received. Review it in the editor.');
+    }catch{
+      if(t===take&&t.state!=='ready')wavStatus('Delivery unconfirmed. Check the editor before requesting another invitation.');
+    }finally{
+      clearTimeout(timer);
+      if(t===take)discardAudio(t);
+    }
+  };
   function clear(reason){
+    forgetTake();
     clearTimeout(poll);paired=false;secret=undefined;queued=undefined;active=undefined;signature='';
     messages=[];schedule=[];notifying=false;seen.clear();busy=false;
     $('compose').close();$('send').reset();$('pair').reset();
@@ -231,6 +368,7 @@ function mobile(){
     $('project').textContent=data.project;$('device').textContent=data.name;
     $('stamp').textContent='Last sync · '+when(data.at)+(data.quiet?' · Quiet hours':'');
     connection('Connected',true);
+    showTake(data);
     const next=JSON.stringify([data.entries,data.jobs,data.requests]);
     if(next===signature)return;
     signature=next;messages=data.entries;schedule=data.jobs;

@@ -20,7 +20,7 @@ def port_pair():
             return n
     raise RuntimeError('No available emulator port pair')
 
-def check_pair(proof, device, run, shell, wait_screen, verify):
+def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
     """Exercise the APK and the production worker without using any existing profile."""
     storage = proof / 'worker'
     storage.mkdir()
@@ -68,6 +68,57 @@ def check_pair(proof, device, run, shell, wait_screen, verify):
         nodes = wait_screen(label)
         tap(next(n for n in nodes if n['text']==label))
 
+    def check_wav(device_id):
+        import hashlib
+        import wave
+        if not verify():
+            raise RuntimeError('Device identity changed')
+        source = proof / 'UCLI-Sample.wav'
+        with wave.open(str(source), 'wb') as audio:
+            audio.setparams((1, 2, 16000, 0, 'NONE', ''))
+            audio.writeframes(b'\x10\x00\xf0\xff' * 2000)
+        target = '/sdcard/Download/' + source.name
+        run(*device, 'push', source, target)
+        shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + target)
+        offer = admin('offerTake', deviceId=device_id)
+        click('Sync now')
+        click('Choose exported WAV')
+        # New disposable profiles start in Recent or Downloads. Target only
+        # the generated file inside DocumentsUI. Never inspect an existing AVD.
+        opened = False
+        for attempt in range(8):
+            nodes = [n for n in screen() if n['package'].endswith('.documentsui')]
+            selected = next((n for n in nodes if n['text'] in [source.name, source.stem]), None)
+            if selected:
+                tap(selected)
+                break
+            if not opened and attempt >= 1:
+                menu = next((n for n in nodes if n['content-desc'] in [
+                    'Show roots', 'Show navigation drawer', 'Open navigation drawer']), None)
+                if menu:
+                    tap(menu)
+                    opened = True
+                    continue
+            if opened:
+                folder = next((n for n in nodes if n['text'] == 'Downloads'), None)
+                if folder:
+                    tap(folder)
+            time.sleep(.5)
+        else:
+            print('Picker controls', [n.get('content-desc') or n.get('text') for n in nodes][:20])
+            raise RuntimeError('Fixture unavailable in disposable document picker')
+        nodes = wait_screen('0.25 seconds')
+        assert any(str(source.stat().st_size)+' bytes' in n['text'] for n in nodes)
+        assert admin('status')['take']['state'] == 'open'
+        click('Send once')
+        wait_screen('Recording received')
+        receipt = admin('status')['take']
+        assert receipt['id'] == offer['id'] and receipt['deviceId'] == device_id and receipt['state'] == 'ready'
+        assert receipt['bytes'] == source.stat().st_size
+        assert receipt['digest'] == hashlib.sha256(source.read_bytes()).hexdigest()
+        admin('cancelTake', id=offer['id'])
+        print('PASS Android document picker, WAV review and exact synthetic receipt', flush=True)
+
     script="""const w=require('./ide/extension/devices-worker');
         const [dir,id,lease]=process.argv.slice(1);
         w.configure(dir,id,'Atlas notes').then(()=>w.run(dir,id,lease));"""
@@ -98,6 +149,7 @@ def check_pair(proof, device, run, shell, wait_screen, verify):
         wait_screen('Review keyboard behavior')
         click('Mark read')
         wait_screen('0 unread')
+        if wav:check_wav(pending['id'])
         admin('revoke',id=pending['id'])
         click('Sync now')
         nodes = wait_screen('Request access')
@@ -120,7 +172,9 @@ def main():
     variant=parser.add_mutually_exclusive_group()
     variant.add_argument('--paired', action='store_true')
     variant.add_argument('--recorder', action='store_true', help='Idle launch only, no microphone or permission grants')
+    parser.add_argument('--wav', action='store_true', help='With --paired, send one synthetic WAV from the disposable document picker')
     args=parser.parse_args()
+    if args.wav and not args.paired:parser.error('--wav requires --paired')
     paired,recorder=args.paired,args.recorder
     suffix='recorder' if recorder else 'paired' if paired else ''
     apk=out/('ucli-companion'+('-'+suffix if suffix else '')+'-dev.apk')
@@ -158,7 +212,7 @@ def main():
             except (RuntimeError,ElementTree.ParseError,subprocess.CalledProcessError):pass
             time.sleep(1)
         if 'nodes' in locals():
-            safe = ['Request access','Close session','Awaiting approval','Pairing failed','Connect','Device name','Atlas','Atlas notes','Sync now','Review keyboard behavior','Disconnected','Mark read','0 unread','1 unread','10-digit pairing code']
+            safe = ['Request access','Close session','Awaiting approval','Pairing failed','Connect','Device name','Atlas','Atlas notes','Sync now','Review keyboard behavior','Disconnected','Mark read','0 unread','1 unread','10-digit pairing code','Choose exported WAV','Review this recording','Send once','Choose a WAV','unconfirmed','Recording received']
             print('Current controls', [key for key in safe if any(key in n.get('text','') for n in nodes)])
         if recorder and verify():
             (proof/'idle-diagnostic.txt').write_text(shell('dumpsys','activity','top')[:30000],encoding='utf8')
@@ -203,10 +257,10 @@ def main():
                     if recorder:
                         assert 'android.permission.RECORD_AUDIO: granted=true' not in shell('dumpsys','package',package)
                         assert 'RecorderService' not in shell('dumpsys','activity','services',package)
-                    if paired and attempt==0:check_pair(Path(home),device,run,shell,wait_screen,verify)
+                    if paired and attempt==0:check_pair(Path(home),device,run,shell,wait_screen,verify,screen,args.wav)
                     shell('am','force-stop',package)
                 (proof/'receipt.json').write_text(json.dumps({'sdk':shell('getprop','ro.build.version.sdk'),
-                    'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,
+                    'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,'wav_transfer':args.wav,
                     'apk_sha256':__import__('hashlib').sha256(apk.read_bytes()).hexdigest()},indent=2))
                 print('PASS device install and two cold launches',proof,flush=True)
             finally:

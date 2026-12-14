@@ -27,6 +27,96 @@ def admin(action,**kw):
     return obj['value']
 def desktop(page):
     return page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+def audio_check(page,context,device):
+    import hashlib, io, wave
+
+    wav=page.locator('#wav')
+    pick=page.locator('#wavPick')
+    review=page.locator('#wavReview')
+    attempts=[]
+    page.on('request',lambda req:attempts.append(1) if req.headers.get('content-type')=='audio/wav' else None)
+    expect(wav).to_be_hidden()
+
+    def sample(frames):
+        output=io.BytesIO()
+        with wave.open(output,'wb') as sound:
+            sound.setparams((1,2,16000,0,'NONE',''))
+            sound.writeframes(b'\x10\x00\xf0\xff'*(frames//2))
+        return output.getvalue()
+
+    def invite():
+        offer=admin('offerTake',deviceId=device)
+        page.click('#refresh')
+        expect(pick).to_be_visible()
+        assert offer['state']=='open'
+        return offer['id']
+
+    def choose(data):
+        with page.expect_file_chooser() as chooser:
+            pick.click()
+        chooser.value.set_files({'name':'private.wav','mimeType':'audio/wav','buffer':data})
+
+    first=invite()
+    data=sample(4000)
+    damaged=bytearray(data)
+    damaged[24:28]=(48000).to_bytes(4,'little')
+    choose(bytes(damaged))
+    expect(wav).to_contain_text('Choose a WAV exported')
+    expect(review).to_be_hidden()
+    choose(data)
+    expect(review).to_contain_text('0.25 seconds')
+    expect(review).to_contain_text('8044 bytes')
+    page.click('#wavCancel')
+    expect(review).to_be_hidden()
+    expect(wav).to_contain_text('Nothing sent')
+    assert not attempts and admin('status')['take']['state']=='open'
+    choose(data)
+    expect(review).to_be_visible()
+    page.evaluate('document.getElementById("wavSend").click()')
+    assert not attempts
+    admin('cancelTake',id=first)
+    page.click('#refresh')
+    expect(wav).to_be_hidden()
+    assert not page.locator('#wav input').count()
+
+    second=invite()
+    choose(data)
+    expect(review).to_be_visible()
+    context.set_offline(True)
+    page.click('#wavSend')
+    expect(wav).to_contain_text('Delivery unconfirmed')
+    before=len(attempts)
+    context.set_offline(False)
+    page.click('#refresh')
+    expect(page.locator('#connection')).to_have_text('Connected')
+    expect(pick).to_be_hidden()
+    expect(review).to_be_hidden()
+    expect(page.locator('#outbox')).to_be_hidden()
+    assert admin('status')['take']['state']=='open' and len(attempts)==before
+    admin('cancelTake',id=second)
+    page.click('#refresh')
+    expect(wav).to_be_hidden()
+
+    third=invite()
+    data=sample(4800000)
+    choose(data)
+    expect(review).to_contain_text('300.00 seconds')
+    expect(review).to_contain_text('9600044 bytes')
+    assert desktop(page) and 'private.wav' not in wav.inner_text()
+    page.screenshot(path=OUT/'wav-review-dark.png',full_page=True)
+    page.click('#wavSend')
+    expect(wav).to_contain_text('Recording received')
+    status=admin('status')
+    assert len(attempts)==before+1 and status['take']['id']==third
+    assert status['take']['state']=='ready' and status['take']['bytes']==len(data)
+    assert status['take']['digest']==hashlib.sha256(data).hexdigest()
+    assert 'take' not in wait_for(storage/'data.json')
+    expect(review).to_be_hidden()
+    page.click('#refresh')
+    expect(pick).to_be_hidden()
+    assert len(attempts)==before+1
+    print('PASS WAV validation, cancel, desktop withdrawal, offline no retry, trusted send and full five-minute receipt')
+
 with tempfile.TemporaryDirectory(dir=OUT) as folder:
     storage=Path(folder)
     script="const w=require('./ide/extension/devices-worker'); const [root,id,lease]=process.argv.slice(1); w.configure(root,id,'Atlas · Field notes').then(()=>w.run(root,id,lease));"
@@ -110,6 +200,7 @@ with tempfile.TemporaryDirectory(dir=OUT) as folder:
                 page.click('#inboxTab')
                 assert desktop(page)
                 page.screenshot(path=OUT/'inbox-dark.png',full_page=True)
+                audio_check(page,context,pending['id'])
                 page.set_viewport_size({'width':1100,'height':840})
                 page.click('#logTab')
                 page.screenshot(path=OUT/'requests-wide.png',full_page=True)
@@ -117,6 +208,8 @@ with tempfile.TemporaryDirectory(dir=OUT) as folder:
                 page.click('#refresh')
                 expect(page.locator('#connect')).to_be_visible()
                 assert not page.locator('#entries article').count()
+                expect(page.locator('#wav')).to_be_hidden()
+                assert not admin('status').get('take')
                 assert not errors,errors
                 print(OUT)
                 print('PASS: Chromium pairing, exact approval, literal text, shared read state, offline retry, scoped reply, reminder approval, reviewed pause/resume, narrow dark and wide layouts, revocation. No JS errors.')
