@@ -19,7 +19,9 @@ function rank(state,policy,waiting=()=>false,now=Date.now()) {
     const {route,remaining,latest}=entry;
     const local=!route.provider;
     let reject;
-    if (route.provider === 'anthropic') reject='Paid API excluded';
+    if (policy.tools) reject='Tool execution unavailable · use a reviewed agent terminal';
+    else if (state.policy==='local' && !local) reject='Blocked by local-only project permissions';
+    else if (route.provider === 'anthropic') reject='Paid API excluded';
     else if (!local && route.provider !== 'codex') reject='Unverified capacity or effort';
     else if (!local && limit) reject='Native output has no enforceable token cap';
     else if (!local && waiting(route)) reject='Account paused until reset';
@@ -33,15 +35,20 @@ function rank(state,policy,waiting=()=>false,now=Date.now()) {
     if (!reject && seen.has(key)) reject='Same model, account, effort and cap';
     if (!reject) seen.add(key);
     const fit=effort===target ? 3 : typeof effort==='boolean' && effort===(task.id!=='quick') ? 2 : 1;
-    const score=fit*1000+(local ? 110 : remaining || 0)+(entry.current?0.5:0);
+    // Personal evidence is scoped to this plan. It cannot make a blocked
+    // route eligible or silently discard a compatible pinned effort.
+    const trusted=!!policy.preferred && policy.preferred.name===route.name &&
+      policy.preferred.digest===route.digest && policy.preferred.provider===route.provider;
+    const score=fit*1000+(trusted ? 200 : 0)+(local ? 110 : remaining || 0)+(entry.current?0.5:0);
     const detail=reject || [
+      trusted ? 'Your quality preference' : null,
       keep ? 'Keeps your effort' : fit===3 ? 'Matches task effort' : fit===2 ? 'Thinking toggle' : 'Uses saved effort',
-      local ? 'Local · '+cap+' tokens max' : remaining+'% left · uncapped',
+      local ? 'Local · '+cap+' tokens max · capacity unknown' : remaining+'% left · uncapped',
       entry.resetAt ? 'Reset '+new Date(entry.resetAt).toLocaleString() : null,
       local && route.context ? 'Last context '+route.context : null
     ].filter(Boolean).join(' · ');
     const proposal={...(local ? route : observed(route,latest || route)),effort,limit:cap || route.limit};
-    return {...entry,proposal,fit,cap,score,reject,detail};
+    return {...entry,proposal,fit,cap,score,reject,detail,trusted};
   });
   return candidates.sort((a,b)=>Number(!!a.reject)-Number(!!b.reject) || b.score-a.score ||
     (a.resetAt || Number.MAX_SAFE_INTEGER)-(b.resetAt || Number.MAX_SAFE_INTEGER));
@@ -120,9 +127,18 @@ async function plan(deps) {
   const original=state(id);
   const current=original.route;
   if (!current && !original.presets.length) return ui.showInformationMessage('Select or save a model first.');
-  const task=await ui.showQuickPick(tasks.map(t=>({...t,description:'Prefer '+t.effort+' effort'})),
-    {title:'Plan model and effort',placeHolder:'Text only · no tools · model quality and latency are unmeasured'});
+  const task=await ui.showQuickPick([
+    ...tasks.map(t=>({...t,description:'Prefer '+t.effort+' effort'})),
+    {label:'This task needs tools…',description:'Check availability before planning',tools:true}
+  ],{title:'Plan model and effort',placeHolder:'Quality is unmeasured. You can favor a known model in review.'});
   if (!task) return;
+  ensure(id);
+  if(task.tools){
+    const blocked=rank(original,{task:tasks[0],tools:true,limit:512,keep:false});
+    await ui.showQuickPick(blocked.map(row=>({label:row.title+' · '+row.route.name,detail:row.reject})),
+      {title:'No compatible tool route',placeHolder:'No changes. Use a reviewed terminal for tool execution.'});
+    return;
+  }
   const budgets=[512,2048,4096,8192].sort((a,b)=>Number(b===task.limit)-Number(a===task.limit));
   const choices=budgets.map(limit=>({limit,label:'Local only · up to '+limit+' tokens',
     description:'Keep any lower preset cap'}));
@@ -139,18 +155,32 @@ async function plan(deps) {
   ensure(id);
   const policy={task,limit:budget.limit,keep:preference.keep};
   const evaluate=()=>rank(original,policy,r=>waiting(id,r));
-  const rows=evaluate();
-  const eligible=rows.filter(r=>!r.reject);
-  const options=rows.map(row=>({
-    label:(row===eligible[0]?'Suggested · ':row.reject?'Excluded · ':'')+row.title+' · '+row.route.name,
-    description:[display(row.route),row.route.provider?accountTag(row.route):'',effortLabel(row.proposal.effort)].filter(Boolean).join(' · '),
-    detail:row.detail,row
-  }));
-  if (eligible.some(row=>!row.route.provider) && eligible.length>1)
-    options.push({label:'Ask a local model…',description:'Optional · one reviewed Ollama request · up to six options',advice:true});
-  const picked=await ui.showQuickPick(options,{title:'Review saved routes · '+task.label,
-    placeHolder:'Task fit first, then local cost or remaining quota · selecting a row opens review'});
-  if (!picked) return;
+  let rows,picked;
+  for(;;){
+    ensure(id);
+    if(state(id)!==original)throw new Error('The project selection changed. Plan again.');
+    rows=evaluate();
+    const eligible=rows.filter(r=>!r.reject);
+    const options=rows.map(row=>({
+      label:(row===eligible[0]?'Suggested · ':row.reject?'Excluded · ':'')+row.title+' · '+row.route.name,
+      description:[display(row.route),row.route.provider?accountTag(row.route):'',effortLabel(row.proposal.effort)].filter(Boolean).join(' · '),
+      detail:row.detail,row
+    }));
+    if(eligible.length)options.push({label:'Quality preference…',quality:true,
+      description:policy.preferred?policy.preferred.name:'Optional · for this plan only',
+      detail:'Prefer a model that has worked well for you when effort fits equally well.'});
+    if(eligible.some(row=>!row.route.provider) && eligible.length>1)
+      options.push({label:'Ask a local model…',description:'Optional · one reviewed Ollama request · up to six options',advice:true});
+    picked=await ui.showQuickPick(options,{title:'Review saved routes · '+task.label,
+      placeHolder:'Effort fit, your preference, cost, remaining quota and reset · text only'});
+    if(!picked)return;
+    if(!picked.quality)break;
+    const choice=await ui.showQuickPick([
+      {label:'No quality preference'},
+      ...eligible.map(row=>({label:row.route.name,description:row.title,detail:row.detail,route:row.route}))
+    ],{title:'Quality preference · '+task.label,placeHolder:'Your own past results only. No benchmark or model request.'});
+    if(choice)policy.preferred=choice.route;
+  }
   const selected=picked.advice ? await advise({...deps,rows,task}) : picked.row;
   if (!selected || selected.reject) return;
   ensure(id);
@@ -159,6 +189,8 @@ async function plan(deps) {
   const details=[picked.advice?'Local adviser suggestion':'Manual review · '+task.label,
     current?'Current · '+display(current)+' · '+describe(current):'No active pin',
     'Proposed · '+display(target)+' · '+describe(target),selected.detail,
+    'Text only · no tool execution. Quality is unmeasured.'+
+      (policy.preferred?' Your preference for this plan is '+policy.preferred.name+'.':''),
     target.provider ? accountTag(target)+' · '+target.profile.home+'\nSubscription overages may apply. No enforceable output cap.' :
       'Local weights · '+target.digest,
     'The original presets stay unchanged. Verification checks this connection. Your draft needs its own send confirmation.'];

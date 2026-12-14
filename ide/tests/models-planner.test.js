@@ -69,3 +69,17 @@ test('wait uses the latest exhausted window, handles missing or stale resets and
   assert.match(seen[0],/Nothing was queued/);
   context.subscriptions[0].dispose();
 });
+
+test('one-plan quality preference breaks effort ties without bypassing tool, project or effort restrictions',()=>{
+  const other={...local,name:'other',digest:'B'};
+  const saved=project(local,other,native);
+  const custom={...policy,preferred:other};
+  assert.equal(rank(saved,custom,undefined,now)[0].route,other);
+  assert.equal(rank(saved,policy,undefined,now)[0].route,local);
+  const limited={...other,efforts:['low']};
+  assert.equal(rank(project(local,limited),custom,undefined,now)[0].route,local);
+  assert(rank(saved,{...custom,tools:true},undefined,now).every(row=>row.reject.includes('Tool execution unavailable')));
+  const blocked=rank({...saved,policy:'local'},{...policy,limit:null,preferred:native},undefined,now);
+  assert.match(blocked.find(row=>row.route===native).reject,/project permissions/);
+  assert.equal(blocked[0].route,local);
+});
