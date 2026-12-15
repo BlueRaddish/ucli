@@ -52,3 +52,40 @@ summary:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset
   #count{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){.status i{transition:none}}
+
+/* The local recognizer and the separately billed audio session have distinct
+   controls. Keep billing, input and disconnect in view during every turn. */
+#live-mode{display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap;font-size:12px;color:var(--vscode-descriptionForeground)}
+#caption{flex-basis:100%;margin:0;white-space:pre-wrap}
+#realtime{margin:10px 0 14px;border-block:1px solid var(--vscode-panel-border)}
+#rtToggle{padding:9px 0;width:100%;font-size:13px;font-weight:600;color:var(--vscode-editor-foreground)}
+#rtToggle span{display:inline-block;margin-inline-start:6px;font-size:12px;font-weight:400;color:var(--vscode-descriptionForeground)}
+#rtToggle[aria-disabled=true]{cursor:default;list-style:none}
+#rtToggle:focus-visible{outline-offset:1px}
+.rt-body{padding-bottom:14px}
+#realtime p{font-size:12px;line-height:1.5;margin:0 0 5px}
+#realtime #rtBilling,#realtime #rtDetail{color:var(--vscode-editor-foreground)}
+#rtBilling code{font-family:var(--vscode-editor-font-family)}
+.rt-session{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;align-items:baseline;margin:11px 0 3px}
+#rtStage{font-size:14px;color:var(--vscode-editor-foreground)}
+#rtTurns{font-variant-numeric:tabular-nums}
+#rtDetail:empty{display:none}
+#realtime .controls{margin-top:10px}
+#realtime button{padding:7px 11px;font-size:13px}
+#rtConnect,#rtDisconnect{border-color:var(--vscode-panel-border)}
+#rtResponseHeading{font-size:13px;font-weight:600;margin:14px 0 4px}
+#rtAnswer{max-height:clamp(100px,30vh,320px);overflow:auto;white-space:pre-wrap;font-size:14px;line-height:1.6;color:var(--vscode-editor-foreground);border-inline-start:2px solid var(--vscode-focusBorder);padding-inline-start:12px}
+#rtAnswer:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
+body[data-rt-active=yes] :is(.source,#mic,#cancel,#keys,#target,#privacy,.editor,.output,.secondary,#exchange,#proposal,#rtConsent){display:none!important}
+body[data-rt-active=yes] .top{margin-bottom:10px}
+body[data-rt-active=yes] #bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 0 12px}
+body[data-rt-active=yes] .status{flex:1 1 155px;line-height:1.45;padding:0}
+body[data-rt-active=yes] .strip{margin:9px 0}
+body[data-rt-active=yes] #timer:empty{display:none}
+body[data-stage=streaming] .status i{background:var(--vscode-charts-red,var(--vscode-errorForeground,currentColor))}
+body[data-stage=streaming] #stop{border-color:var(--vscode-errorForeground)}
+@media(max-width:410px){
+  #rtToggle span{margin-inline-start:3px}
+  #realtime button{font-size:12px;padding-inline:8px}
+  #realtime #rtDisconnect{margin-inline-start:auto}
+}
