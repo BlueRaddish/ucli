@@ -38,6 +38,7 @@ function fakeHost(config={}){
   }};
   const events=config.events||[{id:'alert1',projectId:'project-1',title:'Ready',source:'Test',unread:true,at:100}];
   const voice=createVoice(context,{project:()=>current,projects:{onChange:bind('project')},
+    createSession:config.createSession,openSocket:config.openSocket,
     gestureClock:config.gestureClock,appendDraft:async (...args)=>drafts.push(args),models:config.models||{status:()=>({enabled:false})},
     openAlert:async id=>calls.push(id),snapshot:config.snapshot,saveReply:config.saveReply,
     activity:config.activity||{list:()=>events.map(e=>({...e}))},launch(kind){

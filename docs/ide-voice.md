@@ -10,7 +10,18 @@ The text remains available while you compare a proposed rewrite.
 
 In **Spoken conversation**, choose **Windows default microphone** and then **Live phrase**. Confirm **Listen**. The panel displays tentative words during recognition. Windows stops after the first phrase or a 45-second timeout. Stop, loss of focus or closing the panel discards the partial phrase. No audio file is saved. Use **Record** for a take that can be retried.
 
-The final text goes into the editable transcript. Choosing **Review turn** shows the selected model and credit warning. A model request still needs approval. Replies can stream into the panel during the turn. The microphone stays off during playback and a new recording requires another action. This is turn-based voice with live captions. Continuous duplex audio and remote realtime streaming remain open.
+The final text goes into the editable transcript. Choosing **Review turn** shows the selected model and credit warning. A model request still needs approval. Replies can stream into the panel during the turn. The microphone stays off during playback and a new recording requires another action. This is turn-based voice with live captions. The paid option below runs separately.
+
+## Optional paid Realtime voice
+
+In a trusted Windows project, choose **Spoken conversation** and expand **OpenAI Realtime**. Finish other Voice actions and disable global Ctrl+Win first. The project's model permissions must allow direct API requests. This path is experimental. Only local tests have run.
+
+1. Use **Review paid session**. Check the project, destination, model and billing warning. Cancel here to return to local speech. Continue only if you want to use a separately billed OpenAI API key. Enter the key in the editor's password field. UCLI passes it to the Windows helper for this connection and does not save it with the project or send it to the webview.
+2. Check the selected input. **Review live microphone** asks for a new decision each turn. Approving streams live sound, including people nearby, directly to OpenAI. Your existing transcript, saved takes and Agent draft stay local.
+3. Choose **Finish turn** to request a text reply. At 15 seconds the audio stops. Finish or disconnect manually. Earlier turns in this connection can inform subsequent replies. The panel shows the latest reply until a new turn starts or the connection ends.
+4. Choose **Disconnect**, **Stop** or Escape to release the session. Hiding Voice, leaving the editor window or changing projects also ends it. Audio already sent may still be processed and billed. There is no automatic reconnect or retry.
+
+UCLI limits each connection to three minutes, three turns and 256 output tokens per reply, with tools disabled. These limits do not guarantee a particular price. The Windows helper uses a direct WebSocket to `api.openai.com` for `gpt-realtime-2.1`. See [OpenAI WebSockets](https://developers.openai.com/api/docs/guides/realtime-websocket), [Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations) and [model details](https://developers.openai.com/api/docs/models/gpt-realtime-2.1). Live access, remote event compatibility and costs remain unverified.
 
 ## Record and review
 

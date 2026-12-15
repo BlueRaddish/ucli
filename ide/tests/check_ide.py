@@ -1037,6 +1037,22 @@ def main():
             end=time.monotonic()+4
             while time.monotonic()<end and voice.evaluate("document.querySelector('#live-mode').hidden"):time.sleep(.1)
             check(voice.evaluate("!document.querySelector('#live-mode').hidden"),'Live phrase has separate controls in spoken conversation')
+            voice.locator('#rtToggle').click()
+            check('separate' in voice.locator('#rtBilling').inner_text() and '15 seconds' in voice.locator('#rtLimits').inner_text()
+                  and not voice.locator('#rtConnect').is_disabled(),'Realtime has a separate cost and turn review')
+            voice.locator('#rtConnect').click()
+            dialog=native.locator('.monaco-dialog-box')
+            dialog.wait_for()
+            check(all(term in dialog.inner_text() for term in ('Connect to paid Realtime voice?', 'api.openai.com',
+                  'gpt-realtime-2.1','Separate API billing','Continue to key')), 'Paid connection requires native review before key entry')
+            native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Cancel").click()')
+            end=time.monotonic()+5
+            while time.monotonic()<end and 'cancelled' not in voice.locator('#rtDetail').inner_text():time.sleep(.1)
+            check('cancelled' in voice.locator('#rtDetail').inner_text() and not voice.locator('#live').is_disabled()
+                  and transcript.input_value()=='' and action('state')['draft']=='Unsent follow-up survives restart',
+                  'Cancelling before key entry restores local voice without changing Agent')
+            page.screenshot(path=str(PROOF/'voice-realtime.png'))
+            voice.locator('#rtToggle').click()
             action('liveFixture')
             end=time.monotonic()+35
             while time.monotonic()<end and not transcript.input_value():time.sleep(.1)
