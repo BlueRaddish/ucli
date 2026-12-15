@@ -1,5 +1,14 @@
 # IDE verification
 
+## Windows development preview 0.14.0
+
+December 20, 2026. Node passed 306 serial tests and VSCodium passed 190 checks at `.build/ide/qa-20261220T011427/receipt.json`. Use the 0.12.0 commands, plus `python -B companion/check_devices.py`, `python -B companion/build_android.py --paired --debug` and `python -B companion/check_android.py --paired --wav`.
+
+- Rejected a text-only plan when tools were required. The local model picker explained the user's temporary quality preference, effort and lower preset cap. Cancelling left the original settings in place. The service supplied synthetic metadata only.
+- Chromium sent a generated five-minute WAV and verified the exact receipt. The Android document picker opened a generated quarter-second file in a disposable API 35 emulator. The initial revocation check tried to click a button after automatic sync had already removed it. The revised check requires the worker grant, shared content and sync action to disappear. The rerun passed upload, pairing, sync, read, revoke and both cold launches.
+- The real Windows editor invited a disposable HTTP client. After confirmation the worker transferred the generated WAV through a private pipe and Windows speech appended the recognized text to the transcript. The draft stayed unchanged and the invitation was consumed. These tests used separate audio samples on the emulator and Windows. Physical phone capture, Bluetooth, lock-screen continuation and a long transfer over a phone connection remain unverified.
+- The editor receipt includes launch-to-host-ready, webview draft acknowledgement and restart-through-recovery times. These are single observations with the emulator running. Provider latency and comparative benchmarks remain unmeasured.
+
 ## Windows development preview 0.13.0
 
 December 20, 2026. Repeat the 0.12.0 Windows and Node commands and run `python -B ide/tests/check_chat.py`. Node passed 288 tests. VSCodium passed 184 checks at `.build/ide/qa-20261220T010250/receipt.json`.

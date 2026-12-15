@@ -1,4 +1,4 @@
-# UCLI 0.13.0 development preview
+# UCLI 0.14.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -65,7 +65,7 @@ The browser runs headlessly with a private debugging pipe. UCLI restricts docume
 
 For an offline prompt, select **Promptify → Clarify locally**. Review your answers alongside the original and revert if needed. A saved briefing or an eligible unread paired update can also open a separate one-time speech confirmation. Quiet hours and mute still apply.
 
-The optional [Android recorder](../companion/README.md) is a separate offline development app. Recording starts manually. Review and export a WAV, transfer it yourself and use **Import WAV** in Voice. This build has no network permission.
+The optional [Android recorder](../companion/README.md) is a separate offline development app. Recording starts manually. Review and export a WAV. The recorder has no network permission. Transfer it manually for **Import WAV**, or select **Devices → Receive one WAV** and invite one approved tab for two minutes. Select the export on that tab, approve the upload and return to Devices to review local transcription. The worker keeps one clip in memory until collected, discarded or expired.
 
 [Paired Devices](ide-devices.md) uses a user-started loopback service for sharing selected updates, reviewing replies and scheduling local reminders. The service expires after 24 hours. **Identity and settings** offers optional labels from existing GitHub accounts and local preference file transfer. The tested build lacks a Settings Sync store. Account labels never grant access. Testing on a phone requires a separately secured forward. The [optional Devices APK](../companion/README.md) uses the same private forward. The separate offline APK uses file transfers.
 
