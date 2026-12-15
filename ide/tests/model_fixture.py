@@ -274,6 +274,22 @@ class ModelFixture:
         wait_for(ready, 'removed personal defaults')
         check('512' in agent.locator('#route-info').inner_text() and self.turns==0,
               'A named project preset survives applying and forgetting personal defaults without sending')
+        choose('Plan model and effort')
+        enter('Plan model and effort','This task needs tools')
+        enter('No compatible tool route')
+        check(self.turns==0 and '512' in agent.locator('#route-info').inner_text(),
+              'A task requiring tools cannot silently select a text-only model')
+        choose('Plan model and effort')
+        enter('Plan model and effort','Review or reason through code')
+        enter('Response budget','4096')
+        enter('Effort override','Suggest effort')
+        enter('Review saved routes','Quality preference')
+        enter('Quality preference ·',MODEL)
+        enter('Review saved routes','Suggested')
+        confirm('Cancel','Your quality preference','effort high','512 tokens max','Text only','capacity unknown')
+        wait_for(ready,'cancel plan')
+        check(self.turns==0 and 'effort low' in agent.locator('#route-info').inner_text(),
+              'Task planning explains quality preference and respects the preset budget and cancellation')
         agent.locator('#request').click()
         confirm('Cancel', self.endpoint, DIGEST, DRAFT, 'effort low')
         wait_for(ready, 'dismissed local request')

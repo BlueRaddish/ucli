@@ -566,7 +566,7 @@ async function activate(context){
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,saveReply:request=>assistant.saveVoiceReply(request)});
   isolated=createBrowser(context,{project,appendDraft,html,snapshot});
-  const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot,speakResult:request=>voice.speakResult(request)});
+  const devices=createDevices(context,{project,projects,activity,appendDraft,refresh,snapshot,importTake:request=>voice.importTake(request),speakResult:request=>voice.speakResult(request)});
   const publish=createPublish(context,{project});
   const watch=createWatch(context,{project,projects,refresh:refreshActivity});
   const preview=createPreview(context,{project,appendDraft});

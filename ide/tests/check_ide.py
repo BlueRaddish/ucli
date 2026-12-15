@@ -19,6 +19,7 @@ import uuid
 from cdp_view import find_view,find_document,find_workbench,EditorCDP
 from windows_process import DesktopProcess
 from model_fixture import ModelFixture
+from paired_audio import exercise_take
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / '.build/ide'
@@ -242,11 +243,17 @@ def wait_for_prompt(frame,expected):
     return frame.locator('#prompt').input_value()==expected
 
 
+timings={}
+def elapsed(start):
+    return round((time.monotonic()-start)*1000,1)
+
 def main():
     global browser,port
     print(f'IDE evidence: {PROOF}',flush=True)
+    launched=time.monotonic()
     port=start_editor()
     ready=wait_json(PROOF/'ready.json',timeout=120)
+    timings['host_ready_ms']=elapsed(launched)
     checks.extend(ready['checks'])
     print('Native editor and extension host are ready.',flush=True)
     with EditorCDP(port) as connected:
@@ -261,6 +268,18 @@ def main():
         frame.locator('#prompt').press('Enter')
         check(len(action('state')['messages'])==0,'Empty Enter does not save or start work')
         prompt='Review this code:\n```python\ndef greeting():\n    return "hello"\n```\n<img src=x onerror="window.injected=true">'
+        timings['draft_ack_ms']=frame.evaluate('''new Promise((resolve,reject)=>{
+          const input=document.querySelector('#prompt'),status=document.querySelector('#status');
+          const begin=window.performance.now();
+          const observer=new window.MutationObserver(()=>{
+            if(status.textContent!=='Saved locally')return;
+            observer.disconnect();window.clearTimeout(timer);resolve(Math.round((window.performance.now()-begin)*10)/10);
+          });
+          const timer=window.setTimeout(()=>{observer.disconnect();reject(new Error('Draft acknowledgement not received'));},8000);
+          observer.observe(status,{childList:true,subtree:true,characterData:true});
+          input.value="QA timing sample";
+          input.dispatchEvent(new window.Event("input",{bubbles:true}));
+        })''')
         frame.locator('#prompt').fill(prompt)
         frame.get_by_role('button',name='Save prompt',exact=True).dblclick()
         frame.locator('.message').wait_for()
@@ -1024,6 +1043,8 @@ def main():
             check('morning' in transcript.input_value().lower() and action('state')['draft']=='Unsent follow-up survives restart',
                   'Generated live speech returns to editable review without sending a model request')
         page.screenshot(path=str(PROOF/'voice.png'))
+        if (PROOF/'qa.wav').exists():
+            exercise_take(PROOF,action('state')['projectId'],voice,page,native,action,enter,check)
         action('teamFixture')
         page,team=find_frame('native-team')
         request=team.get_by_role('button',name='Review request',exact=True)
@@ -1046,8 +1067,10 @@ def main():
         check(process.returncode==0,'Native extension-host integration route passed')
         browser=None
     stop_editor()
+    reopening=time.monotonic()
     start_editor(restore=True)
     restored=wait_json(PROOF/'restore.json')
+    timings['restore_checks_ms']=elapsed(reopening)
     checks.extend(restored['checks'])
     process.wait(timeout=90)
     check(process.returncode==0,'Fresh-process persistence route passed')
@@ -1074,7 +1097,7 @@ finally:
     if fixture:fixture.close()
     server.shutdown();server.server_close()
     unchanged=all(hashlib.sha256((ROOT/p).read_bytes()).hexdigest()==digest for p,digest in source_hashes.items())
-    (PROOF/'receipt.json').write_text(json.dumps({'checks':checks,'count':len(checks),
+    (PROOF/'receipt.json').write_text(json.dumps({'checks':checks,'count':len(checks),'timings':timings,
         'passed':not (PROOF/'failure.txt').exists() and unchanged,'source_unchanged':unchanged,
         'source_sha256':source_hashes,'foreground_window_changed':user32.GetForegroundWindow()!=original_foreground,
         'qa_window_count':len(qa_windows),'scope':'real Windows editor, disposable project, no provider inference'},indent=2)+'\n')
