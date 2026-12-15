@@ -1,4 +1,4 @@
-# UCLI 0.14.0 development preview
+# UCLI 0.15.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -23,6 +23,8 @@ On a saved briefing, choose **Offline digest** to read short excerpts grouped by
 ## Review settings and replies
 
 Select a local model in Agent, then open the picker again to save compatible personal defaults or name a project preset. **Adjust once** changes effort and output limit for one local request. Review the effective sources in the final confirmation. A follow-up uses the active project selection.
+
+For [optional paid voice](ide-voice.md#optional-paid-realtime-voice), select **Spoken conversation** in Voice. Review the connection before entering a key. Each live microphone turn needs its own approval. Cancel returns to local input. The live API is unverified.
 
 In Voice, choose **Agent question** before recording. Review the question, actor, session and turn before saving a private reply. The message stays in local Notes and the question stays unread. Return to the original client to send it.
 

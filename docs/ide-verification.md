@@ -1,5 +1,13 @@
 # IDE verification
 
+## Windows development preview 0.15.0
+
+December 20, 2026. Node passed 340 serial tests and VSCodium passed 193 checks at `.build/ide/qa-20261220T012752/receipt.json`. Run the 0.12.0 build, editor and Node commands plus `python -B ide/tests/check_voice_realtime.py`.
+
+- In the editor, the Realtime panel displayed its separate billing warning and turn limits. Cancelling the native review before key entry restored local Voice with the Agent draft intact. Windows then recognized a generated phrase and a transferred WAV.
+- Headless Chromium checked control states, selection retention, low-width layout, Escape, local transcript recovery and literal reply rendering. Synthetic host tests stopped capture on project, policy, focus and visibility changes.
+- Seven Windows helper runs exercised local WebSocket behavior, including redirects, broken connections and a full simulated text reply to 100 ms of generated silence. No live TLS handshake, external endpoint, API key, billing, microphone or speakers were tested. Live events can differ from the fixtures. Rank 65 remains open.
+
 ## Windows development preview 0.14.0
 
 December 20, 2026. Node passed 306 serial tests and VSCodium passed 190 checks at `.build/ide/qa-20261220T011427/receipt.json`. Use the 0.12.0 commands, plus `python -B companion/check_devices.py`, `python -B companion/build_android.py --paired --debug` and `python -B companion/check_android.py --paired --wav`.

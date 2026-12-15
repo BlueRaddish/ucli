@@ -31,7 +31,7 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.14.0
+## Development preview · 0.15.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
@@ -43,7 +43,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 | 5 | Offline capability reports, project presets, personal Ollama defaults and one-prompt overrides, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
 | 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Live team events and unattended execution |
 | 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use web actions and reviewed desktop tools | Wider tool support and review with signed-in test sites |
-| 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, live phrase captions, guided offline Promptify and reviewed briefing speech | Hardware verification, continuous realtime and phone microphone behavior |
+| 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, live phrase captions, guided offline Promptify, reviewed briefing speech and separate paid Realtime controls | Hardware verification, live Realtime service, continuous duplex and phone microphone behavior |
 | 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, cited offline digests, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
 | 10 | SSH terminals, port forwarding, file transfers, identity labels, paired schedule requests, local and standalone workers, offline, paired and recorder development APKs | Live worker on a second host, push notifications, release signing and physical device checks |
 
@@ -79,7 +79,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.14.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. **review** requests an editor screen and requires local confirmation. Direct shell injection and model submission remain unavailable.
+**0.15.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. **review** requests an editor screen and requires local confirmation. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
@@ -137,7 +137,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 7. Work with web pages and desktop tools
 
-**0.14.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.15.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
