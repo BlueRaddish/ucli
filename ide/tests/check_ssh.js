@@ -51,7 +51,7 @@ async function run(editorCallback=undefined){
   const approved=utils.parseKey(userKey.public);
   const stats={verified:0,opens:0,reads:0,closes:0,requests:0,forwards:0,banners:0,exec:0};
   const clients=new Set(),children=new Set(),sockets=new Set(),faults=[];
-  let tunnel,sshPort,appPort,hold,probe;
+  let tunnel,sshPort,appPort,hold,probe,activeShell;
   const app=http.createServer((req,res)=>{
     if(editorCallback&&req.method==='GET'&&req.url==='/'&&req.socket.remoteAddress===loop){
       ++stats.requests;
@@ -92,6 +92,11 @@ async function run(editorCallback=undefined){
           channel.on('error',()=>{});
           ++stats.banners;
           channel.write(banner+'\n');
+          if(editorCallback){
+            activeShell=channel;
+            channel.once('close',()=>{if(activeShell===channel)activeShell=undefined;});
+            return;
+          }
           channel.exit(0);
           channel.end();
         });
@@ -145,7 +150,7 @@ async function run(editorCallback=undefined){
     tunnel?.close();
     if(editorCallback)expire(new Error('Editor SSH check exceeded 65 seconds'));
   },editorCallback?65000:30000);
-  function start(args){
+  function isolatedArgs(args){
     const expected=['read','terminal','tunnel'].map(mode=>transport.argsFor(host,mode,appPort));
     assert(expected.some(row=>JSON.stringify(row)===JSON.stringify(args)));
     assert.equal(args[0],'-F');assert.equal(args[1],'none');
@@ -155,7 +160,10 @@ async function run(editorCallback=undefined){
       'HostbasedAuthentication=no','CertificateFile=none','GlobalKnownHostsFile=none',
       'UserKnownHostsFile="'+known.replaceAll('\\','/')+'"','ProxyCommand=none','VerifyHostKeyDNS=no',
       'CanonicalizeHostname=no','NumberOfPasswordPrompts=0','ConnectTimeout=4'];
-    const argv=[...args.slice(0,2),'-p',String(sshPort),'-i',key,...settings.flatMap(value=>['-o',value]),...args.slice(2)];
+    return [...args.slice(0,2),'-p',String(sshPort),'-i',key,...settings.flatMap(value=>['-o',value]),...args.slice(2)];
+  }
+  function start(args){
+    const argv=isolatedArgs(args);
     const root=process.env.SystemRoot;
     const child=spawn(transport.binary,argv,{cwd:dir,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],
       env:{SystemRoot:root,WINDIR:root,PATH:path.join(root,'System32'),TEMP:dir,TMP:dir,
@@ -195,7 +203,12 @@ async function run(editorCallback=undefined){
     if(editorCallback){
       await fs.writeFile(key,userKey.private,{mode:0o600,flag:'wx'});
       await fs.writeFile(known,trust(hostKey.public),{mode:0o600,flag:'wx'});
-      await Promise.race([editorCallback({host,sshPort,appPort,start,remoteFile,contents,stats}),deadline]);
+      await Promise.race([editorCallback({host,sshPort,appPort,start,remoteFile,contents,stats,
+        terminalArgs:()=>['-T',...isolatedArgs(transport.argsFor(host,'terminal'))],
+        endShell(){
+          assert(activeShell);
+          activeShell.exit(0);activeShell.end();activeShell=undefined;
+        }}),deadline]);
       assert.equal(stats.exec,0);
       assert.deepEqual(faults,[]);
       return;

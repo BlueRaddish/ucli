@@ -10,10 +10,10 @@ The system OpenSSH client connects on port 22. UCLI passes `-F none` to skip SSH
 
 - **Open interactive SSH** opens a shell. Verify any first-use host fingerprint independently before accepting it. A visible terminal indicates that a shell process opened. Verify the connection inside the terminal.
 - **Open agent terminal** groups a separately named terminal with the same local project and host. Start or resume the remote agent yourself. Return to that exact live terminal using **Show terminal**. If a connection drops, opening a fresh shell never resubmits a previous task. Check the original job before deciding whether to resume. **Disconnect** closes the selected local process. Remote work may continue.
-- **Read file or agent log** reads one absolute path using the SFTP v3 subsystem. It accepts UTF-8 text up to 128 KiB. The editor opens an unsaved plaintext snapshot that may be retained in local editor backups. Save As writes a separate copy. Read again to refresh. UCLI does not write to the server or infer agent state from a log.
+- **Read file or agent log** reads one absolute path using the SFTP v3 subsystem. It accepts UTF-8 text up to 128 KiB. The editor opens an unsaved plaintext snapshot that may be retained in local editor backups. Save As writes a separate copy. Open **Remote connections** or the host and select **Local copy** to return to the exact open document, including any local edits. Its row shows the path and read time. Closing it drops the association. Read again to get a fresh copy. UCLI does not write to the server or infer agent state from a log.
 - **Forward a port** opens a browser preview for one development server on the host's loopback address. Read the complete mapping before approval.
 
-Snapshots and previews require a previously verified host key and working noninteractive authentication. Successful file reads are recorded for this window only. They establish a past read, never a persistent connection.
+Snapshots and previews require a previously verified host key and working noninteractive authentication. The menu timestamps reads and failures in this window only. It also records when a terminal closes, including an exit code when available. They establish a past read, never a persistent connection.
 
 ## Inspect a worker
 
@@ -41,4 +41,6 @@ The project retains up to 128 export receipts containing an ID, digest and conve
 
 Run `node --test --test-concurrency=1 ide/tests/remote*.test.js ide/tests/transfers.test.js` in the checkout. Tests use disposable local files, synthetic editor events, framed SFTP responses and in-memory streams. They exercise stale approvals, conflicts, cancellation, duplicate imports, closed previews, occupied ports and malformed or interrupted file reads. They access no live SSH service, network listener, user profile or credential store.
 
-A live host check remains open. With a separately authorized test host, verify its fingerprint, read a known file, open a test server preview, close the browser tab and confirm the port is released. Confirm a reconnect does not launch a replacement job.
+For a local authenticated pass, stage the optional test-only `ssh2` 1.16.0 package and dependencies under `.build/ssh-qa/node_modules`. Run `node ide/tests/check_ssh.js`. To include the real editor, set `$env:UCLI_CHECK_SSH='1'` before `python tools/ide.py check`. These tests use the Windows OpenSSH client, one loopback server with a temporary port and disposable keys. They exercise real authentication and forwarding. The test service can return a fixed terminal banner and one synthetic file. It cannot execute a command. The normal extension has no dependency on this server.
+
+A separate-host check remains open. With a separately authorized test host, verify its fingerprint, read a known file, open a test server preview, close the browser tab and confirm the port is released. Confirm a reconnect does not launch a replacement job.

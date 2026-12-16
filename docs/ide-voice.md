@@ -177,6 +177,8 @@ and draft append in a disposable editor fixture. The test never starts
 the global listener, opens a microphone, sends keystrokes or plays audio.
 The separate `--fixture` mode writes only the generated WAV for editor QA.
 
+Run `node ide/tests/check_playback.js` separately on Windows with English speech support. It redirects the reviewed speech helper to a memory stream and checks alerts and replies with Windows dictation. It also checks cancellation, quiet hours, replay and contention for the audio lock. No speaker or microphone is used.
+
 Physical acceptance still needs a Windows dictation language,
 microphone permission, a local input and an installed speaking voice. Verify
 device removal, global shortcut collisions, a partial hold, five-minute

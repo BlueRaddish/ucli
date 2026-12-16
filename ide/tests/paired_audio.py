@@ -112,6 +112,47 @@ w.configure(root,id,'QA project').then(()=>w.run(root,id,lease)).catch(()=>proce
         check(not owner('status').get('take') and not paired(dict(action='sync')).get('take'),
               'The transferred recording leaves no reusable permission on either side')
         page.screenshot(path=str(proof/'paired-transcript.png'))
+        def share(headline,route,expected):
+            action('tool',name='devices')
+            enter('Devices ·','Share an update')
+            enter('Share an update ·','Write a short update')
+            enter('Update title',headline)
+            enter('Update text','Disposable delivery check')
+            enter('Choose how to notify',route)
+            confirm('Share update',headline,route,'Disposable delivery check')
+            saved=[row for row in owner('status')['entries'] if row['title']==headline]
+            assert len(saved)==1 and saved[0]['delivery']==expected
+            return saved[0]['id']
+        paired(dict(action='sync'))
+        selected=share('First eligible tab','Recent tab or desktop','paired')
+        def claim(identity):
+            return paired(dict(action='claimAlerts',ids=[identity]))['ids']
+        owner('quiet',value='mute')
+        check(claim(selected)==[],'Device mute holds a reviewed alert without consuming it')
+        owner('quiet',value=None)
+        check(claim(selected)==[selected] and claim(selected)==[],
+              'One active paired tab receives the automatic route once after mute clears')
+        paired(dict(action='read',target=selected))
+        check(next(row for row in owner('status')['entries'] if row['id']==selected)['read'],
+              'A paired read receipt reaches the editor worker')
+        inbox=share('Silent inbox item','Shared inbox only','inbox')
+        action('tool',name='devices')
+        enter('Devices ·','Shared inbox')
+        enter('Shared updates ·','Silent inbox item')
+        confirm('Mark read on all devices','Disposable delivery check')
+        check(not claim(inbox) and next(row for row in paired(dict(action='sync'))['entries'] if row['id']==inbox)['read'],
+              'Editor read on a silent update reaches the paired tab without a second interruption')
+        desktop=share('Desktop route QA','Desktop alert and shared inbox','desktop')
+        check(not claim(desktop) and native.evaluate("Array.from(document.querySelectorAll('.notification-list-item-message')).some(el=>el.innerText.includes('Desktop route QA'))"),
+              'The desktop route posts an editor notice and withholds the paired alert')
+        spoken=share('Voice route QA','Paired tab alerts','paired')
+        action('tool',name='devices')
+        enter('Devices ·','Shared inbox')
+        enter('Shared updates ·','Voice route QA')
+        confirm('Review in Voice…','Disposable delivery check')
+        confirm('Cancel','Read this result aloud once?', 'Voice route QA')
+        check(claim(spoken)==[spoken] and claim(spoken)==[],
+              'Cancelling Voice leaves the exact alert eligible for one paired delivery')
         owner('stop')
         proc.wait(timeout=10)
         assert proc.returncode==0

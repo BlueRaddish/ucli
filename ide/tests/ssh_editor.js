@@ -31,10 +31,13 @@ async function start(vscode,transport){
   const task=run(async fixture=>{
     const {host,appPort,remoteFile,start,stats,contents}=fixture;
     const port=await bind(0);
-    let stream,tab;
+    let stream,tab,docCopy,connections=0;
     const tabs=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs);
     const existing=new Set(tabs());
-    transport.argsFor=()=>{throw Error('Direct terminal launch disabled in editor QA.');};
+    transport.argsFor=(target,mode)=>{
+      assert.equal(target,host);assert.equal(mode,'terminal');
+      return fixture.terminalArgs();
+    };
     transport.readText=(target,file,options)=>{
       assert.equal(target,host);assert.equal(file,remoteFile);
       return original.readText(target,file,{...options,start});
@@ -55,8 +58,28 @@ async function start(vscode,transport){
           });
           assert.equal(doc.languageId,'plaintext');
           assert.equal(stats.opens,1);assert.equal(stats.closes,1);
-          await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+          docCopy=doc;
           return {reads:stats.reads};
+        },
+        async connected(){
+          const name='SSH agent · '+host;
+          const live=await until(()=>stats.banners===connections+1&&vscode.window.terminals.find(t=>t.name===name&&!t.exitStatus));
+          assert.equal(stats.exec,0);
+          connections++;
+          return {connections,name:live.name};
+        },
+        async copy(){
+          await until(()=>vscode.window.activeTextEditor?.document===docCopy);
+          assert.equal(stats.opens,1);
+          await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+          return {copies:stats.opens};
+        },
+        async disconnect(){
+          const live=vscode.window.terminals.find(t=>t.name==='SSH agent · '+host&&!t.exitStatus);
+          assert(live);
+          fixture.endShell();
+          await until(()=>!vscode.window.terminals.includes(live));
+          return {connections,exec:stats.exec};
         },
         async preview(){
           tab=await until(()=>stream&&!stream.closed&&stats.requests>0&&
