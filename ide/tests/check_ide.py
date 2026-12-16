@@ -766,13 +766,25 @@ def main():
         open_digest()
         check('[Recent notes 1]' in quick_text() and 'Check the aqua branch' in quick_text(),
               'Offline digest shows a numbered excerpt of the selected local note')
+        def rank_topic(query):
+            enter('Offline digest ·','Rank by topic')
+            enter('Local BM25 model',query)
+            picker('Offline digest ·')
+        rank_topic('nomatchfixture')
+        check('No matching items' in quick_text() and 'Preview digest in Agent draft' not in quick_text(),
+              'A local model with no topic match withholds draft delivery')
+        rank_topic('aqua')
+        check('Current topic · aqua' in quick_text() and '[Recent notes 1]' in quick_text(),
+              'A local topic model returns a matching entry with the saved citation')
         enter('Offline digest ·','Recent notes 1')
         action('digestSource')
         check(True,'A digest citation highlights the exact saved source line')
         open_digest()
+        rank_topic('aqua')
         enter('Offline digest ·','Preview digest in Agent draft')
         dialog.wait_for()
-        check('Append offline digest to Agent?' in dialog.inner_text() and 'Check the aqua branch' in dialog.inner_text(),
+        check('Append offline digest to Agent?' in dialog.inner_text() and 'Check the aqua branch' in dialog.inner_text()
+              and 'Local BM25 · Topic · aqua' in dialog.inner_text(),
               'Digest handoff previews the destination and excerpt before changing a draft')
         native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Append").click()')
         end=time.monotonic()+6

@@ -20,7 +20,7 @@ const matches=(a,b)=>a&&b&&a.id===b.id&&a.draft===b.draft;
 
 // Persist intent before the first possible edit. An interrupted pending
 // attempt is never automatically resent, even if appending threw an error.
-async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft,digestText}){
+async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft,digestText,topic}){
   if(!reviewed||!run.id||!run.text?.trim())throw new Error('Review a saved briefing first.');
   const digest=digestText!==undefined,text=digest?digestText:run.text;
   const attempt=randomUUID();
@@ -28,7 +28,7 @@ async function deliver({store,projectId,jobId,run,reviewed,target,appendDraft,di
     const saved=storedRun(state,projectId,jobId,run);
     if(!canDeliver(saved))throw new Error('Check the previous draft delivery before taking further action.');
     if(digest){
-      const preview=offlineDigest(saved);
+      const preview=offlineDigest(saved,topic);
       if(!preview?.entries.length||preview.text!==text)
         throw new Error('Reopen the saved briefing and review its offline digest again.');
     }

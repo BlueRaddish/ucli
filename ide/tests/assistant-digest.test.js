@@ -61,3 +61,45 @@ test('a mismatched or ambiguous snapshot cannot create a citation or a draft',()
   assert.equal(offlineDigest(empty).entries.length,0);
   assert.match(offlineDigest(empty).text,/No matching items/);
 });
+
+test('local BM25 ranks by topic, breaks ties by source order and retains full original citations',()=>{
+  const items=['Noise','Build failed','Unrelated detail','Build failed twice','Failed build build build',
+    'Build failed','Y'.repeat(149)+' delivery','Trailing item'].map((s,i)=>item(i,s));
+  const run={id:'rank',...briefing(owner,{items},[],now,{sources:['notes']})};
+  const result=offlineDigest(run,'build failed');
+  assert.deepEqual(result.entries.map(e=>e.citation),['[Recent notes 5]','[Recent notes 2]']);
+  assert.equal(result.entries[0].ref.id,'4');
+  assert.match(result.text,/Local BM25 · Topic · build failed/);
+  assert.match(result.text,/2 of 8 shown · 6 omitted here/);
+  assert.equal(result.entries[0].raw,run.text.split('\n')[result.entries[0].line]);
+  assert.deepEqual(offlineDigest(run,'BUILD build FAILED').entries,result.entries);
+  assert.match(offlineDigest(run,'delivery').entries[0].excerpt,/delivery$/);
+  assert.deepEqual(offlineDigest(run).entries.map(e=>e.ref.id),['0','1']);
+});
+
+test('local topics exclude instructions and unavailable sections and handle empty matches explicitly',()=>{
+  const run=snapshot();
+  const result=offlineDigest(run,'Injected');
+  assert.equal(result.entries.length,0);
+  assert.match(result.text,/No topic matches in the saved entries/);
+  assert.match(result.text,/4 missing from saved briefing/);
+  assert.match(result.text,/Due now · No matching items/);
+  for(const topic of [null,'','!!!','ok\nNew line','x'.repeat(121),'hide\u202e'])assert.equal(offlineDigest(run,topic),undefined);
+  assert.equal(offlineDigest(run,'permissions').entries[0].citation,'[Unread activity 1]');
+});
+
+test('a reviewed local topic is recomputed at delivery and shares the original receipt',async()=>{
+  const {deliver}=require('../extension/assistant-delivery');
+  const run=snapshot(),saved=structuredClone(run),writes=[];
+  const store={update:async change=>change({jobs:[{projectId:owner.id,id:'job',history:[saved]}]})};
+  const topic='entry 5',digestText=offlineDigest(run,topic).text;
+  const reviewed={id:'conversation',draft:''};
+  const options={store,projectId:owner.id,jobId:'job',run,reviewed,target:()=>reviewed,
+    appendDraft:async text=>writes.push(text),digestText,topic};
+  await assert.rejects(deliver({...options,topic:'entry 3'}),/review its offline digest/);
+  await assert.rejects(deliver({...options,digestText:digestText+' altered'}),/review its offline digest/);
+  assert.equal(saved.delivery,undefined);
+  assert.equal((await deliver(options)).status,'delivered');
+  assert.deepEqual(writes,[digestText]);
+  await assert.rejects(deliver({...options,topic:undefined,digestText:undefined}),/previous draft delivery/);
+});

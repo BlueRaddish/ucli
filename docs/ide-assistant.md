@@ -136,6 +136,10 @@ the digest, entries missing from the original eight-item snapshot and
 shortened text. Unselected sections and sections with no matches are
 identified separately. Instructions stay in the full briefing.
 
+Choose **Rank by topic** for the local BM25 relevance model. Enter a few words to select up to two matching items from each saved section. The model uses word frequency, rarity and entry length, breaking ties in saved order. It quotes the matching saved lines in full, keeps their original numbers and reports sections without a match. A topic is local to this view and appears in a reviewed handoff. **Use saved order** restores the original digest.
+
+Only the saved rows are searchable. This option cannot recover older entries missing from a snapshot. It produces a selection of original text without contacting an AI provider. If no items match, choose another topic or return to the full briefing. Draft delivery checks the topic and recomputes the exact preview before appending.
+
 To check a quote, select its numbered reference, such as **[Recent notes 1]**,
 in the **Offline digest** picker. The editor highlights the original line in
 the saved briefing, even if you edited or deleted the note later. A missing

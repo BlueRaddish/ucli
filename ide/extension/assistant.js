@@ -9,7 +9,7 @@ const {questionCurrent}=require('./voice-review');
 const {windowsRequest,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
 const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
-const {offlineDigest}=require('./assistant-digest');
+const {offlineDigest,validTopic}=require('./assistant-digest');
 const {localZone,canonicalZone,zoneTime,missed,skipMissed,logReceipt,claimStore,modelPrompt,summaryAttempt,summarize}=require('./assistant-schedule');
 
 const ui = vscode.window;
@@ -371,7 +371,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     return {id:conversation?.id||'',title:conversation?.title||'New conversation',
       draft:live?live.draft||'':conversation?.draft||saved?.scratch||''};
   }
-  async function handoff(p,jobId,run,digestText){
+  async function handoff(p,jobId,run,digestText,topic){
     if(project()?.id!==p.id)throw new Error('Switch to the original project before reviewing this draft.');
     const reviewed=draftTarget(p.id);
     if(!reviewed)throw new Error('The draft changed. Review this briefing in its original project.');
@@ -383,7 +383,7 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     if(transferring.has(run.id))throw new Error('A transfer for this briefing is in progress.');
     transferring.add(run.id);
     let result;
-    try{result=await deliver({store,projectId:p.id,jobId,run,reviewed,digestText,target:()=>draftTarget(p.id),appendDraft});}
+    try{result=await deliver({store,projectId:p.id,jobId,run,reviewed,digestText,topic,target:()=>draftTarget(p.id),appendDraft});}
     finally{transferring.delete(run.id);}
     if(result.status==='delivered')message(result.detail);
     else void ui.showWarningMessage(result.detail);
@@ -488,9 +488,19 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     const actions=[row('Open offline digest',()=>openText(digest.text),
       digest.entries.length?'Saved excerpts only':'No matching items',
       'Up to two entries per selected section. Check omissions and empty sections in the report.')];
+    actions.push(row('Rank by topic…',async()=>{
+      const topic=await ask('Local BM25 model','Enter a topic to rank matching entries within each selected source.',digest.topic||'',
+        value=>validTopic(value)?undefined:'Enter up to 120 characters with a word or number.');
+      if(topic===undefined)return;
+      const result=offlineDigest(run,topic.trim());
+      if(!result||project()?.id!==p.id)throw new Error('Open the saved briefing in its original project.');
+      await showDigest(p,jobId,run,result);
+    },'Local BM25 model',digest.topic?'Current topic · '+digest.topic:'Search the saved briefing. No account or credits required.'));
+    if(digest.topic)actions.push(row('Use saved order',()=>showDigest(p,jobId,run,offlineDigest(run)),
+      'First two per section','Remove the topic filter.'));
     if(digest.entries.length&&canDeliver(run)){
       actions.push(row(run.delivery?'Retry digest handoff…':'Preview digest in Agent draft…',
-        ()=>handoff(p,jobId,run,digest.text),'Manual review','Shares one draft handoff with the full briefing.'));
+        ()=>handoff(p,jobId,run,digest.text,digest.topic),'Manual review','Shares one draft handoff with the full briefing.'));
     }else if(run.delivery){
       actions.push(row('Inspect generation and delivery',()=>openText(runInfo(run)),deliveryLabel(run)));
     }
