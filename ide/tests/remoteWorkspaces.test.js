@@ -15,6 +15,7 @@ function fake(){
       state.last=rows;
       const pick=state.decisions.shift();
       if(!pick)return;
+      if(typeof pick==='function')return pick(rows);
       const match=rows.find(row=>row.kind===pick||row===pick||row.label===pick);
       assert.ok(match,'missing '+pick);
       return match;
@@ -29,10 +30,21 @@ function fake(){
       const t={options,count:0,show(){this.count++;},dispose(){state.terminalClosed(this);}};
       terminals.push(t);return t;
     },
-    async showInformationMessage(title,options){state.display=options?.detail;return state.choices?.shift();},async showTextDocument(doc){state.doc=doc;}
+    async showInformationMessage(title,options){state.display=options?.detail;return state.choices?.shift();},
+    async showTextDocument(doc,options){
+      assert.equal(options.preview,false);
+      assert.equal(doc.isClosed,false);
+      state.doc=doc;
+      state.onShow?.(doc);
+    }
   };
-  const vscode={env:{},window:ui,ViewColumn:{Active:1},workspace:{openTextDocument:async doc=>doc}};
-  const ssh={...transport,available:async()=>{},readText:async(host,file)=>{reads.push({host,file});return state.values?.shift()||'read result';},
+  const vscode={env:{},window:ui,ViewColumn:{Active:1},workspace:{
+    onDidCloseTextDocument(fn){state.closeDoc=doc=>{doc.isClosed=true;fn(doc);};return {dispose(){}};},
+    openTextDocument:async({language,content})=>({isUntitled:true,isClosed:false,languageId:language,content})}};
+  const ssh={...transport,available:async()=>{if(state.unavailable)throw Error('offline');},readText:async(host,file,{signal})=>{
+    reads.push({host,file});
+    if(state.read)return state.read(signal);
+    return state.values?.shift()||'read result';},
     forward:async(host,remote,local)=>{
       const stream={host,remote,local,url:'http://127.0.0.1:'+local+'/',close(){this.closed=true;}};
       streams.push(stream);return stream;
@@ -54,7 +66,8 @@ test('saved host, file snapshots, terminals and focus stay with the original pro
   assert.equal(s.reads.length,0);
   await s.run(['test@demo','snapshot'],['/srv/agent.log']);
   assert.deepEqual(s.reads,[{host:'test@demo',file:'/srv/agent.log'}]);
-  assert.deepEqual(s.doc,{language:'plaintext',content:'read result'});
+  assert.equal(s.doc.languageId,'plaintext');
+  assert.equal(s.doc.content,'read result');
   s.yes=false;
   await s.run(['test@demo','agent']);
   assert.equal(s.panes.length,0);
@@ -76,8 +89,139 @@ test('saved host, file snapshots, terminals and focus stay with the original pro
   assert.equal(s.last.some(row=>row.label===pane.name),false);
   await s.run(['test@demo','remove']);
   await s.run([]);
+  assert.ok(s.last.some(row=>row.kind==='copy'&&row.host==='test@demo'));
+  assert.ok(!s.last.some(row=>row.description==='Saved workspace'));
+  s.closeDoc(s.doc);
+  await s.run([]);
   assert.equal(s.last.some(row=>row.host==='test@demo'),false);
   s.dispose();
+});
+test('a host groups both kinds of terminal, its local copy and the precise preview route',async()=>{
+  const s=fake();
+  await s.run(['workspace','terminal'],['demo']);
+  await s.run(['demo','agent']);
+  await s.run(['demo','snapshot'],['/svc/log']);
+  await s.run(['demo','tunnel'],['3000','5000']);
+  await s.run(['workspace','terminal'],['other']);
+  await s.run(['demo']);
+  const open=s.last.filter(r=>r.host);
+  assert.deepEqual(open.map(r=>r.label),['SSH · demo','SSH agent · demo','Local copy #1 · demo',
+    '127.0.0.1:5000 → demo → 127.0.0.1:3000']);
+  assert.equal(open[2].detail,'/svc/log');
+  assert.equal(s.storage.size,0);
+  s.terminals[0].exitStatus={code:255};
+  s.terminalClosed(s.terminals[0]);
+  await s.run([]);
+  assert.match(s.last.find(r=>r.label==='demo').detail,/code 255 · remote task status unknown/);
+  assert.equal(s.last.some(r=>r.label==='SSH · demo'),false);
+  s.dispose();
+});
+test('same-path reads stay distinct, scoped and selectable offline without a new read',async()=>{
+  const s=fake(),file='/a/notes.md';
+  const body='[do not run](command:example) $(terminal) <script>foo</script>';
+  s.values=[body,body,body,body];
+  const docs=[];
+  for(const [host,name] of [['demo',file],['demo',file],['demo','/b/notes.md'],['other',file]]){
+    await s.run(['workspace','snapshot'],[host,name]);
+    docs.push(s.doc);
+  }
+  assert.notEqual(docs[0],docs[1]);
+  assert.equal(s.storage.size,0);
+  s.unavailable=true;
+  await s.run(['demo']);
+  const rows=s.last.filter(r=>r.kind==='copy');
+  assert.deepEqual(rows.map(r=>r.detail),[file,file,'/b/notes.md']);
+  assert.match(rows[0].label,/Local copy #1 · demo/);
+  assert.match(rows[0].description,/^Read .*\d/);
+  assert.notEqual(rows[0].label,rows[1].label);
+  assert.ok(rows.every(r=>!r.detail.includes('command:')));
+  await s.run([rows[0].label]);
+  assert.equal(s.doc,docs[0]);
+  s.doc.content='Local edits';
+  await s.run(['demo',rows[1].label]);
+  assert.equal(s.doc,docs[1]);
+  assert.equal(s.doc.content,body);
+  await s.run([rows[0].label]);
+  assert.equal(s.doc.content,'Local edits');
+  s.active={...s.p,path:s.other.path};
+  await s.run([]);
+  assert.equal(s.last.some(r=>r.host),false);
+  s.active=s.p;
+  s.closeDoc({...docs[0]}); // Same text and metadata, distinct document.
+  await s.run(['demo',rows[0].label]);
+  assert.equal(s.doc,docs[0]);
+  s.closeDoc(docs[0]);
+  await s.run(['demo']);
+  assert.deepEqual(s.last.filter(r=>r.kind==='copy').map(r=>r.label),[rows[1].label,rows[2].label]);
+  assert.equal(s.reads.length,4);
+  assert.equal(s.terminals.length,0);
+  assert.equal(s.storage.size,0);
+  s.dispose();
+});
+test('closed copies, lost focus and failed views never target a replacement or fetch again',async()=>{
+  const s=fake();
+  const read=()=>s.run(['workspace','snapshot'],['demo','/a']);
+  await read();
+  const original=s.doc;
+  await read();
+  const replacement=s.doc;
+  await assert.rejects(s.run(['demo',rows=>{
+    s.closeDoc(original);
+    return rows.find(r=>r.kind==='copy');
+  }]),/copy closed/);
+  assert.equal(s.doc,replacement);
+  await assert.rejects(s.run([rows=>{
+    s.active=s.other;
+    return rows.find(r=>r.kind==='copy');
+  }]),/changed/);
+  s.active=s.p;
+  replacement.languageId='javascript';
+  await s.run([]);
+  assert.equal(s.last.some(r=>r.kind==='copy'),false);
+  s.onShow=doc=>s.closeDoc(doc);
+  await assert.rejects(read(),/copy closed/);
+  await s.run([]);
+  assert.equal(s.last.some(r=>r.kind==='copy'),false);
+  assert.match(s.last.find(r=>r.host==='demo').detail,/SFTP read succeeded · local copy unavailable/);
+  assert.equal(s.reads.length,3);
+  s.dispose();
+});
+test('last operation is timestamped per host and failure leaves older copies usable',async()=>{
+  const s=fake();
+  await s.run(['workspace','snapshot'],['demo','/a']);
+  const doc=s.doc;
+  const last=()=>s.last.find(r=>r.kind==='workspace'&&r.host==='demo').detail;
+  await s.run([]);
+  assert.match(last(),/\d.* · SFTP read succeeded$/);
+  s.read=()=>{throw Error('sensitive diagnostics');};
+  await assert.rejects(s.run(['demo','snapshot'],['/b']),/sensitive/);
+  await s.run([]);
+  assert.match(last(),/\d.* · SFTP read failed$/);
+  s.unavailable=true;
+  await assert.rejects(s.run(['demo','snapshot']),/offline/);
+  s.doc=null;
+  await s.run(['copy']);
+  assert.equal(s.doc,doc);
+  assert.match(last(),/\d.* · System OpenSSH unavailable$/);
+  assert.equal(s.reads.length,2);
+  s.dispose();
+});
+test('project switch, cancellation and disposal while reading leave no editor association',async()=>{
+  const s=fake();
+  const read=()=>s.run(['workspace','snapshot'],['demo','/a']);
+  s.yes=false;
+  await read();
+  assert.equal(s.reads.length,0);
+  s.yes=true;
+  s.read=()=>{s.active=s.other;return 'result';};
+  await assert.rejects(read(),/changed/);
+  assert.equal(s.doc,undefined);
+  await s.run([]);
+  assert.equal(s.last.some(r=>r.host),false);
+  s.active=s.p;
+  s.read=signal=>{s.dispose();assert.ok(signal.aborted);return 'result';};
+  await assert.rejects(read(),/trusted local project/);
+  assert.equal(s.doc,undefined);
 });
 test('preview owns its exact tab, closes on failure, cancellation or disposal, and never starts on project switch',async()=>{
   const s=fake();
