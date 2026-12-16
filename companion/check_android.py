@@ -1,5 +1,5 @@
 """Install the dev package only on a newly created headless Android test device."""
-import argparse, json, os, re, socket, subprocess, tempfile, time, uuid
+import argparse, hashlib, json, os, re, socket, subprocess, tempfile, time, uuid
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -20,7 +20,43 @@ def port_pair():
             return n
     raise RuntimeError('No available emulator port pair')
 
-def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
+def paired_apk(apk, package, code, run):
+    """Check package, requested permissions and the signing certificate before boot."""
+    if not apk.is_file():
+        raise RuntimeError('Missing paired APK: ' + str(apk))
+    tools = sdk/'build-tools/36.0.0'
+    badging = run(tools/'aapt2.exe', 'dump', 'badging', apk)
+    assert f"package: name='{package}' versionCode='{code}' " in badging, 'Wrong paired APK identity or version'
+    expected = {'android.permission.INTERNET'}
+    if code == 2:
+        expected.add('android.permission.POST_NOTIFICATIONS')
+    assert set(re.findall(r"^uses-permission\S*: name='([^']+)'", badging, re.M)) == expected, 'Unexpected APK permissions'
+    certs = run('java', '-jar', tools/'lib/apksigner.jar', 'verify', '--print-certs', apk)
+    fingerprints = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})\s*$', certs, re.M)
+    assert len(fingerprints) == 1, 'Expected one verified APK signer'
+    return fingerprints[0]
+
+def installed(shell, package, version):
+    data = shell('dumpsys', 'package', package)
+    assert re.search(r'\bversionCode='+str(version)+r'\b', data), 'Installed version mismatch'
+    result = shell('cmd', 'package', 'list', 'packages', '-U', '--user', '0', package)
+    uid = re.search(r'^package:'+re.escape(package)+r'\s+uid:(\d+)\s*$', result, re.M)
+    assert uid, 'Missing app UID'
+    return uid.group(1)
+
+def notification_stamp(record):
+    """Only accept the public count. Return Android's timestamp, never save the raw dump."""
+    assert 'ucli.devices.count.v1' in record, 'Unexpected Android notification channel'
+    assert re.search(r'^\s*android\.title=\w+ \(UCLI Devices\)\s*$', record, re.M), 'Unexpected alert title'
+    assert re.search(r'^\s*android\.text=\w+ \(1 new update\.\)\s*$', record, re.M), 'Expected exactly one new update'
+    assert not any(value in record for value in ['Atlas', 'Synthetic', 'private fixture', 'Review keyboard']), 'Inbox text leaked'
+    for field in ['mSound','mVibration']:
+        assert re.search(r'^\s*'+field+r'=\s*null\s*$', record, re.M), 'Expected silent '+field
+    timestamp = re.search(r'\bmUpdateTimeMs=(\d+)\b', record)
+    assert timestamp and int(timestamp[1])>0, 'Missing Android notification timestamp'
+    return int(timestamp[1])
+
+def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav, alerts, package):
     """Exercise the APK and the production worker without using any existing profile."""
     storage = proof / 'worker'
     storage.mkdir()
@@ -119,6 +155,134 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
         admin('cancelTake', id=offer['id'])
         print('PASS Android document picker, WAV review and exact synthetic receipt', flush=True)
 
+    def notification(present):
+        # Android 15's notification shell reports only active keys. Read a
+        # single validated key belonging to our sandboxed development package.
+        end = time.monotonic()+10
+        while True:
+            if not verify():
+                raise RuntimeError('Disposable emulator identity changed')
+            listing = shell('cmd','notification','list')
+            assert 'Unknown command' not in listing and 'Exception' not in listing
+            keys = [line.strip() for line in listing.splitlines() if '|'+package+'|' in line]
+            assert len(keys)<=1, 'Multiple paired alerts are active'
+            if bool(keys)==present:
+                if not keys:
+                    return None
+                key = keys[0]
+                assert re.fullmatch(r'0\|'+re.escape(package)+r'\|83\|null\|\d+', key), 'Unexpected paired notification ID'
+                return notification_stamp(shell('cmd','notification','get',"'"+key+"'"))
+            if time.monotonic()>=end:
+                raise RuntimeError('Android did not '+('post' if present else 'clear')+' the paired alert')
+            time.sleep(.25)
+
+    def alert_permission():
+        data = shell('dumpsys','package',package)
+        permission = 'android.permission.POST_NOTIFICATIONS'
+        assert permission in data, 'Package did not request notification access'
+        return permission+': granted=true' in data
+
+    def grant_alerts():
+        # Never use a blanket permission grant. Only the notification dialog
+        # for this APK, after the explicit dashboard action, is eligible.
+        assert verify() and not alert_permission()
+        notification(False)
+        click('Enable alerts')
+        for _ in range(8):
+            try:
+                nodes = [n for n in screen() if n['package'] in (
+                    'com.google.android.permissioncontroller','com.android.permissioncontroller')]
+            except (RuntimeError,ElementTree.ParseError,subprocess.CalledProcessError):
+                nodes = []
+            allow = [n for n in nodes if n.get('resource-id','').endswith(':id/permission_allow_button')]
+            prompt = ' '.join(n['text'] for n in nodes).lower()
+            if len(allow)==1 and 'ucli devices' in prompt and 'notification' in prompt:
+                assert verify()
+                tap(allow[0])
+                break
+            time.sleep(.3)
+        else:
+            raise RuntimeError('Missing explicit Android notification permission dialog')
+        wait_screen('Alerts enabled while this page is open')
+        assert alert_permission()
+        notification(False)
+
+    def check_alerts(device_id):
+        nonlocal forward
+        # Clear the WAV picker panel after its successful independent test.
+        if wav:
+            click('Sync now')
+        grant_alerts()
+        print('PASS explicit Android notification permission',flush=True)
+
+        def row(entry):
+            return next(e for e in admin('status')['entries'] if e['id']==entry['id'])
+
+        def contact():
+            return next(d['last'] for d in admin('status')['devices'] if d['id']==device_id)
+
+        def sync():
+            before = contact()
+            click('Sync now')
+            end = time.monotonic()+14
+            while contact()<=before:
+                if time.monotonic()>end:
+                    raise RuntimeError('Expected a new sync on the same paired tab')
+                time.sleep(.2)
+
+        # Keep the worker and grant alive. The private emulator forward is
+        # removed and restored so recovery must use the original in-memory tab.
+        now = time.time()
+        def clock(offset):
+            return time.strftime('%H:%M',time.localtime(now+offset))
+        admin('quiet',value={'start':clock(-1800),'end':clock(1800)})
+        assert verify() and forward
+        address = forward
+        run(*device,'reverse','--remove',address)
+        forward = None
+        click('Sync now')
+        wait_screen('Offline')
+        quiet = admin('publish',title='Synthetic quiet update',body='private fixture A')
+        assert 'alertAt' not in row(quiet)
+        notification(False)
+        assert verify()
+        run(*device,'reverse','--no-rebind',address,address)
+        forward = address
+        sync()
+        wait_screen('Quiet hours')
+        wait_screen('1 unread')
+        assert 'alertAt' not in row(quiet)
+        notification(False)
+        print('PASS offline recovery on original grant and quiet-hour suppression',flush=True)
+
+        admin('quiet',value=None)
+        sync()
+        stamp = notification(True)
+        claimed = row(quiet)['alertAt']
+        sync()
+        wait_screen('1 unread')
+        assert notification(True)==stamp, 'Notification reposted on repeated sync'
+        assert row(quiet)['alertAt']==claimed
+        print('PASS one silent count-only alert and stable Android update time after sync',flush=True)
+
+        click('Mute alerts')
+        wait_screen('Alerts muted')
+        notification(False)
+        muted = admin('publish',title='Synthetic muted update',body='private fixture B')
+        sync()
+        wait_screen('2 unread')
+        assert 'alertAt' not in row(muted)
+        notification(False)
+        click('Enable alerts')
+        wait_screen('Alerts enabled while this page is open')
+        fresh = admin('publish',title='Synthetic fresh update',body='private fixture C')
+        sync()
+        assert notification(True)>stamp
+        assert 'alertAt' in row(fresh) and 'alertAt' not in row(muted)
+        print('PASS mute cleared the alert and re-enabling skipped the muted backlog',flush=True)
+        return {'explicit_grant':True,'quiet_hold':True,'offline_recovery':True,
+                'silent_count_only':True,'stable_after_sync':True,'muted_backlog_suppressed':True}
+
     script="""const w=require('./ide/extension/devices-worker');
         const [dir,id,lease]=process.argv.slice(1);
         w.configure(dir,id,'Atlas notes').then(()=>w.run(dir,id,lease));"""
@@ -150,6 +314,7 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
         click('Mark read')
         wait_screen('0 unread')
         if wav:check_wav(pending['id'])
+        result=check_alerts(pending['id']) if alerts else None
         admin('revoke',id=pending['id'])
         assert not admin('status')['devices']
         # A scheduled refresh can already have removed the dashboard. Wait for
@@ -158,7 +323,12 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav):
         assert any('Disconnected' in n['text'] for n in nodes)
         assert not any('Sync now' in n['text'] for n in nodes)
         assert not any('Review keyboard' in n['text'] for n in nodes)
+        if alerts:
+            notification(False)
+            result['revoke_cleared']=True
+            print('PASS revocation cleared the active OS alert',flush=True)
         print('Sync, read and revocation passed',flush=True)
+        return result
     finally:
         try:
             if forward and verify():
@@ -176,9 +346,12 @@ def main():
     variant=parser.add_mutually_exclusive_group()
     variant.add_argument('--paired', action='store_true')
     variant.add_argument('--recorder', action='store_true', help='Idle launch only, no microphone or permission grants')
+    parser.add_argument('--alerts', action='store_true', help='With --paired, verify count-only Android notifications and offline recovery')
+    parser.add_argument('--upgrade-from', type=Path, help='With --paired, replace the original signed v1 dev APK in place')
     parser.add_argument('--wav', action='store_true', help='With --paired, send one synthetic WAV from the disposable document picker')
     args=parser.parse_args()
-    if args.wav and not args.paired:parser.error('--wav requires --paired')
+    if (args.wav or args.alerts or args.upgrade_from) and not args.paired:
+        parser.error('--wav, --alerts and --upgrade-from require --paired')
     paired,recorder=args.paired,args.recorder
     suffix='recorder' if recorder else 'paired' if paired else ''
     apk=out/('ucli-companion'+('-'+suffix if suffix else '')+'-dev.apk')
@@ -216,11 +389,20 @@ def main():
             except (RuntimeError,ElementTree.ParseError,subprocess.CalledProcessError):pass
             time.sleep(1)
         if 'nodes' in locals():
-            safe = ['Request access','Close session','Awaiting approval','Pairing failed','Connect','Device name','Atlas','Atlas notes','Sync now','Review keyboard behavior','Disconnected','Mark read','0 unread','1 unread','10-digit pairing code','Choose exported WAV','Review this recording','Send once','Choose a WAV','unconfirmed','Recording received']
+            safe = ['Request access','Close session','Awaiting approval','Pairing failed','Connect','Device name','Atlas','Atlas notes','Sync now','Review keyboard behavior','Disconnected','Mark read','0 unread','1 unread','10-digit pairing code','Choose exported WAV','Review this recording','Send once','Choose a WAV','unconfirmed','Recording received','Enable alerts','Mute alerts','Offline','Quiet hours','System notifications unavailable']
             print('Current controls', [key for key in safe if any(key in n.get('text','') for n in nodes)])
         if recorder and verify():
             (proof/'idle-diagnostic.txt').write_text(shell('dumpsys','activity','top')[:30000],encoding='utf8')
         raise RuntimeError('Missing expected control '+label)
+    upgrade = alert_checks = None
+    if args.upgrade_from or args.alerts:
+        signer = paired_apk(apk, package, 2, run)
+        if args.upgrade_from:
+            original = args.upgrade_from.resolve(strict=True)
+            if paired_apk(original, package, 1, run) != signer:
+                raise RuntimeError('APK signing certificate changed')
+            upgrade = {'from_version':1, 'to_version':2, 'signer_sha256':signer,
+                       'from_sha256':hashlib.sha256(original.read_bytes()).hexdigest()}
     with tempfile.TemporaryDirectory(dir=out) as home:
         env=os.environ.copy()
         env.update(ANDROID_AVD_HOME=home,ANDROID_USER_HOME=home,ANDROID_EMULATOR_HOME=home,
@@ -250,7 +432,20 @@ def main():
                 shell('input','keyevent','KEYCODE_WAKEUP')
                 shell('wm','dismiss-keyguard')
                 print('Installing synthetic device package',flush=True)
-                assert 'Success' in run(*device,'install',apk,timeout=100)
+                assert verify()
+                if upgrade:
+                    assert 'Success' in run(*device,'install',original,timeout=100)
+                    uid = installed(shell,package,1)
+                    assert 'Status: ok' in shell('am','start','-W','-n',component)
+                    assert any(n['package']==package for n in wait_screen('Open handoff file'))
+                    shell('am','force-stop',package)
+                    assert verify()
+                    assert 'Success' in run(*device,'install','-r',apk,timeout=100)
+                    assert installed(shell,package,2)==uid, 'Upgrade changed the application UID'
+                    upgrade['uid_preserved'] = True
+                    print('PASS signed v1 to v2 update with original app UID',flush=True)
+                else:
+                    assert 'Success' in run(*device,'install',apk,timeout=100)
                 for attempt in range(2):
                     assert verify()
                     assert 'Status: ok' in shell('am','start','-W','-n',component)
@@ -261,11 +456,12 @@ def main():
                     if recorder:
                         assert 'android.permission.RECORD_AUDIO: granted=true' not in shell('dumpsys','package',package)
                         assert 'RecorderService' not in shell('dumpsys','activity','services',package)
-                    if paired and attempt==0:check_pair(Path(home),device,run,shell,wait_screen,verify,screen,args.wav)
+                    if paired and attempt==0:
+                        alert_checks=check_pair(Path(home),device,run,shell,wait_screen,verify,screen,args.wav,args.alerts,package)
                     shell('am','force-stop',package)
                 (proof/'receipt.json').write_text(json.dumps({'sdk':shell('getprop','ro.build.version.sdk'),
                     'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,'wav_transfer':args.wav,
-                    'apk_sha256':__import__('hashlib').sha256(apk.read_bytes()).hexdigest()},indent=2))
+                    'upgrade':upgrade,'android_alerts':alert_checks,'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest()},indent=2))
                 print('PASS device install and two cold launches',proof,flush=True)
             finally:
                 if proc.poll() is None:
