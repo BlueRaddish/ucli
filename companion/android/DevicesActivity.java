@@ -1,6 +1,12 @@
 package dev.blueraddish.ucli.companion;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.graphics.Bitmap;
+import android.os.Build;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -22,6 +28,10 @@ public final class DevicesActivity extends Activity {
     private WebView dashboard, source;
     private static final int OPEN_WAV = 66;
     private ValueCallback<Uri[]> pending;
+    private static final String CHANNEL = "ucli.devices.count.v1";
+    private static final int NOTICE = 83, PERMISSION = 84;
+    private WebMessagePort alerts, asking;
+    private boolean enabled;
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -116,24 +126,159 @@ public final class DevicesActivity extends Activity {
             }
         });
         dashboard.setWebViewClient(new WebViewClient() {
+            private volatile boolean bundled;
+
+            @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                if (view == dashboard) closeAlerts();
+            }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                if (bundled && (origin + "/").equals(url)) bindAlerts(view, origin);
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return true;
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if ("POST".equals(request.getMethod()) && url.equals(origin + "/device")) return null;
+                if (!request.isForMainFrame() && "POST".equals(request.getMethod()) && url.equals(origin + "/device")) return null;
                 if (!"GET".equals(request.getMethod())) return blocked();
+                boolean index = url.equals(origin + "/");
+                if (request.isForMainFrame() != index) return blocked();
                 String name, type;
-                if (url.equals(origin + "/")) { name = "devices.html"; type = "text/html"; }
+                if (index) { name = "devices.html"; type = "text/html"; }
                 else if (url.equals(origin + "/mobile.js")) { name = "mobile.js"; type = "text/javascript"; }
                 else if (url.equals(origin + "/mobile.css")) { name = "mobile.css"; type = "text/css"; }
                 else return blocked();
-                try { return new WebResourceResponse(type, "UTF-8", getAssets().open(name)); }
+                try {
+                    WebResourceResponse response = new WebResourceResponse(type, "UTF-8", getAssets().open(name));
+                    if (index) bundled = true;
+                    return response;
+                }
                 catch (IOException e) { return blocked(); }
             }
         });
         dashboard.loadUrl(origin + "/");
+    }
+
+    // Native Android only receives a count from this app's bundled dashboard.
+    // The port is scoped to the exact loopback origin and current page lifetime.
+    private void bindAlerts(WebView view, String origin) {
+        if (alerts != null || view != dashboard || !(origin + "/").equals(view.getUrl())) return;
+        try {
+            WebMessagePort[] channel = view.createWebMessageChannel();
+            alerts = channel[0];
+            alerts.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override public void onMessage(WebMessagePort sender, WebMessage message) {
+                    if (channel[0] != alerts || view != dashboard || !(origin + "/").equals(view.getUrl())) return;
+                    String data = message.getData();
+                    if (data == null || data.length() > 9) return;
+                    if ("enable".equals(data)) enableAlerts();
+                    else if ("mute".equals(data)) muteAlerts();
+                    else if ("clear".equals(data)) clearNotice();
+                    else if (enabled && data.matches("count:([1-9][0-9]?|100)"))
+                        showCount(Integer.parseInt(data.substring(6)));
+                }
+            });
+            view.postWebMessage(new WebMessage("ucli-count-v1", new WebMessagePort[]{channel[1]}),
+                Uri.parse(origin));
+        } catch (RuntimeException unavailable) { closeAlerts(); }
+    }
+
+    private void clearNotice() {
+        getSystemService(NotificationManager.class).cancel(NOTICE);
+    }
+
+    private void muteAlerts() {
+        enabled = false;
+        asking = null;
+        clearNotice();
+    }
+
+    private void closeAlerts() {
+        muteAlerts();
+        if (alerts != null) {
+            try { alerts.close(); } catch (RuntimeException ignored) {}
+            alerts = null;
+        }
+    }
+
+    private void reply(String state) {
+        try {
+            if (alerts != null) alerts.postMessage(new WebMessage(state));
+        } catch (RuntimeException unavailable) { closeAlerts(); }
+    }
+
+    private boolean permitted() {
+        return Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean available() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return permitted() && manager.areNotificationsEnabled() && channel != null &&
+            channel.getImportance() > NotificationManager.IMPORTANCE_NONE &&
+            channel.getImportance() <= NotificationManager.IMPORTANCE_LOW &&
+            channel.getSound() == null && !channel.shouldVibrate();
+    }
+
+    private void enableAlerts() {
+        if (asking != null || enabled || !hasWindowFocus()) { reply("denied"); return; }
+        if (!permitted()) {
+            try {
+                asking = alerts;
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PERMISSION);
+            } catch (RuntimeException denied) {
+                asking = null;
+                reply("denied");
+            }
+            return;
+        }
+        finishEnable();
+    }
+
+    private void finishEnable() {
+        try {
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "Paired update counts",
+                NotificationManager.IMPORTANCE_LOW);
+            channel.setDescription("Silent counts while the paired dashboard is open");
+            channel.setShowBadge(false);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+            getSystemService(NotificationManager.class).createNotificationChannel(channel);
+            enabled = available();
+        } catch (RuntimeException denied) { muteAlerts(); }
+        reply(enabled ? "granted" : "denied");
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != PERMISSION || asking == null || asking != alerts) return;
+        asking = null;
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED && permitted())
+            finishEnable();
+        else reply("denied");
+    }
+
+    private void showCount(int count) {
+        try {
+            if (available()) {
+                Notification notice = new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("UCLI Devices")
+                    .setContentText(count + (count == 1 ? " new update." : " new updates."))
+                    .setVisibility(Notification.VISIBILITY_SECRET)
+                    .setLocalOnly(true).setOnlyAlertOnce(true).setAutoCancel(true)
+                    .setTimeoutAfter(120000).build();
+                getSystemService(NotificationManager.class).notify(NOTICE, notice);
+                return;
+            }
+        } catch (RuntimeException unavailable) { /* Keep the in-page alert. */ }
+        muteAlerts();
+        reply("unavailable");
     }
 
     // Never hand a broad URI permission, FileProvider URL or camera intent to
@@ -198,6 +343,7 @@ public final class DevicesActivity extends Activity {
     }
 
     private void dispose() {
+        closeAlerts();
         finishPick(null);
         root.removeAllViews();
         if (dashboard != null) {

@@ -41,9 +41,11 @@ def build(debug=False, paired=False, recorder=False):
             sources.append(ROOT / 'android' / 'DevicesActivity.java')
             run('node', '-e', """
                 const fs=require('fs'),page=require(process.argv[1]),dir=process.argv[2];
-                for(const [file,content] of [['devices.html',page.html],['mobile.js',page.script],['mobile.css',page.style]])
+                const adapter=fs.readFileSync(process.argv[3],'utf8');
+                const mobile="(function(){'use strict';\\n"+adapter+"\\n"+page.script+"\\n})();";
+                for(const [file,content] of [['devices.html',page.html],['mobile.js',mobile],['mobile.css',page.style]])
                     fs.writeFileSync(dir+'/'+file,content);
-            """, ROOT.parent / 'ide/extension/devices-page.js', assets)
+            """, ROOT.parent / 'ide/extension/devices-page.js', assets, ROOT / 'android' / 'alerts.js')
         run('javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-bootclasspath',
             str(TOOLS / 'core-lambda-stubs.jar') + os.pathsep + str(ANDROID), '-d', classes, *sources)
         jar = work / 'compiled.jar'
@@ -66,7 +68,10 @@ def build(debug=False, paired=False, recorder=False):
             activity = 'DevicesActivity' if paired else 'HandoffActivity'
             xml = xml.replace('".HandoffActivity"', '"' + package + '.' + activity + '"')
             if paired:
+                xml = xml.replace('android:versionCode="1"', 'android:versionCode="2"').replace(
+                    'android:versionName="0.1"', 'android:versionName="0.2"')
                 xml = xml.replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/>\n'
+                    '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
                     '    <application android:networkSecurityConfig="@xml/local_only" ')
                 xml = xml.replace('</application>', '<activity android:name="' + package +
                     '.HandoffActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>\n    </application>')
