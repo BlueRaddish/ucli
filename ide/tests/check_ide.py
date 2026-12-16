@@ -76,6 +76,7 @@ DRIVER.mkdir()
     'engines':{'vscode':'^1.100.0'},'main':'./driver.js','activationEvents':['onStartupFinished'],
     'extensionDependencies':['blueraddish.ucli-ide']}))
 shutil.copyfile(ROOT/'ide/extension/tests/host.js',DRIVER/'host.js')
+if os.environ.get('UCLI_CHECK_SSH')=='1':shutil.copyfile(ROOT/'ide/tests/ssh_editor.js',DRIVER/'ssh_editor.js')
 (DRIVER/'driver.js').write_text("""const vscode=require('vscode'),fs=require('node:fs'),path=require('node:path');
 exports.activate=()=>{setTimeout(async()=>{try{await require('./host').run();
 fs.writeFileSync(path.join(process.env.UCLI_IDE_QA_DIR,process.env.UCLI_IDE_QA_RESTORE?'driver-restore.json':'driver.json'),JSON.stringify({passed:true}));
@@ -680,6 +681,40 @@ def main():
         check('example.invalid' in quick_text() and 'Saved workspace' in quick_text(),
               'A saved SSH destination reopens without starting a connection')
         close_picker()
+        if os.environ.get('UCLI_CHECK_SSH')=='1':
+            ssh=action('sshFixture',step='info')
+            host=ssh['host']
+            def approve_ssh(label,expected):
+                box=native.locator('.monaco-dialog-box')
+                box.wait_for()
+                detail=box.inner_text()
+                check(host in detail and expected in detail and label in detail,
+                      label+' review identifies the SSH endpoint and exact operation')
+                native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==='+json.dumps(label)+').click()')
+            action('tool',name='remote')
+            enter('Remote connections','Open SSH workspace')
+            enter('OpenSSH destination',host)
+            enter(host+' ·','Read file or agent log')
+            enter('Read a remote file',ssh['remoteFile'])
+            approve_ssh('Read snapshot',ssh['remoteFile'])
+            check(action('sshFixture',step='read')['reads']>1,'Authenticated SFTP read reaches a plaintext editor intact')
+            action('tool',name='remote')
+            enter('Remote connections','Forward a port')
+            enter('OpenSSH destination',host)
+            enter('Port on '+host,str(ssh['appPort']))
+            enter('This computer',str(ssh['port']))
+            mapping=f"127.0.0.1:{ssh['port']} → {host} → 127.0.0.1:{ssh['appPort']}"
+            approve_ssh('Open tunnel',mapping)
+            receipt=action('sshFixture',step='preview')
+            check(receipt['verified']>=2 and receipt['requests']>=1 and 'UCLI SSH preview' in receipt['page'],
+                  'Authenticated SSH tunnel loads the development server inside the editor browser')
+            action('tool',name='remote')
+            picker('Remote connections')
+            check(mapping in quick_text(),'Active preview retains its complete forwarding route')
+            close_picker()
+            result=action('sshFixture',step='release')
+            check(result['released'] and not result['exec'],'Closing the precise browser tab releases the local listener without executing a job')
+            (PROOF/'ssh.json').write_text(json.dumps(result))
         action('tool',name='notes')
         enter('Local notes','Search memory')
         enter('Search memory','Current project')

@@ -86,13 +86,23 @@ async function run(){
   await vscode.commands.executeCommand('ucli.chat');
   await vscode.commands.executeCommand('workbench.view.extension.ucli');
   fs.writeFileSync(path.join(proof,'ready.json'),JSON.stringify({checks}));
-  let last='',tracked,qaShell,searching;
+  let last='',tracked,qaShell,searching,ssh;
   for(let i=0;i<2400;i++){
     await wait(100);
     const control=path.join(proof,'control.json');if(!fs.existsSync(control))continue;
     let action;try{action=JSON.parse(fs.readFileSync(control,'utf8'));}catch{continue;}
     if(action.id===last)continue;last=action.id;
     try{
+      if(action.command==='sshFixture'){
+        assert.equal(process.env.UCLI_CHECK_SSH,'1');
+        assert(['info','read','preview','release'].includes(action.step));
+        if(action.step==='info'){
+          assert(!ssh);
+          ssh=await require('./ssh_editor').start(vscode,fromExtension('remoteTransport.js').exports);
+        }
+        const snapshot=action.step==='info'?ssh.info:await ssh[action.step]();
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot}));continue;
+      }
       if(action.command==='modelFixture'){
         for(const key of ['endpoint','catalog','inspect','stream'])assert.equal(adapter[key],fixture[key]);
         assert.equal(action.endpoint,adapter.endpoint);
