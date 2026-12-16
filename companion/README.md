@@ -8,8 +8,16 @@ The optional Devices APK opens a local port form. **Connect** opens the project 
 
 1. Run `python companion/build_android.py --paired --debug`. Install the separate `ucli-companion-paired-dev.apk` only on a trusted test device. For an update, install a later build signed with the same key. Release signing remains separate.
 2. In UCLI, start Devices for the selected project. Forward its exact port over your own trusted private connection to the same port on the phone's loopback interface. For an already authorized development device, use `adb -s SERIAL reverse tcp:PORT tcp:PORT` with the actual serial and port. The listener stays local. Use only a trusted forward.
-3. Enter that port, request a code in the editor and check the displayed characters on both ends before approving. Keep the app open while syncing. Only the paired build requests Internet access. It loads the bundled dashboard and uses the selected loopback port for the device API. The paired dashboard has a restricted system picker for one exported WAV. It has no native scripting bridge.
+3. Enter that port, request a code in the editor and check the displayed characters on both ends before approving. Keep the app open while syncing. Only the paired build requests Internet access. It loads the bundled dashboard and uses the selected loopback port for the device API. The paired dashboard has a restricted system picker for one exported WAV. Its notification channel accepts fixed permission and count messages from the bundled dashboard.
 4. Disconnect the tab, revoke the device in the editor and remove the forward with `adb -s SERIAL reverse --remove tcp:PORT` when done. Reopen and pair again if the session was lost. Background notifications and physical-device testing are pending.
+
+### Silent Android alerts
+
+In the paired 0.2 app, choose **Enable alerts** in a connected inbox. Allow notifications if you want a silent Android notice showing the number of new updates. Declining leaves in-page alerts. No project names, chat text, codes or recording details are included. **Mute alerts** clears the notice. Reading the updates, disconnecting or receiving revocation on sync also clears it. The app requests expiry after two minutes.
+
+Keep the session open and connected. The app uses the existing dashboard refresh while Android lets it run. It has no background push service. Offline recovery needs the same live tab and a valid grant. If you close it or restart the app, reconnect and approve a new pairing.
+
+Use `python -B companion/check_android.py --paired --wav --alerts` on the development machine. To also check an in-place upgrade, add `--upgrade-from PATH` with the prior signed version 1 development APK. This uses a disposable emulator. The check verifies the package and signer before installing, then requires the same application UID after replacing the package. Only the paired build gained notification access in this change.
 
 ### Send a recording for review
 

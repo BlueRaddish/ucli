@@ -69,6 +69,8 @@ For manual shares, select a route and review the complete text. **Every route st
 - **Recent tab or desktop** prefers paired tabs when one has contacted the worker within 45 seconds. Otherwise it uses the desktop route. Recent contact gives no guarantee that a tab is in the foreground or that notifications are enabled.
 - **Shared inbox only** adds the update silently.
 
+The [paired Android app](../companion/README.md#silent-android-alerts) can post one silent system notice with a count while the dashboard syncs. Enable it in the paired tab and approve Android notification access. The notice follows the same quiet hours and shared claims as browser alerts. Delivery can pause if Android suspends the tab.
+
 The worker records its alert decision alongside each shared update. An interrupted desktop acknowledgment can leave a message visible only in the inbox. Sharing the same activity again returns its existing receipt while that entry is retained. A new draft or manually written update is a separate submission.
 
 For an activity result, keep the default independent read state or select **Link to this exact activity item**. With linking enabled, **Devices** reconciles read marks when the main device menu opens. An acknowledgment on any paired tab can clear that exact editor alert, and reading the editor alert can clear its shared copy. A later turn, replacement event or another project stays separate. Updating a read mark never answers an agent prompt.
