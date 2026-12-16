@@ -42,6 +42,7 @@ function fakeHost(config={}){
     gestureClock:config.gestureClock,appendDraft:async (...args)=>drafts.push(args),models:config.models||{status:()=>({enabled:false})},
     openAlert:async id=>calls.push(id),snapshot:config.snapshot,saveReply:config.saveReply,
     activity:config.activity||{list:()=>events.map(e=>({...e}))},launch(kind){
+      if(config.launch)return config.launch(kind);
       const child=new EventEmitter();
       Object.assign(child,{kind,stdin:new PassThrough(),stdout:new PassThrough(),
         kill(){child.killed=true;},line(text){child.stdout.write(text+'\n');},
