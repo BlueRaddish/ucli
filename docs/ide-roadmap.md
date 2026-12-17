@@ -31,7 +31,7 @@ This is the combined backlog for UCLI, RaddishHub, ParaDesk, Murmur, cly and mse
 
 **0.4.0 limits.** Save prompt stores text locally. That version does not send a draft to a model. Tracked shell commands report exit codes. A native turn ending leaves the outcome for review. See [verification](ide-verification.md) and [licensing](../LICENSING.md).
 
-## Development preview · 0.15.0
+## Development preview · 0.16.0
 
 See the [preview guide](ide-preview.md). The table separates local implementations from remaining work. An unchecked rank may include working parts that still need an end-to-end check.
 
@@ -41,13 +41,15 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 | 3 | Assistant, per-event Windows cues, bound reply notes, reminders, resource sample and optional 24-hour watch | Native reply delivery, Windows banner and speaker acceptance, account verification, child process attribution |
 | 4 | Codex, Claude Code, Ollama and paid Anthropic API selectors, reviewed sends, history, Codex resume and stop | Actual account and provider verification, live sends and provider action availability |
 | 5 | Offline capability reports, project presets, personal Ollama defaults and one-prompt overrides, quota-aware planning, reset waits and reviewed account changes | Live quota validation, additional providers and fallback after limits |
-| 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Live team events and unattended execution |
+| 6 | Git worktrees, named inputs and outputs, visual connections, parallel review terminals, evidence gates and retry | Confirmed native assignments and unattended execution |
 | 7 | Isolated Work and Personal profiles, page and console capture, element picker, one-use web actions and reviewed desktop tools | Wider tool support and review with signed-in test sites |
 | 8 | Windows dictation, optional global Ctrl+Win gestures, device choice, WAV import, live phrase captions, guided offline Promptify, reviewed briefing speech and separate paid Realtime controls | Hardware verification, live Realtime service, continuous duplex and phone microphone behavior |
-| 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, cited offline digests, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
-| 10 | SSH terminals, port forwarding, file transfers, identity labels, paired schedule requests, local and standalone workers, offline, paired and recorder development APKs | Live worker on a second host, push notifications, release signing and physical device checks |
+| 9 | Local schedules, time zones and missed runs, selected sources, saved briefings, cited offline digests in saved order or ranked by topic, delivery checks, Markdown excerpts and PARA publication | Remote scheduling, cross-host claims and external delivery recovery |
+| 10 | SSH terminals, port forwarding, file transfers, identity labels, paired schedule requests, local and standalone workers, offline, paired and recorder development APKs, paired upgrade and silent count alerts | Live worker on a second host, push notifications, release signing and physical device checks |
 
-**Local acceptance scope.** Rank 38 covers project presets with fixed tool permissions and compatible personal defaults and overrides for local Ollama. A preset cannot override project permissions. Rank 60 covers a captured editor selection, an Agent draft, a local take, reviewed assistant actions and a private reply to one question. The editor does not type into other apps. Rank 33 covers the versioned local control operations and approved review screens. Model sends and native approval decisions require local interaction. History uses selected exports. Private reply notes retain an exact source and turn. Confirm and send in the original terminal. Connection checks cover application discovery and empty test profiles. Account entitlement and real inference remain unverified. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation uses the Windows recognizer. Guided Promptify asks about goals, constraints and assumptions locally. A project worklog was written once using the canonical PARA helper and verified from a second process. The publishing module ran with a separate verification profile and simulated editor prompts. Recovery from missing coverage was tested locally. The separate Android recorder exports local WAV files. In Devices you can invite one paired tab to transfer a reviewed export to Voice. Desktop tools are read-only and bound to one open file. A portable request needs manual transfer and fresh review. Standalone worker tests use independent local processes and a local SFTP subsystem. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
+**Local acceptance scope.** Rank 04 covers native Claude Code hooks with a disposable profile and a local Messages responder. The client reported the start, permission request and end of the same turn. Rank 75 covers file copies and agent terminals under one host, including authenticated shell reconnection without task replay. Rank 83 covers the reviewed desktop, paired, silent and Voice routes while devices are connected. The paired app can show a silent Android count during sync. Background push remains open.
+
+Rank 64 covers Windows alert and reply synthesis, quiet mode, interruptions and replay prevention. The test redirected output to memory and verified speech by dictation. Speaker hardware remains unverified. Rank 73 covers selected sources, a local BM25 relevance model, exact citations, coverage and reviewed draft delivery. Generative summaries still need provider verification. Rank 76 includes a reviewed browser preview through authenticated Windows OpenSSH. A loopback server and temporary identities verified file reads, forwarding and tab cleanup. Separate-host operation remains open. Rank 38 covers project presets with fixed tool permissions and compatible personal defaults and overrides for local Ollama. A preset cannot override project permissions. Rank 60 covers a captured editor selection, an Agent draft, a local take, reviewed assistant actions and a private reply to one question. The editor does not type into other apps. Rank 33 covers the versioned local control operations and approved review screens. Model sends and native approval decisions require local interaction. History uses selected exports. Private reply notes retain an exact source and turn. Confirm and send in the original terminal. Connection checks cover application discovery and empty test profiles. Account entitlement and real inference remain unverified. Resource sampling covers direct processes. The watch stays on the local PC and records due reminders for up to 24 hours. Workflow execution uses reviewed terminal steps and explicit handoffs. File transfers use versioned text and patch files, with manual conflict resolution. Offline dictation uses the Windows recognizer. Guided Promptify asks about goals, constraints and assumptions locally. A project worklog was written once using the canonical PARA helper and verified from a second process. The publishing module ran with a separate verification profile and simulated editor prompts. Recovery from missing coverage was tested locally. The separate Android recorder exports local WAV files. In Devices you can invite one paired tab to transfer a reviewed export to Voice. Desktop tools are read-only and bound to one open file. A portable request needs manual transfer and fresh review. Standalone worker tests use independent local processes and a local SFTP subsystem. Schedule claims cover one local workspace. Phone controls were exercised at mobile widths over loopback with the Android emulator and Chromium. Physical audio, live account operations, remote deployment and phone hardware require separate verification.
 
 ## 1. Find the agent that needs you
 
@@ -56,7 +58,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [x] **01 · Give each workspace and pane a stable ID** (C06). Let the IDE and a local CLI list, create, inspect and focus a specific target. Reject stale IDs even if another pane now occupies the same spot.
 - [x] **02 · Switch whole projects from a vertical sidebar** (C01). Group files, shells, chats and previews under a named project. Switching back restores the selected pane and draft.
 - [x] **03 · Identify similar checkouts** (C02). Show folder, branch, linked PR, local ports and latest alert when known. Two branches of the same repo must be easy to distinguish.
-- [ ] **04 · Follow native agent events** (C05). Start with one supported CLI. Capture session, turn, time and source for running, input needed and turn ended. Show unknown when evidence is missing.
+- [x] **04 · Follow native agent events** (C05). Start with one supported CLI. Capture session, turn, time and source for running, input needed and turn ended. Show unknown when evidence is missing.
 - [x] **05 · Inspect live work** (C07). Open a task to see its goal, current step, streamed output, timestamped logs and progress supplied by the tool. Keep the composer responsive during long output.
 - [x] **06 · Flag the right pane** (C03). Mark waiting agents, failures and ready results on both pane and project. Count unread events once and leave keyboard focus where it is.
 - [x] **07 · Jump from one durable inbox** (C04). Keep blockers, questions and results across restart. Next unread opens the exact source. A closed target offers history or recovery without launching a duplicate.
@@ -79,7 +81,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 **Try it** — Restart with two projects and a half-written prompt. Recover the layout, find an old answer, then resume only the chosen native session. Count new processes and submissions to catch duplicates.
 
-**0.15.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. **review** requests an editor screen and requires local confirmation. Direct shell injection and model submission remain unavailable.
+**0.16.0 local control.** Rank 16 covers reviewed Agent draft input, tracked terminal output and polling subscriptions to pane events. Use **capabilities** and **overview** for supported actions and scoped status. **review** requests an editor screen and requires local confirmation. Direct shell injection and model submission remain unavailable.
 
 ## 3. Put the assistant on watch
 
@@ -137,7 +139,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 
 ## 7. Work with web pages and desktop tools
 
-**0.15.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
+**0.16.0 local scope.** Use Open Isolated Browser in a trusted project. Work and Personal are separate local profiles. One approval covers a single snapshot or action on a chosen page. The Windows checks use synthetic local pages. Ordinary Web tabs, existing browser profiles and external accounts are outside the control bridge.
 
 - [x] **51 · Pick a page element for a prompt** (C15). Attach the selected element, page location and available source context to an editable draft. Let the user remove private details before sending.
 - [x] **52 · Separate browser accounts** (C17). Choose a visible work or personal profile per pane. Make any import explicit and keep site cookies separate from native agent authorization.
@@ -157,7 +159,7 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [ ] **61 · Share the microphone safely.** Select the input device, allow one active recorder and preserve the current take across reconnect. Cancel or retry without a late connection restarting capture.
 - [x] **62 · Recover and improve transcripts.** Search recent takes, edit technical terms and use selected project vocabulary. Review which notes or vault context will be included for the next action.
 - [x] **63 · Bring back Promptify.** Improve only a chosen transcript with a selected engine. Let the user request clarifying questions, inspect assumptions and compare or revert the rewrite before inserting it.
-- [ ] **64 · Speak alerts and replies on request.** Start, interrupt, stop or mute speech. Honor quiet mode and avoid talking over recording or replaying old alerts.
+- [x] **64 · Speak alerts and replies on request.** Start, interrupt, stop or mute speech. Honor quiet mode and avoid talking over recording or replaying old alerts.
 - [ ] **65 · Offer optional realtime conversation.** Keep credentials, cost indicators, microphone state and start/stop controls separate from offline dictation. Disconnect cleanly back to local input.
 - [ ] **66 · Use a phone as an optional microphone.** Pair explicitly, show Bluetooth readiness and handle locked-screen capture and disconnects. Test actual phone audio, earbuds, long speech and repeated hotkeys.
 
@@ -171,22 +173,22 @@ See the [preview guide](ide-preview.md). The table separates local implementatio
 - [x] **70 · Publish memory once.** Preview proposed updates, deduplicate by source and use the canonical write path. Read back the result, flag missing coverage and recover partial failures without duplicate entries.
 - [x] **71 · Inspect a scheduled job.** Show its full prompt, inputs, model, execution host, time zone, next occurrence, last result and run logs. Explain missing connections and offer targeted repair.
 - [x] **72 · Edit and run schedules.** Change timing, prompt or provider. Pause, resume or run now, and verify the saved configuration. Prevent two schedulers from claiming the same occurrence.
-- [ ] **73 · Generate a digest or briefing.** Select sources, model and delivery destination. Preview the result, trace claims back to inputs and show missing sources or incomplete sections.
+- [x] **73 · Generate a digest or briefing.** Select sources, model and delivery destination. Preview the result, trace claims back to inputs and show missing sources or incomplete sections.
 - [x] **74 · Recover recurring work.** Distinguish a failed generation from a failed delivery. Retry only the missing step, recover missed occurrences explicitly and keep the previous good result accessible.
 
 **Try it** — Turn a note into a task and run a morning digest. Interrupt delivery after generation, then retry. Expect one publication, one task and a visible source trail.
 
 ## 10. Keep working away from the PC
 
-- [ ] **75 · Open an SSH workspace** (C20). Keep remote files, terminal and agent activity under one identity. Show the host and connection state. Reconnect without starting a replacement job.
-- [ ] **76 · Preview a remote development server** (C21). Map a selected remote port to a workspace browser pane. Display where traffic goes and remove the private tunnel when it is no longer needed.
+- [x] **75 · Open an SSH workspace** (C20). Keep remote files, terminal and agent activity under one identity. Show the host and connection state. Reconnect without starting a replacement job.
+- [x] **76 · Preview a remote development server** (C21). Map a selected remote port to a workspace browser pane. Display where traffic goes and remove the private tunnel when it is no longer needed.
 - [ ] **77 · Link and revoke devices.** Offer optional GitHub identity for device management and settings sync. Keep provider sign-in, subscription eligibility and cloud execution consent separate.
 - [x] **78 · Move selected work across devices.** Transfer versioned context, patches and artifacts with a preview. Detect conflicting edits and preserve both versions until resolved.
 - [ ] **79 · Run an agent while the PC is off** (C22). Give a remote worker its own authorized workspace, execution credentials, logs and durable results. Reconnect to that run and report worker loss honestly.
 - [ ] **80 · Run schedules independently of the desktop.** Let an eligible remote worker claim a scheduled occurrence while personal devices are offline. Show cost limits, missed runs and delivery receipts.
 - [x] **81 · Bridge desktop-only tools.** Offer an optional local connector with a visible “waiting for device” state. Recheck permissions on reconnect and expire stale requests.
 - [x] **82 · Manage work from a phone.** Read summaries, inspect results, reply to the correct alert and manage schedules in a narrow screen. Show last sync and prevent duplicate actions after reconnect.
-- [ ] **83 · Deliver to the available device.** Route selected results to the desktop, phone, inbox or opted-in voice endpoint. Respect quiet hours and share read state to prevent duplicate interruptions.
+- [x] **83 · Deliver to the available device.** Route selected results to the desktop, phone, inbox or opted-in voice endpoint. Respect quiet hours and share read state to prevent duplicate interruptions.
 - [ ] **84 · Package the Android app.** Provide a signed APK, visible pairing, update and revocation flows. Test installation, offline recovery, notifications and sync on a physical device.
 
 **Try it** — Switch off the PC during a remote job and leave a desktop-only action queued. Check the result from the phone, then reconnect the PC. Expect one remote result and no replay of expired actions.

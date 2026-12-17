@@ -1,6 +1,6 @@
 # UCLI IDE
 
-**0.15.0 development preview** · Run `python tools/ide.py preview --roadmap` after the portable editor is set up. **Ctrl+Alt+Shift+T** opens All Tools. The preview has an isolated profile. See the [preview guide and acceptance list](../docs/ide-preview.md), [model route](../docs/ide-models.md), [local assistant](../docs/ide-assistant.md), [workflow board](../docs/ide-workflows.md) and [voice](../docs/ide-voice.md), [paired devices](../docs/ide-devices.md) and [offline handoffs](../companion/README.md).
+**0.16.0 development preview** · Run `python tools/ide.py preview --roadmap` after the portable editor is set up. **Ctrl+Alt+Shift+T** opens All Tools. The preview has an isolated profile. See the [preview guide and acceptance list](../docs/ide-preview.md), [model route](../docs/ide-models.md), [local assistant](../docs/ide-assistant.md), [workflow board](../docs/ide-workflows.md) and [voice](../docs/ide-voice.md), [paired devices](../docs/ide-devices.md) and [offline handoffs](../companion/README.md).
 
 ## Stable 0.4.0 baseline
 

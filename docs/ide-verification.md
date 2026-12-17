@@ -1,5 +1,16 @@
 # IDE verification
 
+## Windows development preview 0.16.0
+
+December 20, 2026. Node passed 348 serial tests. VSCodium passed 218 checks with unchanged source, foreground desktop and clipboard at `.build/ide/qa-20261220T015013/receipt.json`.
+
+- Use the 0.12.0 commands and enable the opt-in [SSH](ide-remote.md#verification) and [native client](ide-native.md#installed-client-with-a-local-responder) checks alongside generated speech. Run `node ide/tests/check_ssh.js`, `node ide/tests/check_playback.js` and `node ide/tests/check_claude.js $env:UCLI_CHECK_CLAUDE` separately. No production dependency is required for the local SSH test server.
+- The SSH harness initially hit Windows private key permissions. It now restricts the newly created empty fixture directory to its owner before writing the temporary identity. Windows OpenSSH rejected a wrong server key and unrelated client identity. The editor reopened the same local document without another read, authenticated two separate shells without replay, loaded the forwarded HTTP page and released its listener on tab close. This used a loopback host with a fixed shell banner.
+- The installed Claude Code client emitted native running, input-needed and ended events for the same prompt. A local responder requested a synthetic write, which never occurred. An early team fixture assumed a fixed request order. The revised fixture distinguishes the coordinator and child by their explicitly limited tool lists. The team pane links the member to a task report and a past permission request. It cannot confirm current assignment, account identity or authorization.
+- The local BM25 model handled an empty result, returned a matching saved note, highlighted its source and handed the reviewed text to a draft once. Two Windows speech synthesis and recognition round trips checked alerts and replies in memory. Quiet hours, replay suppression, stopping, muting and lock contention passed without physical audio.
+- Use `python -B companion/build_android.py --paired --debug` and the [Android checks](../companion/README.md#silent-android-alerts). API 35 accepted the same-signer update from development version 1 to 2, retained the UID and passed two cold launches. The emulator recovered its pairing after a broken forward. Notification permission, quiet hours, count-only delivery, repeated sync, mute, revocation and WAV transfer passed. The Windows editor verified paired and desktop routes, silent read receipts and cancellation of a Voice claim.
+- Live inference, provider access, physical device behavior, unattended operation on a second host, background push and release signing remain unverified.
+
 ## Windows development preview 0.15.0
 
 December 20, 2026. Node passed 340 serial tests and VSCodium passed 193 checks at `.build/ide/qa-20261220T012752/receipt.json`. Run the 0.12.0 build, editor and Node commands plus `python -B ide/tests/check_voice_realtime.py`.

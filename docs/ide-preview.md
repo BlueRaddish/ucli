@@ -1,4 +1,4 @@
-# UCLI 0.15.0 development preview
+# UCLI 0.16.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -18,7 +18,7 @@ From a checkout with the portable Windows editor already prepared, run `python t
 
 While an answer streams, expand **Activity** to inspect its progress. You can scroll back, continue drafting and copy a code block or the visible answer. A stopped reply stays marked as uncertain if cancellation was never confirmed.
 
-On a saved briefing, choose **Offline digest** to read short excerpts grouped by source. Select one to highlight the original saved line. Review the digest before appending it to your Agent draft. A full briefing and its digest share one delivery receipt.
+On a saved briefing, choose **Offline digest** to read short excerpts grouped by source. Choose **Rank by topic** to find relevant entries using the local BM25 model. Select a citation to highlight the original saved line. Review the digest before appending it to your Agent draft. A full briefing and its digest share one delivery receipt.
 
 ## Review settings and replies
 
