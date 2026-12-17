@@ -666,6 +666,50 @@ def main():
             time.sleep(.35)
         def quick_text():
             return native.locator('.quick-input-widget').inner_text()
+        def delivery():
+            action('tool',name='quiet')
+            picker('Assistant delivery')
+        def enable_type(label,title,kind):
+            delivery()
+            enter('Assistant delivery',label)
+            box=picker(title)
+            found=native.evaluate("""(() => {
+                const rows=Array.from(document.querySelectorAll('.quick-input-widget .monaco-list-row'));
+                const row=rows.find(e=>e.innerText.includes("""+json.dumps(kind)+"""));
+                const toggle=row?.querySelector('[role=checkbox]');
+                if(!toggle)return false;
+                if(toggle.getAttribute('aria-checked')!=='true')toggle.click();
+                return true;
+            })()""")
+            assert found,'Expected the delivery type checkbox for '+kind
+            box.press('Enter')
+            time.sleep(.45)
+        enable_type('Choose notification types','Show editor notifications','Failures')
+        enable_type('Choose local log types','Record activity counts','Failures')
+        def set_quiet():
+            now=time.time()
+            delivery()
+            enter('Assistant delivery','Set quiet hours')
+            enter('Quiet hours',time.strftime('%H:%M',time.localtime(now-1800)))
+            enter('Quiet hours',time.strftime('%H:%M',time.localtime(now+1800)))
+        set_quiet()
+        action('quietPair')
+        set_quiet()
+        delivery()
+        check('2 currently deferred' in quick_text() and 'View delivery log' in quick_text(),
+              'Two failures stay deferred during quiet hours while the local count log records delivery')
+        enter('Assistant delivery','Turn off quiet hours')
+        def summaries():
+            return native.evaluate("""Array.from(document.querySelectorAll('.notification-list-item-message')).filter(
+              el=>el.innerText.includes('Quiet hours ended. 2 items need attention in UCLI.')).length""")
+        end=time.monotonic()+4
+        while time.monotonic()<end and not summaries():time.sleep(.1)
+        check(summaries()==1,'Ending quiet hours produces one grouped editor message for both deferred failures')
+        delivery()
+        check('0 currently deferred' in quick_text(),'Catch-up consumes the held items')
+        enter('Assistant delivery','View delivery log')
+        action('quietLog')
+        check(summaries()<=1,'Opening the count log does not issue a second catch-up')
         action('tool',name='remote')
         enter('Remote connections','Open SSH workspace')
         enter('OpenSSH destination','example.invalid')

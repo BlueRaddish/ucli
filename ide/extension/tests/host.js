@@ -368,6 +368,17 @@ async function run(){
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
       }else if(action.command==='endBrowserBridge'){await api.control.stop();
+      }else if(action.command==='quietPair'){
+        const projectId=api.projects.current().id;
+        for(const id of ['one','two'])await api.activity.record({
+          id:'quiet-check-'+id,paneId:'quiet-test',projectId,source:'QA',title:'Private deferred failure '+id,state:'failed'});
+      }else if(action.command==='quietLog'){
+        const current=()=>vscode.window.activeTextEditor?.document.getText()||'';
+        for(let i=0;i<40&&!current().includes('Local activity counts');i++)await wait(100);
+        assert(current().includes('Failures · 2')&&!current().includes('Private deferred failure'));
+        await api.activity.markRead('quiet-check-one');
+        await api.activity.markRead('quiet-check-two');
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
       }else if(action.command==='clientTeam'){
         const exe=process.env.UCLI_CHECK_CLAUDE;
         assert(exe&&path.isAbsolute(exe)&&path.basename(exe).toLowerCase()==='claude.exe');
