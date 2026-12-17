@@ -45,9 +45,13 @@ async function test(team,driver){
         content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
       const sub=team&&!body.tools.some(x=>x.name==='Agent');
       const task=sub&&body.messages.length===2;
-      const ask=sub&&body.messages.length===4;
-      const write=requests===1||task||ask;
-      const tool=task?{name:'TaskCreate',input:{subject:'Test job',description:'Only a local test'}}:team&&!ask?{name:'Agent',input:{description:'Local fixture',subagent_type:'qa',prompt,run_in_background:false}}:
+      const assign=sub&&body.messages.length===4;
+      const ask=sub&&body.messages.length===6;
+      const write=requests===1||task||ask||assign;
+      const events=activity.list().filter(e=>e.paneId===paneId);
+      const taskId=events.find(e=>e.native?.kind==='taskCreated')?.native.taskId;
+      const owner=events.find(e=>e.native?.kind==='memberStart')?.native.agentId;
+      const tool=assign?{name:'TaskUpdate',input:{taskId,owner,status:'in_progress'}}:task?{name:'TaskCreate',input:{subject:'Test job',description:'Only a local test'}}:team&&!ask?{name:'Agent',input:{description:'Local fixture',subagent_type:'qa',prompt,run_in_background:false}}:
         {name:'Write',input:{file_path:path.join(cwd,'new-test.txt'),content:'Dummy fixture data'}};
       const part=write?{type:'tool_use',id:'toolu_local_check'+requests,...tool}:{type:'text',text:answer};
       const stop_reason=write?'tool_use':'end_turn';
@@ -77,8 +81,8 @@ async function test(team,driver){
       CLAUDE_CODE_DISABLE_AUTO_MEMORY:'1',CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY:'1',
       CLAUDE_CODE_GIT_BASH_PATH:path.join(git,'bash.exe'),NO_PROXY:loop,HTTPS_PROXY:url,HTTP_PROXY:url,ALL_PROXY:url};
     const args=[...launch.shellArgs,'--setting-sources','user','--strict-mcp-config','--no-session-persistence',
-      '--tools',team?'Agent,TaskCreate,Write':'Write',
-      ...(team?['--agents',JSON.stringify({qa:{description:'Local reply only',prompt:'Return a short reply.',tools:['TaskCreate','Write']}})]:[]),
+      '--tools',team?'Agent,TaskCreate,TaskUpdate,Write':'Write',
+      ...(team?['--agents',JSON.stringify({qa:{description:'Local reply only',prompt:'Return a short reply.',tools:['TaskCreate','TaskUpdate','Write']}})]:[]),
       '--output-format','json','-p',prompt];
     const child=spawn(exe,args,{cwd,env,shell:false,windowsHide:true,timeout:35000,stdio:['ignore','pipe','pipe']});
     let out='';
@@ -114,8 +118,13 @@ async function test(team,driver){
       assert.equal(question.native.tool,'Write');
       assert.equal(member.latest.native.kind,'memberStop');
       assert(!member.attention);
+      const reports=activity.taskOwners(projectId).filter(r=>r.paneId===paneId);
+      const owners=require('../../ide/extension/workAssignments').owners(groups[0],reports,rows);
+      assert.equal(owners.length,1);
+      assert.equal(owners[0].taskId,task.native.taskId);
+      assert.equal(owners[0].member,member);
       await assert.rejects(fs.stat(path.join(cwd,'new-test.txt')),{code:'ENOENT'});
-      console.log('PASS native member start, task creation, restricted permission and stop share one member');
+      console.log('PASS native member start, task creation, confirmed owner, restricted permission and stop share one member');
       return {member:started.native.agentId,task:task.native.taskId};
     }else{
       assert.equal(requests,2);

@@ -24,6 +24,12 @@ The pane shows each member's latest observation, recent task identifiers and att
 
 The workspace retains up to 300 activity entries across all sources. Older observations can expire. The per-launch hook receiver closes when its pane closes. Team observations, permission summaries and task labels are local activity metadata. Avoid sensitive names and keep workspace state private.
 
+### Task ownership
+
+In team mode, **Last owner** shows the most recent successful `TaskUpdate` owner change observed for a task in this window. The result must acknowledge the exact task and the owner field during the active turn. An exact agent ID or teammate name must match a single observed member in that launch and session. Repeated names, generic agent types, missing matches and unrecognized labels cannot establish a unique owner. The pane shows **Unknown** when a confirmed change has no unique match. A later creation or completion report can retire the displayed assignment.
+
+The helper passes a comparison digest for a supported owner label through the launch pipe. The editor keeps at most 300 of these updates in memory. It discards them at shutdown. Existing historical activity still shows its original member and task reports. Consult the coordinator for changes made outside the observed launch.
+
 ## Verification
 
 Run `node --test --test-concurrency=1 ide/tests/workNative.test.js ide/tests/activity.test.js`. These tests spawn the actual hook helper over a disposable authenticated local pipe with synthetic event envelopes. They verify zero decision output, redaction, opt-in registration, late events, task grouping, stale requests, replacement terminals, saved history and closure. The test executable standing in for Claude is never launched.
@@ -34,4 +40,4 @@ On Windows, use a trusted local Claude Code executable with Git for Windows and 
 
 The standalone check runs the actual client twice with disposable homes. It uses [Claude Code's environment controls](https://code.claude.com/docs/en/env-vars) to point the Messages API to a short-lived loopback responder with a synthetic key. It limits [CLI tools and settings](https://code.claude.com/docs/en/cli-reference) and excludes configured MCP servers. The responder requests a write under the test directory. The hook observes the permission request without deciding. The test requires the file to remain absent. It checks the native session, turn, timestamp, input request and final event together.
 
-The second run asks the coordinator to start a local subagent. That member creates a task, requests a write and stops. The editor check uses these native events to inspect a historical permission after the member stopped. **Previous request** opens the recorded tool and argument names. A separate fixture with a live owned terminal verifies the original terminal action. Neither check establishes a live subscription, verified task assignment or authority to approve an action. Always verify the active prompt in the native coordinator.
+The second run asks the coordinator to start a local subagent. That member creates a task, sets the owner to its own observed identifier, requests a write and stops. The editor check uses these native events to inspect a historical permission after the member stopped. **Previous request** opens the recorded tool and argument names. A separate fixture with a live owned terminal verifies the original terminal action. Neither check establishes a live subscription or authority to approve an action. Always verify the active prompt in the native coordinator.

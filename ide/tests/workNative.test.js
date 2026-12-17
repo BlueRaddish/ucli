@@ -203,3 +203,52 @@ test('request picker freezes the terminal handle and related reports never asser
   assert.equal(s.activity.unread(),1);
   assert.equal(s.shown.length,0);
 });
+
+test('team mode records only acknowledged task owners, matching exact members in the same session',async t=>{
+  const {owners}=require('../extension/workAssignments');
+  const {activity,ctx,observe,hooks}=await setup(t,true);
+  assert.match(hooks.PostToolUse[0].matcher,/TaskUpdate/);
+  const ack={success:true,taskId:'17',updatedFields:['owner']};
+  const change=(owner,extra={})=>observe('PostToolUse',{tool_name:'TaskUpdate',tool_input:{owner,taskId:'17'},
+    tool_response:ack,...extra});
+  await observe('UserPromptSubmit');
+  await observe('SubagentStart',{agent_id:'member-one',agent_type:'qa',teammate_name:'reviewer'});
+  const reports=()=>activity.taskOwners('p');
+  function owner(){
+    const rows=activity.list(),session=group(rows,'p')[0];
+    return owners(session,reports(),rows)[0]?.member?.name;
+  }
+  await change('member-one',{tool_response:{...ack,success:false}});
+  await change('member-one',{tool_response:{...ack,taskId:'11'}});
+  await change('member-one',{tool_response:{...ack,updatedFields:['status']}});
+  await change('member-one',{prompt_id:'old'});
+  await change('member-one',{session_id:'other'});
+  assert.equal(reports().length,0);
+  await change('reviewer');
+  assert(owner().includes('member-one'));
+  await observe('SubagentStart',{agent_id:'member-two',agent_type:'qa',teammate_name:'reviewer'});
+  assert.equal(owner(),undefined);
+  await change('member-two');
+  assert(owner().includes('member-two'));
+  await change('qa');
+  assert.equal(owner(),undefined);
+  await change('unknown-actor');
+  assert.equal(owner(),undefined);
+  assert.equal(reports().length,1);
+  assert.equal(activity.taskOwners('other').length,0);
+  assert(!JSON.stringify([reports(),[...ctx.storage.entries()]]).includes('unknown-actor'));
+  assert.equal(createActivity(ctx).taskOwners('p').length,0);
+  await change('member-one');
+  await observe('Stop');
+  await change('member-two');
+  assert(owner().includes('member-one'));
+});
+
+test('ordinary Claude activity excludes TaskUpdate owners even when the helper receives an extra event',async t=>{
+  const {activity,observe,hooks}=await setup(t,false);
+  assert(!hooks.PostToolUse[0].matcher.includes('TaskUpdate'));
+  await observe('UserPromptSubmit');
+  await observe('PostToolUse',{tool_name:'TaskUpdate',tool_input:{owner:'private',taskId:'3'},
+    tool_response:{taskId:'3',success:true,updatedFields:['owner']}});
+  assert.deepEqual(activity.taskOwners('p'),[]);
+});

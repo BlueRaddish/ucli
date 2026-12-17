@@ -24,6 +24,10 @@ function relativeFile(root, file) {
 function summarize(input, root, team = false) {
   if (!input) return;
   const brief = {sessionId:input.session_id, turnId:input.prompt_id || input.turn_id || ''};
+  if(team){
+    const update=require('../workAssignments').observeOwner(input);
+    if(update)return {...brief,...update};
+  }
   const native=observe(input,team);
   if(native){
     const result={...brief,kind:'native',native};

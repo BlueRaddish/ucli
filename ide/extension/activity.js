@@ -54,15 +54,20 @@ const labels = new Map([
   ['failure', ['failed', 'Turn failed']]
 ]);
 
-function claudeReceiver({projectId, paneId, cwd, nativeTeam}, record) {
+function claudeReceiver({projectId, paneId, cwd, nativeTeam, recordOwner}, record) {
   // prompt_id is absent on some client versions. Use a local generation for
   // deduplication only, leaving the actual turn ID unknown in the inspector.
-  let generation = 0, currentSession, currentTurn;
+  let generation = 0, currentSession, currentTurn, closedTurn;
   return async function receive(payload) {
     const {kind, sessionId, turnId = '', toolId = ''} = payload;
     if (!/^[\w.-]{1,128}$/.test(identity(sessionId,'native session')) ||
         ![turnId, toolId].every(id => typeof id === 'string' && /^[\w.-]{0,128}$/.test(id)))
       throw new Error('Malformed native activity identifiers.');
+    if(kind==='owner'){
+      if(!nativeTeam||closedTurn||currentSession!==sessionId||!currentTurn||currentTurn!==turnId)return;
+      recordOwner({projectId,paneId,sessionId,turnId,taskId:payload.taskId,match:payload.match});
+      return;
+    }
     if(kind==='native'){
       const native=nativeFields.clean(payload.native);
       if(!native||!nativeFields.allowed(native,nativeTeam))throw new Error('Unsupported native activity.');
@@ -77,6 +82,7 @@ function claudeReceiver({projectId, paneId, cwd, nativeTeam}, record) {
     const tool = tools.includes(kind);
     if (!tool && !labels.has(kind)) throw new Error('Unsupported native event.');
     if (kind === 'prompt') {
+      closedTurn=false;
       currentSession = sessionId;
       currentTurn = turnId;
       if (!turnId) ++generation;
@@ -85,6 +91,7 @@ function claudeReceiver({projectId, paneId, cwd, nativeTeam}, record) {
       // A late notification must not change the status of a newer prompt.
       return;
     }
+    if(kind==='stop'||kind==='failure')closedTurn=true;
     const [state, title] = tool ? ['log', kind + ' tool returned'] : labels.get(kind);
     const file = edits.has(kind) ? relativeFile(cwd, payload.file) : undefined;
     const key = [projectId,paneId,sessionId,turnId || generation,kind,toolId,file];
@@ -162,7 +169,7 @@ async function openHook(options, record) {
     for (const kind of ['UserPromptSubmit','Notification','Stop','StopFailure','PostToolUse','PermissionRequest',...(options.nativeTeam?['SubagentStart','SubagentStop','TeammateIdle','TaskCreated','TaskCompleted']:[])]) {
       const entry = {hooks:[command]};
       if (kind === 'Notification') entry.matcher = 'permission_prompt|idle_prompt|elicitation_dialog';
-      if (kind === 'PostToolUse') entry.matcher = tools.join('|');
+      if (kind === 'PostToolUse') entry.matcher = (options.nativeTeam?[...tools,'TaskUpdate']:tools).join('|');
       hooks[kind] = [entry];
     }
     await fs.promises.writeFile(settings, JSON.stringify({hooks}), {mode:0o600,flag:'wx'});
@@ -176,6 +183,7 @@ async function openHook(options, record) {
 function createActivity(context, onChange = () => {}) {
   const store = context.workspaceState;
   const hooks = new Map();
+  const assignments=require('./workAssignments').assignments(onChange);
   let events = store.get(KEY, []).slice(0,LIMIT).map(event=>event.native?
     {...event,native:nativeFields.clean(event.native)}:event);
   let pending = Promise.resolve();
@@ -227,7 +235,7 @@ function createActivity(context, onChange = () => {}) {
     const pendingHook = {close() {}};
     hooks.set(paneId, pendingHook);
     try {
-      const hook = await openHook({projectId,paneId,cwd,nativeTeam:nativeTeam===true},record);
+      const hook = await openHook({projectId,paneId,cwd,nativeTeam:nativeTeam===true,recordOwner:assignments.record},record);
       if (hooks.get(paneId) !== pendingHook) {
         hook.close();
         throw new Error('The pane closed before launch.');
@@ -244,10 +252,10 @@ function createActivity(context, onChange = () => {}) {
     hooks.delete(paneId);
     hook?.close();
   }
-  function dispose() { for (const paneId of hooks.keys()) closePane(paneId); }
+  function dispose() { assignments.clear();for (const paneId of hooks.keys()) closePane(paneId); }
   context.subscriptions.push({dispose});
   return {
-    record,markRead,prepareClaude,closePane,dispose,
+    record,markRead,prepareClaude,closePane,dispose,taskOwners:assignments.list,
     list:() => events.map(item => ({...item})),
     unread:projectId => events.filter(e => e.unread && (!projectId || e.projectId === projectId)).length
   };

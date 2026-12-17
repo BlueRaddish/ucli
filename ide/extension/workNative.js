@@ -118,7 +118,11 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
       return;
     }
     const events=list(),rows=group(events,p.id);
+    const reports=activity.taskOwners?.(p.id)||[];
     const cards=rows.map(row=>{
+      const assignments=require('./workAssignments').owners(row,reports,events);
+      const owners=assignments.map(a=>'<li>Task '+escaped(a.taskId)+' · Last owner · '+
+        escaped(a.member?.name||'Unknown')+' · '+escaped(new Date(a.at).toLocaleTimeString())+'</li>').join('');
       const items=[...row.members.values()].map(member=>{
         const e=member.attention||member.latest;
         const observed=fields.describe(e.native);
@@ -134,7 +138,8 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
           (tasks?'<ul>'+tasks+'</ul>':'')+
           '<button data-event="'+escaped(e.id)+'">'+(member.attention&&present?'Review request':'Inspect event')+'</button>'+previous+'</article>';
       }).join('');
-      return '<section><h2>Session · '+escaped(row.session)+'</h2><p>Pane · '+escaped(row.pane)+'</p><div>'+items+'</div></section>';
+      return '<section><h2>Session · '+escaped(row.session)+'</h2><p>Pane · '+escaped(row.pane)+'</p>'+
+        (owners?'<ul class="owners">'+owners+'</ul>':'')+'<div>'+items+'</div></section>';
     }).join('');
     const signature=JSON.stringify([p.id,cards]);
     if(last===signature)return;
@@ -144,9 +149,9 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
       '<style nonce="'+nonce+'">'+
       'body{max-width:1100px;margin:0 auto;padding:24px;overflow-wrap:anywhere;line-height:1.55}h1{font-size:22px}h2{font-size:15px;margin:24px 0 0}h3{font-size:15px;margin:0}p{margin:6px 0;color:var(--vscode-descriptionForeground)}'+
       'div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px}article{padding:16px;background:var(--vscode-sideBar-background);border:1px solid var(--vscode-panel-border)}'+
-      'button{padding:6px 10px;margin-top:12px;border:1px solid transparent;background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}button+button{margin-left:6px}button:hover{background:var(--vscode-button-hoverBackground)}button:focus-visible{outline:2px solid var(--vscode-focusBorder)}.waiting{color:var(--vscode-editorWarning-foreground)}</style></head>'+
+      'button{padding:6px 10px;margin-top:12px;border:1px solid transparent;background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}button+button{margin-left:6px}.owners{padding:10px 18px;list-style-position:inside;background:var(--vscode-textBlockQuote-background);border-left:3px solid var(--vscode-textBlockQuote-border)}button:hover{background:var(--vscode-button-hoverBackground)}button:focus-visible{outline:2px solid var(--vscode-focusBorder)}.waiting{color:var(--vscode-editorWarning-foreground)}</style></head>'+
       '<body data-view="native-team"><h1>Native team activity</h1><p>'+escaped(p.path)+'</p>'+
-      '<p>Last observed Claude Code events. Task activity identifies who reported a change. Confirm assignments, progress and account in the native coordinator.</p>'+
+      '<p>Task creation identifies the reporter. Last owner shows a confirmed owner update observed in this window. Check current assignments and access in Claude Code.</p>'+
       (cards||'<h2>No native observations yet</h2><p>Open an agent terminal and choose Claude Code with team activity. Use the native CLI to start or resume work.</p>')+
       '<script nonce="'+nonce+'">const api=acquireVsCodeApi();document.addEventListener("click",e=>{const id=e.target.dataset.event;if(id)api.postMessage({id})})</script></body></html>';
   }

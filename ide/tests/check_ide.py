@@ -1142,6 +1142,9 @@ def main():
         if os.environ.get('UCLI_CHECK_CLAUDE'):
             check(all(value in team_text for value in (member['member'],'Task '+member['task'],'Subagent stopping','Previous request · Write')),
                   'The real subagent, reported task and prior tool request appear together in native team history')
+            assignment=team.locator('.owners').inner_text()
+            check('Task '+member['task']+' · Last owner ·' in assignment and member['member'] in assignment,
+                  'The native team pane distinguishes a confirmed task owner from the event reporter')
             team.get_by_role('button',name='Previous request · Write',exact=True).click()
             dialog=native.locator('.monaco-dialog-box')
             dialog.wait_for()
