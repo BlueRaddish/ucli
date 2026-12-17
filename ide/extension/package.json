@@ -2,7 +2,7 @@
   "name": "ucli-ide",
   "displayName": "UCLI IDE",
   "description": "A personal agent workspace: code, conversations and inspectable UCLI work.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "publisher": "blueraddish",
   "license": "GPL-3.0-or-later",
   "engines": {"vscode": "^1.100.0"},

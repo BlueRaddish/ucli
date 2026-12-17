@@ -87,7 +87,7 @@ async function run(){
   await vscode.commands.executeCommand('workbench.view.extension.ucli');
   fs.writeFileSync(path.join(proof,'ready.json'),JSON.stringify({checks}));
   let last='',tracked,qaShell,searching,ssh;
-  for(let i=0;i<2400;i++){
+  for(let i=0;i<3600;i++){
     await wait(100);
     const control=path.join(proof,'control.json');if(!fs.existsSync(control))continue;
     let action;try{action=JSON.parse(fs.readFileSync(control,'utf8'));}catch{continue;}
@@ -95,7 +95,7 @@ async function run(){
     try{
       if(action.command==='sshFixture'){
         assert.equal(process.env.UCLI_CHECK_SSH,'1');
-        assert(['info','read','preview','release'].includes(action.step));
+        assert(['info','read','connected','copy','disconnect','preview','release'].includes(action.step));
         if(action.step==='info'){
           assert(!ssh);
           ssh=await require('./ssh_editor').start(vscode,fromExtension('remoteTransport.js').exports);
@@ -368,6 +368,13 @@ async function run(){
         await api.activity.markRead(result.id);
         await vscode.workspace.getConfiguration('terminal.integrated').update('defaultProfile.windows','Command Prompt',vscode.ConfigurationTarget.Global);
       }else if(action.command==='endBrowserBridge'){await api.control.stop();
+      }else if(action.command==='clientTeam'){
+        const exe=process.env.UCLI_CHECK_CLAUDE;
+        assert(exe&&path.isAbsolute(exe)&&path.basename(exe).toLowerCase()==='claude.exe');
+        const target=api.projects.current();
+        const {test}=require(path.resolve(proof,'../../../ide/tests/check_claude.js'));
+        const snapshot=await test(true,{exe,activity:api.activity,projectId:target.id});
+        fs.writeFileSync(path.join(proof,'control-result.json'),JSON.stringify({id:last,ok:true,snapshot}));continue;
       }else if(action.command==='teamFixture'){
         const target=api.projects.current();
         const terminal=vscode.window.createTerminal({name:'QA team target',cwd:target.path});

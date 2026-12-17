@@ -698,6 +698,27 @@ def main():
             enter('Read a remote file',ssh['remoteFile'])
             approve_ssh('Read snapshot',ssh['remoteFile'])
             check(action('sshFixture',step='read')['reads']>1,'Authenticated SFTP read reaches a plaintext editor intact')
+            def open_agent_shell(turn):
+                action('tool',name='remote')
+                enter('Remote connections','Open SSH workspace')
+                enter('OpenSSH destination',host)
+                enter(host+' ·','Open agent terminal')
+                approve_ssh('Open SSH','No task is submitted automatically')
+                admitted=action('sshFixture',step='connected')
+                check(admitted['connections']==turn and host in admitted['name'],
+                      f'Authenticated SSH agent terminal {turn} belongs to the chosen host')
+            open_agent_shell(1)
+            action('tool',name='remote')
+            picker('Remote connections')
+            check('Local copy #1' in quick_text() and ssh['remoteFile'] in quick_text() and 'SSH agent · '+host in quick_text(),
+                  'The same host groups a live agent terminal and the exact SFTP snapshot')
+            enter('Remote connections','Local copy #1')
+            check(action('sshFixture',step='copy')['copies']==1,'Reopening a local copy returns to the same document without another read')
+            first=action('sshFixture',step='disconnect')
+            check(first['connections']==1 and first['exec']==0,'The first SSH terminal closed without launching work')
+            open_agent_shell(2)
+            second=action('sshFixture',step='disconnect')
+            check(second['connections']==2 and second['exec']==0,'Reconnecting starts a shell without replaying a remote task')
             action('tool',name='remote')
             enter('Remote connections','Forward a port')
             enter('OpenSSH destination',host)
@@ -1108,6 +1129,9 @@ def main():
         page.screenshot(path=str(PROOF/'voice.png'))
         if (PROOF/'qa.wav').exists():
             exercise_take(PROOF,action('state')['projectId'],voice,page,native,action,enter,check)
+        if os.environ.get('UCLI_CHECK_CLAUDE'):
+            member=action('clientTeam')
+            check(bool(member.get('task') and member.get('member')),'Claude Code emitted task and permission events for one native subagent')
         action('teamFixture')
         page,team=find_frame('native-team')
         request=team.get_by_role('button',name='Review request',exact=True)
@@ -1115,6 +1139,18 @@ def main():
         team_text=team.locator('body').inner_text()
         check(all(word in team_text for word in ['qa-native-team','reviewer','Task 42','Read','qa-team-turn']),
               'Opt-in hook helpers group a fixture task and permission under the same native member')
+        if os.environ.get('UCLI_CHECK_CLAUDE'):
+            check(all(value in team_text for value in (member['member'],'Task '+member['task'],'Subagent stopping','Previous request · Write')),
+                  'The real subagent, reported task and prior tool request appear together in native team history')
+            team.get_by_role('button',name='Previous request · Write',exact=True).click()
+            dialog=native.locator('.monaco-dialog-box')
+            dialog.wait_for()
+            detail=dialog.inner_text()
+            check('Historical observation' in detail and member['member'] in detail and 'file_path' in detail
+                  and 'Dummy fixture data' not in detail and 'Show original terminal' not in detail,
+                  'Stopped native work exposes a historical request with raw arguments withheld and no stale decision control')
+            native.evaluate('document.querySelector(".monaco-dialog-box .monaco-button").click()')
+            time.sleep(.3)
         page.screenshot(path=str(PROOF/'native-team.png'))
         request.click()
         dialog=native.locator('.monaco-dialog-box')

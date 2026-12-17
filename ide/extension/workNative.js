@@ -39,6 +39,7 @@ function group(events,projectId){
     if(m.member&&m.agentId&&!row.name.includes(m.member))row.name=actor(e);
     if(m.team&&!row.team)row.team=m.team;
     if(m.taskId&&['taskCreated','taskCompleted'].includes(m.kind)&&!row.tasks.has(m.taskId))row.tasks.set(m.taskId,m.kind);
+    if(!row.request&&e.state==='waiting')row.request=e;
     if(!row.attention&&e.state==='waiting'&&current(events,e))row.attention=e;
   }
   return [...sessions.values()];
@@ -122,6 +123,8 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
         const e=member.attention||member.latest;
         const observed=fields.describe(e.native);
         const present=live(e,terminals.get(e.paneId))&&current(events,e);
+        const previous=member.request&&member.request!==e?'<button data-event="'+escaped(member.request.id)+
+          '">Previous request · '+escaped(member.request.native.tool||'Input')+'</button>':'';
         const tasks=[...member.tasks].map(([id,kind])=>'<li>Task '+escaped(id)+' · '+(kind==='taskCompleted'?'completion reported':'creation reported')+'</li>').join('');
         return '<article><h3>'+escaped(member.name)+'</h3>'+
           (member.team?'<p>'+escaped(member.team)+'</p>':'')+
@@ -129,7 +132,7 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
           '<p>'+escaped(new Date(e.at).toLocaleString())+' · '+(present?'Terminal open':'Historical')+'</p>'+
           '<p>Turn · '+escaped(e.turnId||'Unknown')+'</p>'+
           (tasks?'<ul>'+tasks+'</ul>':'')+
-          '<button data-event="'+escaped(e.id)+'">'+(member.attention&&present?'Review request':'Inspect event')+'</button></article>';
+          '<button data-event="'+escaped(e.id)+'">'+(member.attention&&present?'Review request':'Inspect event')+'</button>'+previous+'</article>';
       }).join('');
       return '<section><h2>Session · '+escaped(row.session)+'</h2><p>Pane · '+escaped(row.pane)+'</p><div>'+items+'</div></section>';
     }).join('');
@@ -141,7 +144,7 @@ function createNativeWork(context,{activity,project,projects,sessions,terminals,
       '<style nonce="'+nonce+'">'+
       'body{max-width:1100px;margin:0 auto;padding:24px;overflow-wrap:anywhere;line-height:1.55}h1{font-size:22px}h2{font-size:15px;margin:24px 0 0}h3{font-size:15px;margin:0}p{margin:6px 0;color:var(--vscode-descriptionForeground)}'+
       'div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px}article{padding:16px;background:var(--vscode-sideBar-background);border:1px solid var(--vscode-panel-border)}'+
-      'button{padding:6px 10px;margin-top:12px;border:1px solid transparent;background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}button:hover{background:var(--vscode-button-hoverBackground)}button:focus-visible{outline:2px solid var(--vscode-focusBorder)}.waiting{color:var(--vscode-editorWarning-foreground)}</style></head>'+
+      'button{padding:6px 10px;margin-top:12px;border:1px solid transparent;background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}button+button{margin-left:6px}button:hover{background:var(--vscode-button-hoverBackground)}button:focus-visible{outline:2px solid var(--vscode-focusBorder)}.waiting{color:var(--vscode-editorWarning-foreground)}</style></head>'+
       '<body data-view="native-team"><h1>Native team activity</h1><p>'+escaped(p.path)+'</p>'+
       '<p>Last observed Claude Code events. Task activity identifies who reported a change. Confirm assignments, progress and account in the native coordinator.</p>'+
       (cards||'<h2>No native observations yet</h2><p>Open an agent terminal and choose Claude Code with team activity. Use the native CLI to start or resume work.</p>')+
