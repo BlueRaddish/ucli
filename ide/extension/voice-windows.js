@@ -226,6 +226,67 @@ public sealed class UcliChord {
     return result;
   }
 }
+// The microphone glyph reflects readiness immediately. Its background can
+// change direction mid-fade without jumping to a previous target color.
+public sealed class UcliMic : IDisposable {
+  [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+  Color from=Color.FromArgb(56,81,108);
+  Color target=Color.FromArgb(56,81,108);
+  uint since;
+  public string Mode {get;private set;}
+  Icon current;
+  int painted;
+  bool redraw=true;
+  public UcliMic(){Mode="idle";}
+  public Color At(uint now){
+    double t=Math.Min(1.0,unchecked(now-since)/240.0);
+    t=t*t*(3-2*t);
+    return Color.FromArgb((int)Math.Round(from.R+(target.R-from.R)*t),
+      (int)Math.Round(from.G+(target.G-from.G)*t),(int)Math.Round(from.B+(target.B-from.B)*t));
+  }
+  public void Change(string mode,uint now){
+    if(mode==Mode)return;
+    from=At(now);
+    Mode=mode;
+    target=mode=="listening"?Color.FromArgb(193,40,67):
+      mode=="pending"?Color.FromArgb(167,91,4):Color.FromArgb(56,81,108);
+    since=now;
+    redraw=true;
+  }
+  public Icon Draw(Color color){
+    using(var bitmap=new Bitmap(32,32))
+    using(var g=Graphics.FromImage(bitmap))
+    using(var brush=new SolidBrush(color))
+    using(var line=new Pen(Color.White,2.5f)){
+      g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+      g.FillEllipse(brush,1,1,30,30);
+      g.DrawEllipse(Pens.White,1,1,30,30);
+      if(Mode=="listening"){
+        g.FillEllipse(Brushes.White,9,9,14,14);
+      }else if(Mode=="pending"){
+        for(int i=0;i<3;i++)g.FillEllipse(Brushes.White,7+i*7,14,4,4);
+      }else{
+        line.StartCap=line.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+        g.DrawLine(line,16,8,16,16);
+        g.DrawArc(line,10,10,12,12,0,180);
+        g.DrawLine(line,16,22,16,25);
+      }
+      IntPtr handle=bitmap.GetHicon();
+      try{
+        using(var icon=Icon.FromHandle(handle))return (Icon)icon.Clone();
+      }finally{DestroyIcon(handle);}
+    }
+  }
+  public void Paint(NotifyIcon tray,uint now){
+    Color color=At(now);
+    if(!redraw&&color.ToArgb()==painted)return;
+    var next=Draw(color);
+    try{tray.Icon=next;}catch{next.Dispose();throw;}
+    if(current!=null)current.Dispose();
+    current=next;painted=color.ToArgb();redraw=false;
+  }
+  public void Dispose(){if(current!=null)current.Dispose();}
+}
 public static class UcliGesture {
   [StructLayout(LayoutKind.Sequential)]
   struct LastInput { public uint size,time; }
@@ -253,27 +314,29 @@ public static class UcliGesture {
   }
   static void Watch(){
     new Thread(Read){IsBackground=true}.Start();
+    using(var mic=new UcliMic())
     using(var tray=new NotifyIcon())
     using(var menu=new ContextMenuStrip())
     using(var timer=new System.Windows.Forms.Timer()){
       menu.Items.Add("Stop and disable UCLI voice",null,delegate{closing=true;});
       tray.ContextMenuStrip=menu;
-      tray.Icon=SystemIcons.Application;
+      mic.Paint(tray,unchecked((uint)Environment.TickCount));
       tray.Text="UCLI Voice · Ctrl + Win enabled";
       tray.Visible=true;
-      string previousDisplay="idle";
+
       var input=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
       var chord=new UcliChord();
       timer.Interval=15;
       timer.Tick+=delegate{
         if(closing){Application.ExitThread();return;}
-        if(display!=previousDisplay){
-          previousDisplay=display;
-          tray.Icon=display=="listening"?SystemIcons.Information:
-            display=="pending"?SystemIcons.Warning:SystemIcons.Application;
-          tray.Text=display=="listening"?"UCLI Voice · Listening":
-            display=="pending"?"UCLI Voice · Waiting":"UCLI Voice · Ctrl + Win enabled";
+        uint now=unchecked((uint)Environment.TickCount);
+        string state=display;
+        if(state!=mic.Mode){
+          mic.Change(state,now);
+          tray.Text=state=="listening"?"UCLI Voice · Listening":
+            state=="pending"?"UCLI Voice · Waiting":"UCLI Voice · Ctrl + Win enabled";
         }
+        mic.Paint(tray,now);
         bool ctrl=Held(0x11), win=Held(0x5B)||Held(0x5C);
         if(!GetLastInputInfo(ref input)){Application.ExitThread();return;}
         string transition=chord.Sample(ctrl,win,Held(0x10)||Held(0x12),input.time,unchecked((uint)Environment.TickCount));

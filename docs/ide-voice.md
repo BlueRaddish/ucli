@@ -71,7 +71,11 @@ taps. **Stop** or Escape also clears a pending gesture before it can open
 the microphone. A separate single hold leaves continuous capture running.
 Windows may reserve shortcuts or
 handle them before UCLI. No typed characters are collected. The helper adds
-a tray icon. Capture initiated by the global shortcut can continue when another
+a tray icon. A blue microphone means idle. Three amber dots mean waiting.
+A white dot on red means Windows has announced capture readiness. The glyph
+and tooltip change immediately and the background blends over 240 ms. A
+second change during the fade starts at the current color.
+Capture initiated by the global shortcut can continue when another
 app has focus. Use the tray menu, disable the shortcut in Voice, close the tab,
 or change projects to end monitoring. It is off at startup.
 
