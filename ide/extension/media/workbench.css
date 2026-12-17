@@ -99,3 +99,43 @@ body[data-view=chat] nav button{padding:6px 8px;font-size:12px}
   .model-reply{margin-bottom:20px}
   .reply-meta button,.codehead button{padding-inline:5px}
 }
+
+/* Keep the effective settings beside the draft, independently focusable. */
+.route-pins:not([hidden]){
+  display:grid;grid-template-columns:1fr 1.25fr 1.55fr .8fr 1.25fr;
+  gap:3px;padding:5px 8px 7px;border-top:1px solid var(--vscode-panel-border)
+}
+.pin-field{
+  display:grid;min-width:0;padding:5px 7px;gap:3px;text-align:start;line-height:1.3;align-content:start;
+  background:transparent;color:var(--vscode-input-foreground);border:0
+}
+.pin-label{font-size:11px;color:var(--vscode-descriptionForeground)}
+.pin-label{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pin-field:enabled .pin-label::after{
+  content:'';display:inline-block;width:4px;height:4px;vertical-align:3px;
+  margin-inline-start:6px;transform:rotate(45deg);border:solid currentColor;border-width:0 1px 1px 0
+}
+.pin-value{
+  font-size:12px;font-weight:500;min-width:0;overflow-wrap:anywhere;overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3
+}
+.pin-field:enabled:hover,.pin-field:focus-visible{background:var(--vscode-toolbar-hoverBackground);text-decoration:underline}
+.pin-field:disabled{opacity:1;background:transparent}
+@media(max-width:640px){
+  .route-pins:not([hidden]){grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;padding:4px 7px 5px}
+  .pin-field{grid-column:span 2;padding:4px 5px;gap:1px}
+  #pin-effort,#pin-permissions{grid-column:span 3}
+}
+@media(max-width:400px){
+  .route-pins:not([hidden]){grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+  .pin-field,#pin-effort,#pin-permissions{grid-column:auto}
+  .choices .model-choice{flex:1 1 0;min-width:0}
+  .send-tools{gap:3px}
+  .send-tools button,.composer-bar .primary{padding-inline:6px}
+  #pin-model{grid-column:1/-1;display:flex;align-items:baseline;gap:9px}
+  #pin-model .pin-label{flex:none}
+}
+@media(max-width:600px) and (max-height:760px){
+  #prompt{height:72px}
+  .bottomline{gap:1px 9px}
+}

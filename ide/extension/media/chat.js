@@ -170,6 +170,44 @@ function updateReply(block,run){
   updateProse(block.querySelector('.answer'),run.answer,true);
 }
 function send(){if(!state||saving)return;const input=document.getElementById('prompt').value;if(input.trim()){saving=true;document.getElementById('send').disabled=true;post({type:'send',input});}}
+const pinFields={provider:'Provider',account:'Account',model:'Model',effort:'Effort',permissions:'Permissions'};
+function editablePin(selector,field){
+  return selector?.locked===false&&typeof selector.token==='string'&&!!selector.token.trim()&&
+    typeof selector[field]==='string'&&!!selector[field].trim();
+}
+function buildPins(){
+  const group=el('div','route-pins');
+  group.id='route-pins';group.hidden=true;
+  group.setAttribute('role','group');group.setAttribute('aria-label','Model settings');
+  for(const [field,label] of Object.entries(pinFields)){
+    const button=el('button','pin-field');
+    button.id='pin-'+field;button.type='button';button.disabled=true;
+    button.append(el('span','pin-label',label),el('bdi','pin-value'));
+    // Bind once. A render can change any pin or invalidate the prior token.
+    button.addEventListener('click',event=>{
+      const selector=state?.model?.selector;
+      if(event.detail>1||button.disabled||!editablePin(selector,field))return;
+      post({type:'editPin',field,token:selector.token});
+    });
+    button.addEventListener('keydown',event=>{
+      if(event.repeat&&event.key==='Enter')event.preventDefault();
+    });
+    group.append(button);
+  }
+  return group;
+}
+function renderPins(selector){
+  document.getElementById('route-pins').hidden=!selector;
+  for(const [field,label] of Object.entries(pinFields)){
+    const button=document.getElementById('pin-'+field);
+    const text=selector?.[field];
+    const value=typeof text==='string'&&text.trim()?text:'Unavailable';
+    updateText(button.lastElementChild,value);
+    button.disabled=!editablePin(selector,field);
+    button.title=label+' · '+value;
+    button.setAttribute('aria-label',button.title);
+  }
+}
 function buildChat(){
   const header=el('header');const title=el('div','heading');title.append(el('span','wordmark','UCLI'),el('span','workspace',''));
   const tools=el('nav');tools.setAttribute('aria-label','Conversation actions');tools.append(action('New chat','new'),action('Agent work','inspect'),action('Tools','tools'));
@@ -189,7 +227,7 @@ function buildChat(){
   const stop=action('Stop','stopModel','stop');stop.id='stop-model';stop.hidden=true;
   const buttons=el('div','send-tools'),sendButton=el('button','save-prompt','Save prompt');sendButton.id='send';sendButton.addEventListener('click',send);
   buttons.append(action('Add selection','context'),sendButton,request,stop);
-  const bar=el('div','composer-bar');bar.append(choices,buttons);composer.append(textarea,bar);
+  const bar=el('div','composer-bar');bar.append(choices,buttons);composer.append(textarea,buildPins(),bar);
   const bottom=el('div','bottomline');const status=el('span');status.id='status';status.setAttribute('aria-live','polite');
   bottom.append(status,action('Workspace','workspace'),action('Agent terminal','agent'),action('Voice','voice'),action('Checklist','roadmap'));
   textarea.title='Enter saves locally · Shift+Enter inserts a new line';
@@ -259,12 +297,15 @@ function render(next){
   if(!pendingDraft)document.getElementById('status').textContent=next.status;
   document.getElementById('notice').textContent=next.notice||'';
   const route=next.model||{};
+  renderPins(route.selector);
   const model=document.getElementById('model'),request=document.getElementById('request');
   model.textContent=route.label||'Choose model…';model.title=route.detail||'';
   model.disabled=!!route.busy;
   request.hidden=!!route.busy||!route.enabled;request.disabled=!route.enabled;
   document.getElementById('stop-model').hidden=!route.busy;
-  document.getElementById('route-info').textContent=(route.enabled||route.busy?route.detail:'No model connected')+' · Enter saves locally · Shift+Enter for a new line';
+  const unselected=!route.enabled&&!route.busy&&(!route.selector||route.label==='Choose model…');
+  const summary=unselected?'No model connected':route.detail||route.label;
+  document.getElementById('route-info').textContent=summary+' · Enter saves locally · Shift+Enter for a new line';
   const signature=JSON.stringify([newKey,next.messages,next.attempts]);
   if(signature!==rendered){
     renderThread(thread,next,prompt,changed);

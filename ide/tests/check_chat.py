@@ -162,9 +162,93 @@ def exercise(page):
     assert latest.locator('.reply-activity').is_hidden()
     assert 'Waiting' in latest.locator('.reply-status').inner_text()
     print('PASS reading position after attempt rollover and empty reply controls')
+    # Full picker and direct settings are separate actions. Refreshing the
+    # host must keep keyboard focus and dispatch exactly one current token.
+    pins = page.locator('#route-pins')
+    fields = ['provider', 'account', 'model', 'effort', 'permissions']
+    assert pins.is_hidden() and pins.locator('button:disabled').count() == 5
+    data['model'].update(label='Choose model…',enabled=False,detail='Choose a native subscription, local model or direct API.',
+                         selector=dict.fromkeys(fields,'Choose…') | dict(token='unselected',locked=False))
+    refresh()
+    assert 'No model connected' in page.locator('#route-info').inner_text()
+    assert pins.locator('button:enabled').count()==5
+    selector = dict(token='earlier-revision', locked=False, provider='Codex', account='Personal',
+                    model='demo-thinking-v2', effort='High', permissions='Read only')
+    data['model'].update(label='Codex · demo-thinking-v2', enabled=False,
+                         detail='Paused by project policy', selector=selector)
+    data['draft'] = 'Review the changes before editing.'
+    refresh()
+    assert 'Paused by project policy' in page.locator('#route-info').inner_text()
+    assert 'No model connected' not in page.locator('#route-info').inner_text()
+    assert page.locator('#request').is_hidden()
+    start = page.evaluate('actions.length')
+    page.locator('#pin-model').focus()
+    anchor = page.evaluate('thread.scrollTop')
+    selector.update(token='current-revision', model=raw)
+    for _ in range(5):
+        refresh()
+    assert page.evaluate('document.activeElement.id') == 'pin-model'
+    assert page.evaluate('thread.scrollTop') == anchor and anchor > 0
+    assert not pins.locator('img').count()
+    assert selector['token'] not in pins.evaluate('e=>e.outerHTML')
+    for field in fields:
+        button = page.locator('#pin-'+field)
+        assert button.locator('.pin-value').text_content() == selector[field]
+        assert button.is_enabled() and button.is_visible()
+        if field == 'model':
+            button.press('Enter')
+        else:
+            button.dblclick()
+    expected = [dict(type='editPin',field=key,token=selector['token'],projectId='one') for key in fields]
+    assert page.evaluate('index=>actions.slice(index)',start) == expected
+    assert prompt.input_value() == data['draft'] and page.evaluate('thread.scrollTop') == anchor
+    selector.update(locked=True)
+    refresh()
+    assert pins.locator('button:disabled').count() == 5
+    pins.evaluate('e=>e.querySelectorAll("button").forEach(b=>b.click())')
+    selector.update(locked=False,token='')
+    refresh()
+    assert pins.locator('button:disabled').count() == 5
+    selector.update(token='new-revision',account='')
+    refresh()
+    assert page.locator('#pin-account').is_disabled() and pins.locator('button:enabled').count() == 4
+    assert page.evaluate('index=>actions.slice(index)',start) == expected
+    selector.update(provider='Claude Code',account='Weekend development profile · 0123456789',
+                    model='claude-sonnet-development-20261201',effort='Provider default',
+                    permissions='Subscriptions and local models')
+    data['model'].update(enabled=True,label='Claude Code · '+selector['model'],
+                         detail='Trusted workspace · Local review required')
+    data.update(attempts=[dict(run,answer='I can inspect the changes and suggest a focused patch first.')])
+    refresh()
+    page.locator('#model').click()
+    page.get_by_role('button',name='Plan',exact=True).click()
+    page.get_by_role('button',name='Attempts',exact=True).click()
+    assert page.evaluate('actions.slice(-3).map(a=>a.type)') == ['model','planModel','attempts']
+    for theme,width in [('dark',850),('light',320)]:
+        page.emulate_media(color_scheme=theme)
+        page.set_viewport_size(dict(width=width,height=800))
+        page.mouse.move(1,1)
+        prompt.focus()
+        assert page.evaluate('document.body.scrollWidth<=innerWidth')
+        assert pins.evaluate('e=>Array.from(e.children).every(b=>b.offsetWidth>0 && b.getBoundingClientRect().right<=innerWidth)')
+        assert pins.evaluate('''e=>Array.from(e.querySelectorAll(".pin-value")).every(value=>
+            value.scrollHeight<=value.clientHeight+1 && value.scrollWidth<=value.clientWidth+1)''')
+        page.screenshot(path=PROOF / f'pins-{theme}.png')
+    page.set_viewport_size(dict(width=320,height=600))
+    assert page.evaluate('thread.clientHeight>110 && document.body.scrollWidth<=innerWidth')
+    page.screenshot(path=PROOF / 'pins-small.png')
+    selector.update(model='m'*180,account='a'*256,permissions='Read-only with project approval')
+    refresh()
+    assert page.evaluate('document.body.scrollWidth<=innerWidth')
+    page.locator('#pin-model').click()
+    assert page.evaluate('actions.at(-1)') == dict(type='editPin',field='model',projectId='one',token='new-revision')
+    print('PASS direct field buttons, blocked explanation, current token, escaped labels, no duplicate actions or draft changes')
+    data['model'] = {}
     data.update(projectId='two', draft='other project', attempts=[])
     refresh()
     assert page.locator('.model-reply').count() == 0 and prompt.input_value() == 'other project'
+    assert pins.is_hidden() and pins.locator('button:disabled').count()==5
+    assert 'm'*180 not in pins.text_content()
     assert not errors, errors
     print('PASS light/narrow and dark layouts, project reset', PROOF)
 
