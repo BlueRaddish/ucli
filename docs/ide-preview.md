@@ -1,4 +1,4 @@
-# UCLI 0.16.0 development preview
+# UCLI 0.17.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -13,6 +13,10 @@ From a checkout with the portable Windows editor already prepared, run `python t
 | Ctrl+Alt+Shift+V | Voice |
 | Ctrl+Alt+Shift+F | Search saved local prompts |
 | Ctrl+Alt+Shift+I | Jump to the next visible unread item |
+
+## Find the owner of a task
+
+Choose **Claude Code with team activity** when opening a native agent terminal. Open **Native Team Activity** to compare reported tasks, the last observed owner change and pending requests. **Previous request** lets you inspect the tool and field names after a member stops. The original terminal remains the place to review and decide.
 
 ## Check a result
 

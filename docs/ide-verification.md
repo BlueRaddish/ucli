@@ -1,5 +1,27 @@
 # IDE verification
 
+## Windows development preview 0.17.0
+
+December 20, 2026. Node passed 350 serial tests. VSCodium passed 223 checks with unchanged source, foreground desktop and clipboard at `.build/ide/qa-20261220T020118/receipt.json`. Use the 0.16.0 opt-in commands. Also run `node ide/tests/check_speech.js --acceptance`, `node ide/tests/check_sftp.js` and the Python checks in `ide/tests/check_chat.py`, `ide/tests/check_voice_realtime.py`, `companion/check_devices.py`, `companion/check_handoff.py` and `companion/check_recorder.py`.
+
+- The installed Claude Code client used the local responder to create a subagent task, acknowledge an owner change, request a write and stop. The native team pane displayed the owner and the historical tool request. Assignment is a window-local observation. Tests cover ambiguous members, failed updates and late turns. The responder supplied the messages. No provider credentials, inference or native approval were used.
+- The Windows speech check compiled the helper and rendered each icon without installing a tray listener. It checked a 240 ms fade, an interrupted transition and a timer rollover. Generated audio and 38 modifier transitions exercised the controller. Physical shortcuts, the tray on the interactive desktop, speakers and microphone remain unverified.
+- Two failures during quiet hours were logged and deferred. Ending quiet hours produced a grouped message and consumed the held items. Opening the log checked the count and omitted titles. Windows banners and sound remained disabled.
+- Separate checks passed for desktop and mobile layouts, handoffs, pairing, five-minute audio, offline recovery, 128 recorder states, a standalone worker receipt and SFTP handling. The Android packages match the previously tested emulator builds.
+
+### Open acceptance work
+
+The preview has 57 checked ranks. This table groups the remaining 27 by the evidence needed to close them. It includes work that still needs implementation or changes after live testing. A test here can use disposable accounts and generated prompts. Keep identifiers, credentials and prompt bodies out of published results.
+
+| Ranks | Next end-to-end check | Evidence still missing |
+| --- | --- | --- |
+| 15, 21, 26–32 | Read-only native session | An authorized test profile must return an exact model and account, accept a reviewed turn, stream it and resume the same thread. Check duplicate sends, independent pin changes, stop and restart against the native record. Check one real permission handoff in the original client. |
+| 34–37, 39–42 | Additional providers and accounts | Repeat with a second provider and isolated profiles. Check real usage pools and resets, overage policy, reviewed fallbacks and model advice. Antigravity and Meta Muse remain outside integrated execution until each capability passes. Paid API validation needs its own spending authorization. |
+| 20, 58, 59, 61 | Physical Windows controls | Check Windows banner and audible cue delivery, the real keyboard chord alongside ordinary shortcuts, indicator timing, device selection, headset removal, microphone recovery and competing capture. |
+| 65, 66 | Live speech and phone audio | Check an expressly approved Realtime connection, billing and disconnect. Test actual phone and Bluetooth audio, locked-screen interruption, repeated gestures and long transfers. |
+| 77, 84 | Identity and Android | Verify an authorized GitHub identity and a supported settings sync store. Prove update, mute, revocation, notifications and recovery on a physical device. Background delivery and production signing are open. |
+| 79, 80 | Independent worker | Use a separately powered machine with its own authorized job and limits. With the desktop offline, verify a scheduled claim, a missed occurrence, a result and a loss of contact. Reconnect and compare exact receipts without restarting work. |
+
 ## Windows development preview 0.16.0
 
 December 20, 2026. Node passed 348 serial tests. VSCodium passed 218 checks with unchanged source, foreground desktop and clipboard at `.build/ide/qa-20261220T015013/receipt.json`.
