@@ -535,6 +535,10 @@ function nativeClient(t,provider) {
           'model/list':{data:[{model:name,supportedReasoningEfforts:[{reasoningEffort:state.effort}]}]},
           'thread/start':thread,'thread/resume':thread,'turn/start':{turn:{id:turnId}}
         };
+        if (method==='turn/steer' || method==='turn/interrupt') {
+          if (!state.holdControl) emit({id,result:method==='turn/steer'?{turnId:state.steerTarget||'turn-'+state.turns.length}:{}});
+          return;
+        }
         if (method==='turn/start') {
           state.turns.push(params);
           state.emitTurn=(method,params={},id)=>emit({id,method,params:{threadId,turnId,...params}});
@@ -564,6 +568,90 @@ async function selectNative(view,provider) {
   await view.models.pick();
   assert(view.models.status().enabled);
 }
+
+async function runningCodex(t) {
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  client.hang=true;
+  await view.models.send(request('active request'));
+  await waitFor(()=>view.result()?.answer==='first');
+  const choose=async action=>{
+    view.choices.push(row=>row.do===action);
+    await view.models.attempt(view.result().id);
+  };
+  const end=status=>client.emitTurn('turn/completed',{turn:{id:'turn-1',status}});
+  return {view,client,choose,end};
+}
+
+test('reviewed steering and interruption bind to the running turn and never replace its final status',async t=>{
+  const {view,client,choose,end}=await runningCodex(t);
+  const steering=()=>view.models.connectionStatus().providers.find(p=>p.id==='codex').capabilities.steering;
+  assert(steering());
+  view.inputs.push('Focus on just the tests');
+  await choose('steer');
+  assert.equal(view.warnings.at(-1).button,'Send instruction');
+  assert.match(view.warnings.at(-1).options.detail,/Focus on just the tests/);
+  assert.deepEqual(client.calls.at(-1),{method:'turn/steer',params:{
+    threadId:'thread-fixture',expectedTurnId:'turn-1',input:[{type:'text',text:'Focus on just the tests',text_elements:[]}]}});
+  assert.equal(view.result().activity.at(-1).kind,'steerAck');
+  assert(!JSON.stringify(view.snapshots).includes('Focus on just the tests'));
+  await choose('interrupt');
+  assert.deepEqual(client.calls.at(-1),{method:'turn/interrupt',params:{threadId:'thread-fixture',turnId:'turn-1'}});
+  assert.equal(view.result().activity.at(-1).kind,'interruptAck');
+  assert(!steering());
+  assert.equal(view.result().state,'running');
+  assert(view.models.status().busy);
+  client.emitTurn('item/agentMessage/delta',{delta:' before stop'});
+  end('interrupted');
+  const final=await view.done('interrupted');
+  assert.equal(final.answer,'first before stop');
+  assert.equal(client.turns.length,1);
+  const recovered=editor(view.data).models.messages('conversation')[0];
+  assert(recovered.events.some(value=>value.includes('accepted the instruction')));
+  assert(recovered.events.at(-1).endsWith('Interrupted'));
+});
+
+test('a turn ending during control review invalidates the decision',async t=>{
+  const {view,client,choose,end}=await runningCodex(t);
+  view.inputs.push('focus');
+  ui.showWarningMessage=async(_,opts,button)=>{
+    end('completed');
+    await view.done();
+    return button;
+  };
+  await assert.rejects(choose('steer'),/stopped|changed|active/);
+  assert(!client.calls.some(c=>c.method==='turn/steer'));
+  assert.equal(view.result().state,'finished');
+});
+
+test('cancelled review or failed checkpoint sends no control and closing the listener remains uncertain',async t=>{
+  const {view,client,choose}=await runningCodex(t);
+  const confirm=ui.showWarningMessage;
+  ui.showWarningMessage=async()=>undefined;
+  await choose('interrupt');
+  ui.showWarningMessage=confirm;
+  view.storage.beforeWrite=async()=>{throw Error('write failed');};
+  await assert.rejects(choose('interrupt'),/Nothing was sent/);
+  view.storage.beforeWrite=undefined;
+  assert(!client.calls.some(c=>c.method==='turn/interrupt'));
+  await view.models.stop();
+  await view.done('unknown');
+});
+
+test('wrong steering acknowledgement closes further controls but leaves original streaming alive',async t=>{
+  const {view,client,choose,end}=await runningCodex(t);
+  client.steerTarget='turn-stale';
+  view.inputs.push('review');
+  await assert.rejects(choose('steer'),/did not confirm/);
+  assert.equal(view.result().activity.at(-1).kind,'steerUnknown');
+  let controls;
+  ui.showQuickPick=async rows=>{controls=rows.filter(r=>['steer','interrupt'].includes(r.do));};
+  await view.models.attempt(view.result().id);
+  assert.deepEqual(controls,[]);
+  end('completed');
+  await view.done();
+  assert.equal(client.turns.length,1);
+});
 
 for (const provider of ['codex','claude']) test(provider+' verifies its account and saves a streamed reply through native stdio',async t=>{
   const view=editor();

@@ -155,6 +155,7 @@ async function inspect({ui,project,id,ensure,summary,cached,providerAction,launc
     p.savedPin?'Saved selection or preset · '+when(p.lastSavedCheck):'No saved pin',
     'Catalog · '+p.catalog+' · effort '+entry.effort+' · usage '+entry.usage,
     'Tools · '+entry.tools+' · exact resume '+(entry.resume?'requires a matched completed turn':'unavailable'),
+    p.id==='codex'?'During a supported active turn, open its attempt to review steering or interruption. Only a final status confirms interruption.':
     entry.text?'Stop listening disconnects the stream. Remote cancellation and live steering are unavailable.':
       'No integrated text execution, steering or cancellation.',
     entry.recovery

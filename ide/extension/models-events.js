@@ -7,7 +7,13 @@ const toolTypes = new Map([
   ['dynamicToolCall','Dynamic tool'],['collabAgentToolCall','Agent tool'],
   ['webSearch','Web search'],['imageView','Image view'],['imageGeneration','Image generation']
 ]);
-const labels = new Map([['error','Codex reported an error']]);
+const labels = new Map([
+  ['error','Codex reported an error'],
+  ['steerRequest','Instruction review approved'],['steerAck','Codex accepted the instruction for this turn'],
+  ['steerUnknown','Instruction unconfirmed · check the native turn'],
+  ['interruptRequest','Interrupt review approved'],['interruptAck','Codex acknowledged the interrupt request'],
+  ['interruptUnknown','Interrupt unconfirmed · check the native turn']
+]);
 for (const [type,label] of toolTypes) {
   labels.set(type+'Start','Codex · '+label+' started');
   labels.set(type+'End','Codex · '+label+' ended');

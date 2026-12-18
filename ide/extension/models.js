@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
+const {available,reviewControl} = require('./models-control');
 const {createRoutes, describe} = require('./models-routes');
 const {provenance} = require('./models-defaults');
 const {events,record,recover,metrics,quota,failure,note} = require('./models-events');
@@ -177,6 +178,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       pending = written.catch(()=>{});
       return written;
     };
+    task.checkpoint=save;
     await save();
     let dispatched = false, renderTimer;
     try {
@@ -256,6 +258,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       if (pinned(route)) {
         run.metrics = await routes.providers.send(projectId,route,{
           signal:controller.signal,parent:task.parent,messages,
+          bindControls:controls=>{ task.controls=controls; },
           text:messages.length === 1 ? messages[0].content : transcript(messages),
           beforeSend,started,checkActive:()=>assertCurrent(task),onContent,onActivity,
           observe:info=>{ task.observation=info; }
@@ -387,12 +390,20 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     }
   }
 
+  function control(task,run,kind) {
+    return reviewControl({task,run,kind,ui,check:assertCurrent,refresh});
+  }
+
   async function stop() {
     const target = active;
     if (!target) return void ui.showInformationMessage('No model request is active in this window.');
     if (target.projectId !== project()?.id) throw new Error('Switch back to the originating project to stop this attempt.');
+    const canInterrupt=available(target,target.run);
     const confirmed = await ui.showWarningMessage('Stop this model request?',{modal:true,
-      detail:[target.route.name,target.run?.id || 'Review in progress','Closing the connection cannot confirm that provider work stopped.'].join('\n')}, 'Stop listening');
+      detail:[target.route.name,target.run?.id || 'Review in progress','Closing the connection cannot confirm that provider work stopped.',
+        canInterrupt?'Review an interrupt to ask Codex to stop and keep listening for the result.':''].filter(Boolean).join('\n')},
+      'Stop listening',...(canInterrupt?['Review interrupt…']:[]));
+    if (confirmed==='Review interrupt…' && canInterrupt) return control(target,target.run,'interrupt');
     if (confirmed !== 'Stop listening' || target !== active || project()?.id !== target.projectId) return;
     interrupt(target);
   }
@@ -427,6 +438,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     ensure(id);
     const actions = [{label:'Open transcript',description:quota(run),do:'open'}];
     if (active?.run === run) actions.unshift({label:'Show stream',do:'stream'},{label:'Stop listening…',do:'stop'});
+    const controllable=available(active,run);
+    if (controllable) actions.unshift(
+      {label:'Steer this turn…',description:'Review an instruction for this active Codex turn only',do:'steer'},
+      {label:'Request interruption…',description:'Keep listening for the final Codex status',do:'interrupt'});
     if (run.state === 'finished' && run.answer) actions.push({label:'Follow up…',description:'Include this prompt and answer only',do:'follow'});
     if (!active && (run.state!=='unknown'||run.reviewed))
       actions.push({label:'Start fresh from prompt…',description:'Review only the last prompt on your current route',do:'fresh'});
@@ -435,7 +450,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       actions.push({label:'Review uncertain outcome…',description:'No automatic resubmission',do:'review'});
     else if (!active) actions.push({label:'Delete retained attempt…',do:'delete'});
     const choice = resumeOnly ? {do:'resume'} : await ui.showQuickPick(actions,{title:run.state + ' · ' + describe(run.route),
-      placeHolder:active?.run === run ? 'Live steering unavailable · stop listening or wait to follow up' :
+      placeHolder:controllable ? 'Review an action for this Codex turn · '+run.turnId :
+        active?.run === run ? 'Live steering unavailable · stop listening or wait to follow up' :
         note(run)});
     if (!choice) return;
     ensure(id);
@@ -447,6 +463,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       events(run).join('\n'),
       transcript(run.messages), 'Model' + (run.state === 'finished' ? '' : ' · partial'),run.answer
     ].join('\n\n'),'Model-attempt');
+    if (choice.do==='steer' || choice.do==='interrupt') {
+      if (!controllable || active?.run!==run) throw Error('This Codex turn is no longer active.');
+      return control(active,run,choice.do);
+    }
     if (choice.do === 'stream' || choice.do === 'stop') {
       if (active?.run !== run) throw new Error('That attempt is no longer running.');
       if (choice.do === 'stream') return output.show(true);
@@ -491,6 +511,14 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       canReview:status().enabled,
       attempts:rows(id).map(({id,state,at,route})=>({id,state,at,provider:display(route)}))};
   }
+  function connectionStatus(){
+    const summary=routes.connectionStatus();
+    if (active?.projectId===project()?.id && available(active,active?.run)) {
+      const codex=summary.providers.find(p=>p.id==='codex');
+      codex.capabilities.steering=true;
+    }
+    return summary;
+  }
   function attemptStatus(){
     const id=project()?.id;
     ensure(id);
@@ -499,7 +527,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
   }
   return {overview,editPin:(field,token)=>editRoute(id=>routes.editPin(id,field,token)),
     pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),plan:()=>editRoute(routes.planner),
-    connectionStatus:routes.connectionStatus,attemptStatus,diagnostics:()=>editRoute(routes.diagnostics),
+    connectionStatus,attemptStatus,diagnostics:()=>editRoute(routes.diagnostics),
     attempts,attempt:id=>attempts(false,id),resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }
 
