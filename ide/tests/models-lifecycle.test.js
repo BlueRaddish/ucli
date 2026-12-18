@@ -125,6 +125,53 @@ async function pick(view,action,...choices) {
   assert.equal(view.choices.length,0);
 }
 
+test('composer pins preserve compatible choices, ignore stale clicks and never submit prompts',async t=>{
+  const local=await service(t),v=editor(),{models,choices}=v;
+  const pins=()=>models.status().selector;
+  const token=pins().token;
+  assert.equal(pins().token,token);
+  await assert.rejects(models.editPin('send',token),/Unknown model control/);
+  await assert.rejects(models.editPin('model',undefined),/selection changed/);
+  assert.deepEqual(local.requests,[]);
+  choices.push(r=>r.action==='select',r=>r.candidate?.name==='fixture:1',r=>r.value==='low');
+  const pending=models.editPin('provider',token);
+  assert(pins().locked);
+  await assert.rejects(models.editPin('provider',token),/Wait for the current/);
+  await pending;
+  const next=pins();
+  assert.deepEqual(next,{token:next.token,locked:false,provider:'Ollama',account:'Local only',
+    model:'fixture:1',effort:'low',permissions:'All reviewed routes'});
+  assert.notEqual(next.token,token);
+  await assert.rejects(models.editPin('effort',token),/selection changed/);
+  choices.push(r=>r.value==='high');
+  await models.editPin('effort',next.token);
+  choices.push(r=>r.candidate?.name==='fixture:1');
+  await models.editPin('model',pins().token);
+  assert.equal(pins().effort,'high');
+  assert.equal(v.data.get(routeKey).route.limit,2048);
+  const prior=pins().token;
+  await models.editPin('account',prior);
+  assert.notEqual(prior,pins().token);
+  await assert.rejects(models.editPin('account',prior),/selection changed/);
+  choices.push(r=>r.policy==='local');
+  await models.editPin('permissions',pins().token);
+  assert.equal(pins().permissions,'Local Ollama only');
+  choices.push(r=>r.provider==='codex');
+  await assert.rejects(models.editPin('provider',pins().token),/Blocked by project/);
+  assert.equal(pins().model,'fixture:1');
+  const old=pins().token;
+  v.p.id='q';
+  await assert.rejects(models.editPin('model',old),/selection changed/);
+  workspace.isTrusted=false;
+  try {
+    assert.equal(pins(),undefined);
+    await assert.rejects(models.editPin('provider',old),/Trust this workspace/);
+  } finally { workspace.isTrusted=true; }
+  assert.deepEqual(choices,[]);
+  assert.deepEqual(local.chat,[]);
+  assert.equal(v.result(),undefined);
+});
+
 test('personal settings cross projects only after choosing compatible weights and opting in',async t=>{
   const local=await service(t),first=editor();
   await selectLocal(first);

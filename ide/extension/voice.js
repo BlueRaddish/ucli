@@ -48,6 +48,10 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(!view||panel!==view||!owner||owner.id!==project()?.id||owner.path!==project()?.path||!trusted())
       throw new Error('Reopen Voice in the intended trusted local project.');
   }
+  function paidAllowed(){
+    if(!trusted()||owner?.id!==project()?.id||owner?.path!==project()?.path)return false;
+    try{return models?.connectionStatus?.()?.policy==='all';}catch{return false;}
+  }
   function post(detail,extra={}){
     if(!panel||!owner)return;
     const listening=['live','capture'].includes(job?.kind)&&job.ready;
@@ -59,7 +63,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     const targetLabel=realtime.active()?'Paid Realtime · '+input.label:{editor:target?.label||'Open Voice from a single project cursor or selection (up to 4,000 characters).',
       draft:draft?.title||'Select a conversation first.',question:question?[question.actor,question.title].filter(Boolean).join(' · '):'Choose an unread question first.',
       conversation:'Local speech · '+(models?.status?.()?.label||'Choose a model')+' · Model turns may use credits · Read aloud when unmuted'}[destination];
-    panel.webview.postMessage({detail,stage,targetLabel,live:job?.source==='live',wordsEnabled,hasNote:!!selectedNote,
+    panel.webview.postMessage({detail,stage,targetLabel,paidAllowed:destination==='conversation'&&paidAllowed(),live:job?.source==='live',wordsEnabled,hasNote:!!selectedNote,
       exchange:job?.preview||exchange?.answer||'',canBindAlert:!!activity&&!!openAlert,busy:!!job||realtime.active(),realtime:realtime.state(),project:owner.name,input:input.label,destination,
       hotkeys:!!keys?.ready,enabling:!!keys&&!keys.ready,hasAudio:!!lastWave,muted,
       vocabulary:vocabulary().length,history:history.length,canReadAlerts:!!activity,...extra});
@@ -859,7 +863,12 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       if(job&&job.source!=='global'&&['live','liveFixture','capture','speak'].includes(job.kind))interrupt('Stopped when the window lost focus.');
     }
   }),{dispose(){disposed=true;panel?.dispose();reset();}});
-  return {home,stop,speakResult,importTake,hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
+  return {home,stop,speakResult,importTake,
+    policyChanged(){
+      if(panel&&destination==='conversation')
+        panel.webview.postMessage({type:'voicePolicy',paidAllowed:paidAllowed()});
+    },
+    hotkeys:async()=>{if(keys)return disable();home();await action(panel,'keys');},
     importAudio:async()=>{home();await action(panel,'import');},
     liveFixture:async uri=>{
       if(realtime.active()||!process.env.UCLI_IDE_QA_DIR||job||choosing||!panel?.visible)throw Error('Idle test panel required.');

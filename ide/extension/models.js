@@ -113,7 +113,9 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
           model:result.route.name,conversationId:result.conversationId};
       } catch (error) { return {label,detail:error.message,busy,enabled:false}; }
     }
-    return {label,detail,busy,enabled,latest};
+    const selector=routes.selector(!disposed && vscode.workspace.isTrusted && !vscode.env.remoteName ? id : undefined,
+      active || choosing || editingHistory);
+    return {label,detail,busy,enabled,latest,selector};
   }
 
   function assertCurrent(task) {
@@ -495,7 +497,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const snapshot=attemptSnapshot(rows(id),active?.run,status().enabled?routes.current(id):null);
     return {...snapshot,busy:!!active,reviewing:active?.projectId===id&&!active.run};
   }
-  return {overview,pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),plan:()=>editRoute(routes.planner),
+  return {overview,editPin:(field,token)=>editRoute(id=>routes.editPin(id,field,token)),
+    pick:()=>editRoute(routes.pick),connections:()=>editRoute(routes.connections),plan:()=>editRoute(routes.planner),
     connectionStatus:routes.connectionStatus,attemptStatus,diagnostics:()=>editRoute(routes.diagnostics),
     attempts,attempt:id=>attempts(false,id),resume:()=>attempts(true),send,stop,status,messages:conversationMessages};
 }

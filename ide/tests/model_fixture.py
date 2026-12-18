@@ -246,13 +246,44 @@ class ModelFixture:
         if not isinstance(proof, dict) or proof.get('endpoint') != self.endpoint:
             raise RuntimeError('QA transport not bound. No model action is allowed.')
         check(self.connections == 0, 'Model fixture sees no automatic metadata or chat requests')
-        agent.locator('#model').click()
-        enter('Model ·', 'Ollama')
+        def pin(field):
+            return agent.locator('#pin-' + field)
+        check(agent.evaluate('document.querySelectorAll("#route-pins button:enabled").length') == 5,
+              'All five settings can be edited from the Agent composer')
+        pin('provider').click()
+        enter('Choose provider ·', 'Ollama')
         enter('Installed models · Ollama', MODEL)
         enter('Effort · ' + MODEL, 'low')
         wait_for(ready, 'selected local route')
         check(MODEL in agent.locator('#model').inner_text() and 'effort low' in agent.locator('#route-info').inner_text(),
               'Agent selects the synthetic local model and its advertised effort')
+        pin('account').click()
+        confirm('Cancel', 'Local Ollama models use no account')
+        wait_for(ready, 'dismissed local account help')
+        pin('permissions').click()
+        enter('Project model permissions ·', 'Local Ollama only')
+        confirm('Change permissions', 'All reviewed routes', 'Local Ollama only')
+        wait_for(lambda: ready() and 'Local Ollama only' in pin('permissions').inner_text(), 'restricted policy')
+        pin('effort').click()
+        enter('Effort · ' + MODEL, 'high')
+        wait_for(lambda: ready() and 'high' in pin('effort').inner_text(), 'high effort')
+        pin('model').click()
+        enter('Installed models · Ollama', MODEL)
+        wait_for(ready, 'reviewed model')
+        check(MODEL in pin('model').inner_text() and 'high' in pin('effort').inner_text()
+              and 'Local Ollama only' in pin('permissions').inner_text() and self.turns == 0
+              and agent.locator('#prompt').input_value() == DRAFT,
+              'Account help, permission change and model reselection keep the draft and compatible effort')
+        page.screenshot(path=str(self.proof / 'model-pins.png'))
+        pin('effort').click()
+        enter('Effort · ' + MODEL, 'low')
+        wait_for(lambda: ready() and 'low' in pin('effort').inner_text(), 'low effort')
+        pin('permissions').click()
+        enter('Project model permissions ·', 'All reviewed routes')
+        confirm('Change permissions', 'Local Ollama only', 'All reviewed routes')
+        wait_for(lambda: ready() and 'All reviewed routes' in pin('permissions').inner_text(), 'restored policy')
+        check(self.turns == 0 and 'low' in pin('effort').inner_text(),
+              'Restoring the original test policy does not send or change effort')
         def choose(label):
             wait_for(ready, 'ready for model options')
             agent.locator('#model').click()
@@ -303,6 +334,8 @@ class ModelFixture:
                 'This prompt only.', 'effort low · 512 tokens max')
         check(True, 'One prompt can override a preset only after final review of every setting source')
         wait_for(lambda: latest(1, 'running', FIRST.splitlines()[0]), 'partial first turn')
+        check(agent.evaluate('document.querySelectorAll("#route-pins button:disabled").length') == 5,
+              'The composer locks all five controls while a response is streaming')
         check(self.turns == 1 and not ready(), 'The real Agent renders a partial stream before the server finishes')
         check(agent.evaluate('document.querySelector(".answer code").textContent')==FIRST.splitlines()[-1]
               and 'Incomplete block' in agent.locator('.answer').inner_text()

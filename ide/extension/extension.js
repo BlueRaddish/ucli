@@ -75,9 +75,9 @@ async function activate(context){
       ? path.join(path.basename(path.dirname(p.path)),p.name) : p.name;
   }
   function snapshot(){
-    const {label,detail,enabled,busy}=models?.status()||{};
+    const {label,detail,enabled,busy,selector}=models?.status()||{};
     const conversationId=current()?.id||book().scratchID;
-    return {model:{label,detail,enabled,busy},attempts:conversationId?models?.messages(conversationId)||[]:[],
+    return {model:{label,detail,enabled,busy,selector},attempts:conversationId?models?.messages(conversationId)||[]:[],
       workspace:displayProject(),projectId:project()?.id,conversation:current()||null,
     messages:current()?.messages||[],draft:current()?current().draft:book().scratch,agents:perProject(),notice,status:'Saved locally',modelConnected:!!enabled};}
   function sendInspector(){
@@ -243,6 +243,7 @@ async function activate(context){
             await models.send({text:message.input,projectId,conversationId:current(b)?.id||b.scratchID});
             break;
           }
+          case 'editPin':await models.editPin(message.field,message.token);break;
           case 'attempt':await models.attempt(message.id);break;
           case 'model':case 'planModel':case 'attempts':case 'stopModel':case 'tools':case 'voice':case 'history':
             await vscode.commands.executeCommand('ucli.'+message.type);break;
@@ -561,7 +562,7 @@ async function activate(context){
     }});
   const history=createHistory(context,{project,projects,appendDraft,snapshot,localHistory:id=>book(id).conversations,loadConversation,openAgent,activity,sessions,terminals,showSession});
   const refreshChat=()=>panel?.webview.postMessage({type:'state',state:snapshot()});
-  models=createModels(context,{project,refresh,refreshStream:refreshChat});
+  models=createModels(context,{project,refresh(){refresh();voice.policyChanged();},refreshStream:refreshChat});
   assistant=createAssistant(context,{project,projects,activity,models,speakResult:request=>voice.speakResult(request),snapshot,browserProfiles:()=>isolated.profiles(),openAlert,openChat,appendDraft,refresh:refreshActivity,sessions,terminals,showSession});
   const workflows=createWorkflows(context,{project,projects,recordTerminal,draft:()=>snapshot().draft,conversation:()=>book().currentID,imported:id=>book().imports?.includes(id),appendDraft,openAlert,activity,launchers,refresh});
   const voice=createVoice(context,{project,projects,appendDraft,models,activity,snapshot,openAlert,saveReply:request=>assistant.saveVoiceReply(request)});

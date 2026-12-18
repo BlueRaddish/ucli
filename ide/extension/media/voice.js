@@ -12,7 +12,7 @@ const options={review:['Save take','keep'],draft:['Append to Agent','draft'],ass
 // Wait for the host snapshot before offering another consequential action.
 let pendingRt='';
 const sessionOpen=()=>!!pendingRt||!!state.realtime&&state.realtime.stage!=='closed';
-const canConnect=()=>state.destination==='conversation'&&!state.busy&&!state.hotkeys&&!state.enabling&&state.stage!=='pending';
+const canConnect=()=>state.paidAllowed===true&&state.destination==='conversation'&&!state.busy&&!state.hotkeys&&!state.enabling&&state.stage!=='pending';
 // Keep unchanged live regions quiet while answer deltas arrive.
 function label(node,text){
   if(node.textContent!==text)node.textContent=text;
@@ -68,6 +68,7 @@ function renderSession(){
   if(stage==='recording'&&rt.capped&&!rt.detail)detail.push('Microphone off. Finish this turn or disconnect.');
   if(stage==='ready'&&full)detail.push('Disconnect to return to local Voice.');
   if(!active){
+    if(state.paidAllowed!==true)detail.push('Paid sessions unavailable. Review Permissions in Agent.');
     if(state.hotkeys||state.enabling)detail.push('Turn off Ctrl + Win before connecting.');
     else if(state.busy||state.stage==='pending')detail.push('Waiting for local Voice to become idle.');
   }else{
@@ -181,6 +182,11 @@ function tick(){
   q('#timer').textContent=Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
 }
 window.addEventListener('message',({data})=>{
+  if(data.type==='voicePolicy'){
+    state.paidAllowed=data.paidAllowed===true;
+    renderSession();
+    return;
+  }
   const wasOpen=sessionOpen();
   const rt=data.realtime;
   const reviewing=pendingRt==='rtConnect'&&data.busy&&!rt;

@@ -1,6 +1,8 @@
 'use strict';
 
 const vscode = require('vscode');
+const {randomUUID} = require('node:crypto');
+const {switchAccount} = require('./models-account');
 const ollama = require('./models-ollama');
 const {compare,observed,pool} = require('./models-routing');
 const {plan} = require('./models-planner');
@@ -295,15 +297,39 @@ function createRoutes(context, {project, refresh, ensure}) {
     return plan({ui,ensure,id,state,waiting:waits.until,save,verify,describe,display,accountTag,context,progress,allowed});
   }
 
-  async function edit(id) {
+  // A webview may outlive its project or receive a newer pin while a click is in flight.
+  // Keep the opaque handle stable through redraws, never across edits or state changes.
+  let displayed;
+  function selector(id,locked) {
+    if (!id) { displayed=undefined; return; }
+    const value=state(id), {route,policy}=value;
+    if (displayed?.value!==value || displayed.id!==id) displayed={id,value,token:randomUUID()};
+    return {token:displayed.token,locked:!!locked,provider:route?display(route):'Choose…',
+      account:!route?'Choose provider':pinned(route)?accountTag(route):'Local only',
+      model:route?.name||'Choose…',effort:effortName(route?.effort),permissions:policies[policy]};
+  }
+
+  async function editPin(id,field,token) {
+    ensure(id);
+    if (!['provider','account','model','effort','permissions'].includes(field)) throw Error('Unknown model control.');
+    if (!displayed || displayed.id!==id || displayed.value!==state(id) || displayed.token!==token)
+      throw Error('The model selection changed. Review the current settings and try again.');
+    displayed=undefined;
+    if (field==='permissions') return permissions(id);
+    if (field==='account') return switchAccount({ui,id,state,ensure,allowed,verify,save,connect:()=>edit(id)});
+    return edit(id,field);
+  }
+
+  async function edit(id,field) {
     const {route,presets} = state(id);
     const rows = [
       {label:'Codex · ChatGPT account…',description:'Select trusted executable and profile',provider:'codex'},
       {label:'Claude Code · subscription…',description:'Select trusted executable and profile',provider:'claude'},
       {label:'Ollama · installed models…', description:'Local inference', action:'select'},
-      {label:'Anthropic API…',description:'Separate API key · paid',provider:'anthropic'},
-      {label:'Recommend a local model…',description:'Compare sizes and effort · review before pinning',action:'recommend'}
+      {label:'Anthropic API…',description:'Separate API key · paid',provider:'anthropic'}
     ];
+    const providerRows = rows.slice();
+    rows.push({label:'Recommend a local model…',description:'Compare sizes and effort · review before pinning',action:'recommend'});
     if (pinned(route)) rows.unshift(
       {label:'Change model…',description:describe(route),provider:route.provider,reuse:'model'},
       ...(native(route.provider) ? [{label:'Change effort…',description:effortName(route.effort),provider:route.provider,reuse:'effort'}] : []),
@@ -335,7 +361,17 @@ function createRoutes(context, {project, refresh, ensure}) {
         choice.description='Blocked by project model permissions';
       }
     }
-    const selected = await ui.showQuickPick(rows,{title:'Model · ' + project().name,
+    let selected;
+    if (field && (field==='provider' || !route)) {
+      selected = await ui.showQuickPick(providerRows,{title:'Choose provider · ' + project().name,
+        placeHolder:'Choose a connection to review. No prompt will be sent.'});
+      if (route && selected && (selected.provider||'ollama')===(route.provider||'ollama')) return;
+    } else if (field) {
+      if (field==='effort' && route.provider==='anthropic')
+        return ui.showInformationMessage('This Anthropic API connection uses the provider default effort.');
+      selected = pinned(route) ? rows.find(row=>row.reuse===field) :
+        rows.find(row=>row.action===(field==='model'?'select':'effort'));
+    } else selected = await ui.showQuickPick(rows,{title:'Model · ' + project().name,
       placeHolder:route ? display(route) + ' · ' + describe(route) + ' · ' + provenance(route) :
         'Choose a provider. Nothing sends a prompt until you confirm.'});
     if (!selected) return;
@@ -388,6 +424,8 @@ function createRoutes(context, {project, refresh, ensure}) {
       case 'select': case 'recommend': return selectModel(id, route, selected.action === 'recommend');
       case 'effort': {
         const info = await localInfo(id,route);
+        if (!info.efforts.length && route.effort==null)
+          return ui.showInformationMessage('This model only supports the default effort.');
         const value = await chooseEffort(info,route.effort);
         if (value !== undefined) await save(id,{route:override(route,
           {effort:value,efforts:info.efforts,context:info.context},'manual')});
@@ -494,7 +532,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       await pick();
     }
   }
-  return {pick,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,
+  return {pick,selector,editPin,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,
     connectionStatus,allowed,requireAllowed,restrictions,adjustOnce};
 }
 

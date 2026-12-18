@@ -6,6 +6,10 @@ These development routes operate independently of the older Go CLI. Synthetic te
 
 Open Agent and use **Choose model**. Select a provider, choose a model, and review the effective route next to the draft. **Save prompt** stays local. A request leaves the editor only after its own confirmation. Changing a setting never submits an existing draft. The provider can consume subscription limits or apply overages according to the selected account.
 
+Above the prompt, **Provider**, **Account**, **Model**, **Effort** and **Permissions** show the project settings. Click a value to change it. The full model picker still hosts presets, budgets and connection setup. The controls lock during requests. A one-time override applies only to the reviewed request.
+
+**Account** can switch between saved Codex profiles while keeping the current model and effort. Review the destination profile and approve a fresh check. A missing model, unsupported effort, changed identity, changed executable or reported limit leaves the current selection intact. Claude Code cannot confirm a catalog in advance, so use the full picker to review its connection. Ollama has no account and the direct API holds one key per project in the current window.
+
 | Route | What to select | What UCLI checks |
 | --- | --- | --- |
 | Codex | A trusted native binary, signed-in ChatGPT profile, reported model ID and effort | Native profile fingerprint, reported model catalog, usage when available, working folder and read-only policy |

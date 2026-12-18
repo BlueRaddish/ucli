@@ -44,7 +44,7 @@ def exercise(page):
     count = lambda: page.evaluate('sent.length')
     last = lambda: page.evaluate('sent.at(-1)')
     local = 'Keep this local transcript.'
-    base = dict(stage='idle', destination='conversation', project='Demo',input='Studio headset',
+    base = dict(stage='idle', paidAllowed=True, destination='conversation', project='Demo',input='Studio headset',
                 detail='Microphone off',history=1,hasAudio=True,canReadAlerts=True)
     remote = dict(stage='ready', turns=0, answer='', detail='Review before each turn.')
 
@@ -73,6 +73,13 @@ def exercise(page):
     for term in ['gpt-realtime-2.1','OpenAI API','ChatGPT subscription','Exact cost unknown','180 seconds',
                  '3 turns','15 seconds','256 output tokens','Studio headset']:
         assert term in get('realtime').inner_text(),term
+    render(paidAllowed=False)
+    expect(get('rtConnect')).to_be_disabled()
+    expect(get('rtDetail')).to_contain_text('Review Permissions')
+    expect(get('live')).to_be_enabled()
+    page.evaluate("window.dispatchEvent(new MessageEvent('message',{data:{type:'voicePolicy',paidAllowed:true}}))")
+    expect(get('rtConnect')).to_be_enabled()
+    assert count()==1
     render(hotkeys=True)
     expect(get('rtConnect')).to_be_disabled()
     expect(get('rtDetail')).to_contain_text('Ctrl + Win')
