@@ -4,6 +4,8 @@ const {childIO,hash,samePath,parse} = require('./models-process');
 const {codexEvent} = require('./models-events');
 const policy = {type:'readOnly',networkAccess:false};
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{5,128}$/.test(id);
+const validSteer = text => typeof text === 'string' && Buffer.byteLength(text) <= 16*1024 &&
+  !!text.trim() && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text.replace(/[\t\r\n]/g,''));
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,119}$/;
 const args = [
   'app-server','--listen','stdio://',
@@ -30,9 +32,13 @@ function client(profile,cwd,signal,turn) {
       return message;
     }
   }
-  async function call(method,params) {
+  function write(method,params) {
     const id = ++sequence;
     io.send({method,id,params});
+    return id;
+  }
+  async function call(method,params) {
+    const id = write(method,params);
     for (;;) {
       const incoming = await next();
       if (incoming.id === id) {
@@ -45,7 +51,8 @@ function client(profile,cwd,signal,turn) {
       }
     }
   }
-  return {call,notify:(method,params)=>io.send({method,params}),close:io.close,
+  return {call,write,notify:(method,params)=>io.send({method,params}),close:io.close,
+    get queued(){return queue.length>0;},
     next:()=>queue.length ? queue.shift() : next()};
 }
 
@@ -116,8 +123,76 @@ function assertThread(result,route,cwd,parent) {
   }
 }
 
+// A control only writes. The existing turn listener remains the sole reader,
+// including while a control is awaiting its reply. Acknowledgement never
+// decides the original turn's outcome.
+function turnControls(rpc,{signal,checkActive,bindControls},threadId,turnId) {
+  let pending, bound=false, closed=false, interruptAccepted=false;
+  function finish(error) {
+    if (!pending) return;
+    const request=pending;
+    pending=undefined;
+    clearTimeout(request.timer);
+    if (error) request.reject(error);
+    else request.resolve();
+  }
+  function close() {
+    if (closed) return;
+    closed=true;
+    if (pending) finish(new Error('The Codex listener ended before the control was acknowledged. Its outcome is unknown.'));
+    if (bound) {
+      signal.removeEventListener('abort',close);
+      bindControls(undefined);
+    }
+  }
+  async function dispatch(method,params) {
+    if (closed || signal.aborted || !bound || typeof rpc.write!=='function') throw new Error('Codex control unavailable.');
+    if (pending) throw new Error('Another Codex control is awaiting acknowledgement.');
+    if (interruptAccepted) throw new Error('Codex already acknowledged interruption. Wait for the turn outcome.');
+    checkActive();
+    let id;
+    try { id=rpc.write(method,params); }
+    catch { throw new Error('Could not deliver the Codex control. Its outcome is unknown.'); }
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>finish(new Error('Codex control timed out. Its outcome is unknown.')),10000);
+      pending={id,method,resolve,reject,timer};
+    });
+  }
+  const actions={
+    async steer(text) {
+      if (!validSteer(text)) throw new Error('Enter nonblank text up to 16 KiB without control characters.');
+      return dispatch('turn/steer',{threadId,expectedTurnId:turnId,input:[{type:'text',text,text_elements:[]}]});
+    },
+    async interrupt() { return dispatch('turn/interrupt',{threadId,turnId}); }
+  };
+  return {
+    close,
+    bind() {
+      // Process any events that preceded turn/start's reply before offering
+      // controls. An already completed turn must never become steerable.
+      if (!bindControls || bound || closed || rpc.queued || typeof rpc.write!=='function') return;
+      bound=true;
+      signal.addEventListener('abort',close,{once:true});
+      bindControls(actions);
+    },
+    reply({id,result,error}) {
+      if (!pending || pending.id!==id) return;
+      if (error!=null) return finish(new Error('Codex rejected '+pending.method+'. Check client support and the active turn.'));
+      if (pending.method==='turn/steer') {
+        if (result?.turnId!==turnId || result.threadId!=null && result.threadId!==threadId)
+          return finish(new Error('Codex did not confirm steering the selected turn.'));
+      } else {
+        if (!result || typeof result!=='object' || Array.isArray(result) || Object.keys(result).length)
+          return finish(new Error('Unexpected Codex interrupt acknowledgement.'));
+        interruptAccepted=true;
+      }
+      finish();
+    }
+  };
+}
+
 async function send(rpc, options) {
-  const {route,cwd,signal,parent,onContent,beforeSend,checkActive,started,text} = options;
+  const {route,cwd,parent,beforeSend,checkActive,started,text} = options;
   if (parent && (!validId(parent.sessionId) || !validId(parent.turnId) ||
       !samePath(parent.cwd,cwd))) throw new Error('No matching recorded Codex turn in this project.');
   const thread = await rpc.call(parent ? 'thread/resume' : 'thread/start', {
@@ -140,11 +215,21 @@ async function send(rpc, options) {
   const turnId = result?.turn?.id;
   if (!validId(turnId)) throw new Error('Codex did not supply a turn ID.');
   await started({turnId});
+  const controls=turnControls(rpc,options,threadId,turnId);
+  if (result.turn.error || result.turn.status!==undefined && result.turn.status!=='inProgress') controls.close();
+  try { return await receive(rpc,options,threadId,turnId,verifyAccount,controls); }
+  finally { controls.close(); }
+}
+
+async function receive(rpc,options,threadId,turnId,verifyAccount,controls) {
+  const {signal,onContent}=options;
   let usage, finalText = '', streamed = false;
   for (;;) {
     if (signal.aborted) throw new Error('Codex listener stopped.');
-    const {id,method,params:p} = await rpc.next();
-    if (id != null) continue;
+    controls.bind();
+    const message=await rpc.next();
+    if (message.id != null) { controls.reply(message); continue; }
+    const {method,params:p}=message;
     if (method === 'account/updated') throw new Error('Codex account updated during execution.');
     if (method === 'model/rerouted' && p?.threadId === threadId)
       throw new Error('Codex reported a model reroute. Review the native turn.');
@@ -163,6 +248,7 @@ async function send(rpc, options) {
       finalText = p.item.text;
     if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage?.last;
     if (method === 'turn/completed') {
+      controls.close();
       if (p.turn?.id !== turnId) throw new Error('Codex completion identity mismatch.');
       if (['failed','interrupted'].includes(p.turn.status)) {
         await verifyAccount();
@@ -183,4 +269,4 @@ async function withCodex(profile,cwd,signal,handler,turn=false,onVersion) {
   finally { rpc.close(); }
 }
 
-module.exports = {withCodex,send,account,limits,assertThread,check,args};
+module.exports = {withCodex,send,account,limits,assertThread,check,args,validSteer};
