@@ -1,4 +1,4 @@
-# UCLI 0.17.0 development preview
+# UCLI 0.18.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 

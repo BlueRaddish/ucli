@@ -1,5 +1,14 @@
 # IDE verification
 
+## Windows development preview 0.18.0
+
+December 20, 2026. Node passed 370 tests with `node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js`. Windows VSCodium passed 227 checks at `.build/ide/qa-20261220T021706/receipt.json` using the 0.16.0 opt-in commands. Source hashes, foreground window and clipboard remained unchanged. The local SSH, generated speech and disposable Claude Code responder checks ran again.
+
+- The Windows editor exercised all five prompt controls, reviewed the local-only permission change and selected the model again without losing the unsent draft or compatible effort. All five controls locked during the partial response. The loopback transport recorded three reviewed turns and no replay after restart.
+- `python -B ide/tests/check_chat.py` checked the production webview in Chromium including long labels and 320-pixel width. Synthetic tests rejected stale controls, overlapping selections, changed accounts, versions, efforts and blocked quota. No live model requests, account access or physical audio checks ran. Ranks 27 and 36 still need live verification. See the 0.17.0 acceptance table for the 27 remaining ranks.
+- The first run stopped at the Realtime review because the new local-only test policy correctly blocked it. The fixture now restores its original policy before testing a different flow. Voice visibly disables paid review while blocked. `python -B ide/tests/check_voice_realtime.py` and `node --test ide/tests/voice-realtime.test.js` passed.
+- Codex CLI 0.179.0 generated the local protocol schemas with `codex.exe app-server generate-json-schema --out <proof-directory>` in a disposable home. Its temporary-path alias warning did not prevent schema generation. Matched steer and interrupt fields against those schemas. Simulated stdio tests covered pending events, late and mismatched acknowledgements, failed saves and an interrupted final result. No live steering, remote stop or native account has been verified.
+
 ## Windows development preview 0.17.0
 
 December 20, 2026. Node passed 350 serial tests. VSCodium passed 223 checks with unchanged source, foreground desktop and clipboard at `.build/ide/qa-20261220T020118/receipt.json`. Use the 0.16.0 opt-in commands. Also run `node ide/tests/check_speech.js --acceptance`, `node ide/tests/check_sftp.js` and the Python checks in `ide/tests/check_chat.py`, `ide/tests/check_voice_realtime.py`, `companion/check_devices.py`, `companion/check_handoff.py` and `companion/check_recorder.py`.
