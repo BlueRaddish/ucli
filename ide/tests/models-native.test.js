@@ -145,7 +145,13 @@ test('Claude ignores thinking fields and refuses changed session IDs, tools and 
   assert.deepEqual(answer,['answer']);
   assert.equal(result.output,2);
   for (const events of [[init,{...finish,is_error:true}],[{...init,tools:['Bash']},finish],
-    [init,{...finish,session_id:'wrong'}],[init],[finish]])
+    [init,{...finish,session_id:'wrong'}],[init],[finish],[init,init,finish],[init,finish,finish],
+    [init,{type:'assistant',message:{model:'different'}},finish],
+    [init,{type:'assistant',message:{model:'claude-fixture',content:[{type:'tool_use'}]}},finish],
+    [init,{type:'stream_event',event:{type:'message_start',message:{model:'different'}}},finish],
+    [init,{type:'stream_event',event:{content_block:{type:'tool_use'}}},finish],
+    [{type:'stream_event',event:{delta:{type:'text_delta',text:'early'}}},init,finish],
+    [init,finish,{type:'stream_event',event:{delta:{type:'text_delta',text:'late'}}}]])
     await assert.rejects(claude.readClaude(io(events),'s',options));
 });
 

@@ -46,16 +46,32 @@ async function readClaude(io,sessionId,options) {
     if (!line.trim()) continue;
     const row = parse(line);
     if (row.session_id && row.session_id !== sessionId) throw new Error('Claude session mismatch.');
+    if (result && (row.type==='result' || row.type==='stream_event' || row.type==='assistant'))
+      throw new Error('Claude emitted conflicting activity after the final result.');
     if (row.type === 'system' && row.subtype === 'init') {
+      if (initialized) throw new Error('Claude initialized the same session twice.');
       if (row.session_id !== sessionId || row.model !== route.name || row.tools?.length ||
           row.mcp_servers?.length || row.apiKeySource && row.apiKeySource !== 'none')
         throw new Error('Claude reported a different model, session, credential or enabled tools.');
       initialized = true;
       await started({sessionId});
-    } else if (row.type === 'stream_event' && row.event?.delta?.type === 'text_delta' &&
-      typeof row.event.delta.text === 'string' && initialized) {
-      streamed = true;
-      await onContent(row.event.delta.text);
+    } else if (row.type==='assistant') {
+      if (!initialized || row.message?.model!==route.name)
+        throw new Error('Claude did not confirm the selected model for this message.');
+      if (row.message.content?.some(block=>['tool_use','server_tool_use','mcp_tool_use'].includes(block?.type)))
+        throw new Error('Claude reported an unexpected tool call.');
+    } else if (row.type === 'stream_event') {
+      const event=row.event;
+      if (!initialized) throw new Error('Claude streamed before verifying the session.');
+      if (event?.type==='message_start' && event.message?.model!==route.name)
+        throw new Error('Claude reported a different model for this response.');
+      if (['tool_use','server_tool_use','mcp_tool_use'].includes(event?.content_block?.type))
+        throw new Error('Claude reported an unexpected tool call.');
+      if (event?.delta?.type==='text_delta') {
+        if (typeof event.delta.text!=='string') throw new Error('Invalid Claude text response.');
+        streamed = true;
+        await onContent(event.delta.text);
+      }
     } else if (row.type === 'result') {
       if (!initialized || row.session_id !== sessionId || row.is_error || row.subtype !== 'success')
         throw new Error('Claude did not confirm a successful text turn.');
