@@ -28,7 +28,7 @@ function capacity(route,now) {
   return {remaining,resetAt:strictest.resetsAt*1000,detail:remaining + '% left' + reset + when};
 }
 
-function compare({route:current,presets},now=Date.now()) {
+function compare({route:current,presets},now=Date.now(),reason=()=>'') {
   const entries = [...(current ? [{title:'Current pin',route:current,current:true}] : []),...presets];
   const pools = new Map();
   for (const {route} of entries) {
@@ -40,6 +40,12 @@ function compare({route:current,presets},now=Date.now()) {
     // One account shares a pool. At equal timestamps use the more cautious reading.
     if (!prior || time > prior.time || (time === prior.time && (value.remaining ?? 0) < (prior.remaining ?? 0)))
       pools.set(key,{time,...value,route});
+  }
+  // Apply the reservation to the freshest observation for the whole pool,
+  // including aliases that were checked at a different time.
+  for (const [key,sample] of pools) {
+    const unavailable=reason(sample.route);
+    if (unavailable) pools.set(key,{route:sample.route,detail:unavailable});
   }
   const seen = new Set();
   const rows = entries.map(entry=>{

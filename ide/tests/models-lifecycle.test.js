@@ -11,6 +11,14 @@ const {EventEmitter,once} = require('node:events');
 const {PassThrough,Readable} = require('node:stream');
 const {setTimeout:delay} = require('node:timers/promises');
 
+const fs = require('node:fs');
+const base = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'ucli-model-tests-'));
+require('node:test').after(()=>fs.rmSync(base,{recursive:true,force:true}));
+const roots=new WeakMap();
+function storageFor(data){
+  if(!roots.has(data))roots.set(data,fs.mkdtempSync(path.join(base,'window-')));
+  return roots.get(data);
+}
 const loader = Module._load, ui = {};
 const workspace = {isTrusted:true,workspaceFolders:[],registerTextDocumentContentProvider:()=>({}),onDidCloseTextDocument:()=>({})};
 const fixture = path.resolve('synthetic');
@@ -29,7 +37,7 @@ try {
     if (id==='node:https') return {request:(...args)=>mockAPI(...args)};
     if (id==='node:child_process') return {spawn:(...params)=>mockSpawn(...params)};
     if (id==='node:fs/promises') return fakeFS;
-    if (id==='node:fs') return {promises:fakeFS,constants:{},createReadStream:()=>Readable.from(['fixture'])};
+    if (id==='node:fs') return {...fs,promises:fakeFS,createReadStream:()=>Readable.from(['fixture'])};
     return loader.call(this,id,...args);
   };
   ({createModels}=require('../extension/models'));
@@ -44,7 +52,7 @@ async function waitFor(predicate) {
     await delay(5);
   }
 }
-function editor(data=new Map(),personal=new Map()) {
+function editor(data=new Map(),personal=new Map(),root=storageFor(data)) {
   const p={id:'p',name:'Synthetic',path:fixture};
   const choices=[],inputs=[],warnings=[],errors=[],snapshots=[],output=[],show=[],renders=[],storage={};
   const workspaceState={get:(k,d)=>structuredClone(data.get(k)??d),update:async(k,v)=>{
@@ -67,7 +75,7 @@ function editor(data=new Map(),personal=new Map()) {
   };
   const globalState={get:k=>structuredClone(personal.get(k)),
     update:async(k,v)=>v===undefined?personal.delete(k):personal.set(k,structuredClone(v))};
-  const models=createModels({workspaceState,globalState,subscriptions:[],globalStorageUri:{fsPath:fixture}},
+  const models=createModels({workspaceState,globalState,subscriptions:[],globalStorageUri:{fsPath:root}},
     {project:()=>p,refresh(){},refreshStream(){renders.push(models.messages('conversation').at(-1));}});
   const result=()=>data.get(key)?.[0];
   async function done(state='finished') {
@@ -805,6 +813,76 @@ test('model changes retain supported effort and cancelling a conflicting change 
   await view.models.pick();
   assert.equal(view.data.get(routeKey).route.effort,'low');
   assert.equal(client.turns.length,0);
+});
+
+test('two windows cannot dispatch to the same account while a turn is held',async t=>{
+  const {view,client,end}=await runningCodex(t);
+  const other=editor(new Map([[routeKey,structuredClone(view.data.get(routeKey))]]),new Map(),storageFor(view.data));
+  await assert.rejects(other.models.send(request('other window')),/Reserved/);
+  assert.equal(other.result(),undefined);
+  assert.equal(client.turns.length,1);
+  let details;
+  ui.showQuickPick=async rows=>{details=rows.map(row=>row.detail).join(' ');};
+  const actions=ui.showQuickPick;
+  ui.showQuickPick=async rows=>rows.find(row=>row.action==='compare')||actions(rows);
+  await other.models.pick();
+  assert.match(details,/Reserved/);
+  end('completed');
+  await view.done();
+  await other.models.pick();
+  assert.match(details,/Recheck usage/);
+  client.hang=false;
+  await delay(5);
+  await other.models.send(request('other window'));
+  await other.done();
+  assert.equal(client.turns.length,2);
+});
+
+test('a blocked preflight allows a checked local fallback without replaying the prompt',async t=>{
+  const local=await service(t),view=editor(),client=nativeClient(t,'codex');
+  await selectLocal(view);
+  view.inputs.push('Small preset');
+  await pick(view,'save');
+  await selectNative(view,'codex');
+  client.used=100;
+  ui.showWarningMessage=async(msg,opts,button,...more)=>{
+    if (msg.startsWith('Codex limit reached')) {
+      assert(more.includes('Choose local preset…'));
+      return 'Choose local preset…';
+    }
+    return button;
+  };
+  view.choices.push(row=>row.action==='local');
+  await view.models.send(request('blocked prompt'));
+  await waitFor(()=>view.data.get(routeKey).route.name==='fixture:1');
+  const attempt=await view.done('not sent');
+  assert.equal(attempt.route.provider,'codex');
+  assert.equal(attempt.messages.at(-1).content,'blocked prompt');
+  assert.equal(view.data.get(routeKey).route.limit,2048);
+  assert.equal(view.data.get(routeKey).route.effort,'low');
+  assert.equal(client.turns.length,0);
+  assert.deepEqual(local.chat,[]);
+});
+
+test('a blocked follow-up stays bound to the original account without fallback actions',async t=>{
+  const view=editor(),client=nativeClient(t,'codex');
+  await selectNative(view,'codex');
+  await view.models.send(request('first'));
+  const parent=await view.done();
+  client.used=100;
+  const decisions=[];
+  ui.showWarningMessage=async(msg,options,button)=>{
+    decisions.push(msg);
+    return button;
+  };
+  view.inputs.push('more detail');
+  view.choices.push(row=>row.do==='follow');
+  await view.models.attempt(parent.id);
+  const blocked=await view.done('not sent');
+  assert.equal(blocked.parentId,parent.id);
+  assert.equal(blocked.route.digest,parent.route.digest);
+  assert(!decisions.some(msg=>msg.includes('Codex limit reached')));
+  assert.equal(client.turns.length,1);
 });
 
 test('a limit offers explicit account review without retrying or sending to the alternative',async t=>{

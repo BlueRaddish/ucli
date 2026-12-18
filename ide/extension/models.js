@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
+const {createCapacity,STALE} = require('./models-capacity');
 const {available,reviewControl} = require('./models-control');
 const {createRoutes, describe} = require('./models-routes');
 const {provenance} = require('./models-defaults');
@@ -35,7 +36,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before using local models.');
     if (vscode.env.remoteName) throw new Error('Use a local editor window. Remote model hosts are disabled.');
   }
-  const routes = createRoutes(context,{project,refresh,ensure});
+  const capacity=createCapacity(context.globalStorageUri?.fsPath);
+  const routes = createRoutes(context,{project,refresh,ensure,reason:capacity.reason});
   function requireIdle() {
     if (active || editingHistory || choosing) throw new Error('Wait for the current model action to finish.');
   }
@@ -129,7 +131,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const content = transcript(messages);
     const header = [project().path, describe(task.route) + ' · ' + provenance(task.route),task.restrictions,
       task.route !== task.pin ? 'This prompt only. The next request uses ' + describe(task.pin) + '.' : '',
-      ...(pinned(task.route) ? routes.providers.review(task.route) : [ollama.endpoint + ' · Ollama ' + info.version + ' · cloud disabled',
+      ...(pinned(task.route) ? routes.providers.review(task.route,capacity.reason(task.route)) : [ollama.endpoint + ' · Ollama ' + info.version + ' · cloud disabled',
       'Digest ' + task.route.digest,
       'Text only. No tools, account, automatic retry or paid fallback.',
       info.context ? 'Serving context ' + info.context + ' tokens. Input may truncate.' : 'Serving context unknown. Input may truncate.']),
@@ -180,7 +182,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     };
     task.checkpoint=save;
     await save();
-    let dispatched = false, renderTimer;
+    let dispatched = false, renderTimer, release;
     try {
       assertCurrent(task);
       // Prepare the view for an explicit Show stream without opening a pane.
@@ -189,6 +191,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       refresh();
       const beforeSend = async metadata => {
         assertCurrent(task);
+        if (route.provider==='codex') {
+          // This observation comes from the current native connection, never the saved preset.
+          release=capacity.reserve({...route,checkedAt:task.observation?.checkedAt});
+        }
         Object.assign(run,metadata);
         run.state = 'dispatching';
         run.dispatchIntentAt = iso();
@@ -279,6 +285,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     } finally {
       clearTimeout(renderTimer);
       clearTimeout(checkpointTimer);
+      try { release?.(); }
+      catch { if (!disposed) void ui.showWarningMessage('The Codex reservation could not be released. Check account usage before continuing.'); }
     }
     run.note = note(run);
     run.endedAt = iso();
@@ -289,7 +297,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         {checkedAt:Date.now(),usage:'Quota unknown · check account usage again'} : task.observation;
       try {
         await routes.record(projectId,route,observation);
-        if (observation.blocked) task.limited = routes.current(projectId);
+        if (!parentId && !dispatched && observation.blocked) task.limited = routes.current(projectId);
       } catch {
         void ui.showWarningMessage('UCLI could not update the cached usage. Check this account again.');
       }
@@ -344,6 +352,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     const matches = rows(projectId).filter(r => r.messages.at(-1).content === text && r.state !== 'not sent');
     if (matches.some(r => r.state === 'unknown' && !r.reviewed))
       throw new Error('This prompt has an uncertain attempt. Open Model Attempts to review it first.');
+    if (route.provider==='codex') {
+      const reason=capacity.reason(route);
+      if (reason && reason!==STALE) throw new Error(reason);
+    }
     if (typeof conversationId !== 'string') conversationId = '';
     const task = active = {projectId,pin:route,route,restrictions:routes.restrictions(projectId,route),
       parent:resumeThread ? parent : undefined,controller:new AbortController()};
@@ -379,12 +391,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
   }
 
   async function offerAlternatives({projectId,limited}) {
-    const action = 'Compare saved quotas…';
     try {
-      const choice = await ui.showWarningMessage('Codex limit reached. Prompt not sent. Wait and recheck usage or compare accounts. ' +
-        limited.usage.replace(/\n/g,' · '),action);
-      if (choice !== action || disposed || project()?.id !== projectId || routes.current(projectId) !== limited) return;
-      await editRoute(routes.preview);
+      await routes.limit(projectId,limited,editRoute);
     } catch (error) {
       if (!disposed) void ui.showWarningMessage(error.message);
     }

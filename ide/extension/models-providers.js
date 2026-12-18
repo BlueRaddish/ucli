@@ -195,14 +195,14 @@ function createProviders(context,{ensure,project,refresh,observe=()=>{}}) {
     if (candidate) keys.set(id,{value:candidate,fingerprint:hash(candidate)});
   }
 
-  function review(route) {
+  function review(route,reason) {
     const apiRoute = route.provider === 'anthropic';
     return [
       display(route) + ' · ' + accountTag(route) + ' · ' + route.plan,
       apiRoute ? 'api.anthropic.com · paid API · token charges apply' :
         [route.profile.exe,route.profile.home,'Read-only request in a separate UCLI working folder. The native client can apply its own instructions, retain session data and consume your subscription or overage allowance.'].join('\n'),
       permission(route) + ' · no fallback',
-      'Last check · ' + new Date(route.checkedAt).toLocaleString() + ' · ' + route.usage,
+      'Last check · ' + new Date(route.checkedAt).toLocaleString() + ' · ' + (reason||route.usage),
       'The account and route will be checked again before submission.'
     ];
   }

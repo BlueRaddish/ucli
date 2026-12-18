@@ -15,7 +15,7 @@ const supports = (route,value) => value == null || route.effort === value ||
 function rank(state,policy,waiting=()=>false,now=Date.now()) {
   const {task,limit,keep}=policy;
   const seen=new Set();
-  const candidates=compare(state,now).map(entry=>{
+  const candidates=compare(state,now,policy.reason).map(entry=>{
     const {route,remaining,latest}=entry;
     const local=!route.provider;
     let reject;
@@ -153,7 +153,7 @@ async function plan(deps) {
   ],{title:'Effort override'}) : {keep:false};
   if (!preference) return;
   ensure(id);
-  const policy={task,limit:budget.limit,keep:preference.keep};
+  const policy={task,limit:budget.limit,keep:preference.keep,reason:deps.reason};
   const evaluate=()=>rank(original,policy,r=>waiting(id,r));
   let rows,picked;
   for(;;){
@@ -204,7 +204,7 @@ async function plan(deps) {
   const info=await verify(id,target);
   recheck();
   const checked=target.provider ? observed(target,info) : {...target,efforts:info.efforts,context:info.context};
-  if (target.provider && !compare({route:checked,presets:[]})[0].remaining) {
+  if (target.provider && !compare({route:checked,presets:[]},Date.now(),deps.reason)[0].remaining) {
     const update = route=>pool(route)===pool(target) ? observed(route,info) : route;
     await save(id,{route:update(current),presets:original.presets.map(p=>({...p,route:update(p.route)}))});
     throw new Error('Current usage is blocked or unknown. Check account usage before planning again.');

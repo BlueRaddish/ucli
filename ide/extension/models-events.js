@@ -81,7 +81,9 @@ function quota(run) {
 
 // Map known failures to fixed descriptions. Never render arbitrary OS or
 // provider errors from either a live stream or a saved workspace record.
+const {HELD,STALE,UNAVAILABLE}=require('./models-capacity');
 const causes = new Map([
+  ['reserved',HELD],['recheck',STALE],['storage',UNAVAILABLE],
   ['limit','The output limit exceeds the reported context. Choose a lower limit.'],
   ['effort','The model no longer advertises that effort. Edit the model settings.'],
   ['digest','The pinned model is missing or changed. Choose it again to review the new digest.'],

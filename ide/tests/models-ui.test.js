@@ -16,18 +16,23 @@ try {
     if (['node:http','node:https'].includes(id)) return {request:blocked};
     if (id === 'node:child_process') return {spawn:blocked};
     if (id === 'node:fs/promises') return {mkdir:blocked,realpath:blocked};
-    if (id === 'node:fs') return {promises:{realpath:blocked},createReadStream:blocked};
+    if (id === 'node:fs') return {promises:{realpath:blocked},createReadStream:blocked,
+      realpathSync:folder=>folder,
+      lstatSync(folder){
+        if (folder===process.cwd()) return {isDirectory:()=>true};
+        throw Object.assign(new Error('no local reservations'),{code:'ENOENT'}); }};
     return original.call(this,id,...args);
   };
   ({createModels}=require('../extension/models'));
 } finally { Module._load = original; }
 
-function fixture(provider='codex', attempts=[]) {
+function fixture(provider='codex', attempts=[], storage=true) {
   const route = {provider,profile:{provider,label:'test',exe:'fixture',home:'fixture'},
-    name:'test-model',effort:null,limit:512,source:'manual',version:'test',digest:'test',plan:'test'};
+    name:'test-model',effort:null,limit:512,source:'manual',version:'test',digest:'b'.repeat(64),plan:'test'};
   const data=new Map([['ucli.ide.models.routes.v1.p',{route}],
     ['ucli.ide.models.attempts.v1.p',attempts.map(row=>({...row,route}))]]);
-  const context={subscriptions:[],workspaceState:{get:(key,d)=>data.get(key) ?? d,
+  const context={subscriptions:[],globalStorageUri:storage?{fsPath:require('node:path').resolve('synthetic')}:undefined,
+    workspaceState:{get:(key,d)=>data.get(key) ?? d,
     update:async (k,v)=>data.set(k,v)}};
   return createModels(context,{project:()=>({id:'p',name:'test',path:'synthetic'}),refresh:()=>{}});
 }
@@ -42,6 +47,14 @@ test('opening, status, dismissing picker or connections, and cancelling send nev
     if (provider!=='anthropic') await models.send({text:'test',projectId:'p'});
     assert.equal(models.status().busy,false);
   }
+  assert.deepEqual(calls,[]);
+});
+
+test('missing reservation storage blocks new sends but preserves the uncertain attempt warning',async()=>{
+  const models=fixture('codex',[{id:'prior',projectId:'p',state:'unknown',
+    messages:[{role:'user',content:'prior'}],answer:''}],false);
+  await assert.rejects(models.send({text:'prior',projectId:'p'}),/uncertain/);
+  await assert.rejects(models.send({text:'another',projectId:'p'}),/Unable to verify UCLI capacity/);
   assert.deepEqual(calls,[]);
 });
 

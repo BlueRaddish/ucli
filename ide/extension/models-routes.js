@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
+const {reviewLimit}=require('./models-limits');
 const {switchAccount} = require('./models-account');
 const ollama = require('./models-ollama');
 const {compare,observed,pool} = require('./models-routing');
@@ -22,7 +23,7 @@ const valid = route => route && typeof route.name === 'string' &&
 const pin = (item, effort, limit, source) =>
   ({name:item.name,digest:item.digest,effort:effort ?? null,efforts:item.efforts,context:item.context,limit,source});
 
-function createRoutes(context, {project, refresh, ensure}) {
+function createRoutes(context, {project, refresh, ensure, reason}) {
   const defaults = createDefaults(context.globalState,ui,ensure);
   const reports=createDiagnostics();
   const providers = createProviders(context,{project,refresh,ensure,observe:reports.update});
@@ -239,7 +240,7 @@ function createRoutes(context, {project, refresh, ensure}) {
 
   async function preview(id) {
     const original = state(id);
-    const choices = () => compare(original).map(item=>!allowed(id,item.route.provider)?
+    const choices = () => compare(original,Date.now(),reason).map(item=>!allowed(id,item.route.provider)?
       {...item,eligible:false,detail:'Blocked by project permissions'}:waits.until(id,item.route) ?
       {...item,eligible:false,detail:'Paused until reset · '+item.detail} : item);
     const rows = choices().map(item=>({
@@ -293,8 +294,12 @@ function createRoutes(context, {project, refresh, ensure}) {
     });
   }
 
+  function limit(id,limited,editRoute) {
+    return reviewLimit({ui,id,limited,state,ensure,allowed,verify,save,waits,compare:()=>preview(id),reason,editRoute});
+  }
+
   function planner(id) {
-    return plan({ui,ensure,id,state,waiting:waits.until,save,verify,describe,display,accountTag,context,progress,allowed});
+    return plan({ui,ensure,id,state,reason,waiting:waits.until,save,verify,describe,display,accountTag,context,progress,allowed});
   }
 
   // A webview may outlive its project or receive a newer pin while a click is in flight.
@@ -316,7 +321,12 @@ function createRoutes(context, {project, refresh, ensure}) {
       throw Error('The model selection changed. Review the current settings and try again.');
     displayed=undefined;
     if (field==='permissions') return permissions(id);
-    if (field==='account') return switchAccount({ui,id,state,ensure,allowed,verify,save,connect:()=>edit(id)});
+    if (field==='account') return switchAccount({ui,id,state,ensure,allowed,verify,connect:()=>edit(id),
+      save:(id,changes)=>{
+        const blocked=reason(changes.route);
+        if (blocked) throw Error(blocked);
+        return save(id,changes);
+      }});
     return edit(id,field);
   }
 
@@ -532,7 +542,7 @@ function createRoutes(context, {project, refresh, ensure}) {
       await pick();
     }
   }
-  return {pick,selector,editPin,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,
+  return {pick,selector,editPin,limit,connections,current,detail,verify,providers,preview,record,planner,waits,diagnostics,
     connectionStatus,allowed,requireAllowed,restrictions,adjustOnce};
 }
 
