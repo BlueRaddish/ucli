@@ -3,6 +3,7 @@ package dev.blueraddish.ucli.companion;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
 import android.content.pm.PackageManager;
@@ -12,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.media.*;
 import android.net.Uri;
 import android.os.*;
+import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -24,7 +26,10 @@ public final class RecorderActivity extends Activity {
     private final ArrayList<AudioDeviceInfo> devices=new ArrayList<>();
     private AudioManager audio;
     private TextView phase,duration,caption,readiness;
-    private Button start,play,export,discard;
+    private Button start,play,export,discard,settings;
+    private String accessHint;
+    private boolean headset;
+    private AlertDialog confirmation;
     private Spinner input;
     private CheckBox locked;
     private LinearLayout body;
@@ -72,6 +77,9 @@ public final class RecorderActivity extends Activity {
         locked=new CheckBox(this);locked.setText("Continue this take on the lock screen");
         locked.setTextColor(INK);locked.setMinHeight(dp(48));body.addView(locked,row(12));
         start=button("Start recording",v->startOrStop());
+        settings=button("Open Android settings",v->openSettings());
+        settings.setVisibility(View.GONE);
+        locked.setOnCheckedChangeListener((button,checked)->refreshAccess(false));
         play=button("Play take",v->play());
         export=button("Export WAV",v->export());
         discard=button("Discard take",v->discard());
@@ -93,34 +101,46 @@ public final class RecorderActivity extends Activity {
         }
     }
     private final AudioDeviceCallback changes=new AudioDeviceCallback(){
-        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added){refreshInputs();}
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added){refreshInputs(false);}
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed){
             RecorderService.Session s=RecorderService.active;
-            for(AudioDeviceInfo d:removed) if(s!=null && s.device==d.getId())RecorderService.stopTake("Selected input disconnected");
-            refreshInputs();
+            AudioDeviceInfo old=selected();
+            boolean lost=false;
+            for(AudioDeviceInfo d:removed){
+                if(s!=null && s.device==d.getId())RecorderService.stopTake("Selected input disconnected");
+                if(old!=null && old.getId()==d.getId())lost=true;
+            }
+            refreshInputs(lost);
         }
     };
     private AudioDeviceInfo selected(){
         int i=input.getSelectedItemPosition();
         return i<0||i>=devices.size()?null:devices.get(i);
     }
-    private void refreshInputs(){
+    private void refreshInputs(boolean lost){
         AudioDeviceInfo old=selected();
+        boolean pendingChoice=old==null&&!devices.isEmpty();
         devices.clear();
         List<String> names=new ArrayList<>();
-        boolean headset=false;
-        int choice=0;
+        headset=false;
+        int choice=-1;
         for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
             String label=name(d.getType());if(label==null)continue;
-            if(old!=null&&old.getId()==d.getId())choice=devices.size();
+            if(old!=null&&old.getId()==d.getId()&&old.getType()==d.getType())choice=devices.size();
             if(bluetooth(d.getType()))headset=true;
             names.add(label+"  ·  "+d.getId());devices.add(d);
         }
-        if(devices.isEmpty())names.add("No supported microphone reported");
+        // Keep a real empty choice across device callbacks, including a quick
+        // reconnect that reports the same Android port ID as the lost input.
+        if(lost||pendingChoice||devices.isEmpty()||(old!=null&&choice<0)){
+            names.add(0,devices.isEmpty()?"No supported microphone reported":"Choose an input");
+            devices.add(0,null);
+            choice=0;
+            if(confirmation!=null)confirmation.cancel();
+            locked.setChecked(false);
+        }
         input.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
-        input.setSelection(choice);
-        readiness.setText(headset?"Bluetooth input listed. Android must confirm the selected route during recording.":
-            "No Bluetooth input reported. Connect a headset in Android settings to use it here.");
+        input.setSelection(Math.max(0,choice));
         render();
     }
     private final Runnable tick=new Runnable(){@Override public void run(){render();main.postDelayed(this,250);}};
@@ -143,10 +163,14 @@ public final class RecorderActivity extends Activity {
         int secs=(active?s.samples:ready?take.count():0)/Take.RATE;
         updateLabel(duration,String.format(Locale.ROOT,"%02d:%02d",secs/60,secs%60));
         updateLabel(caption,active?s.name+"  •  "+(s.locked?"Lock screen enabled":"Foreground only"):
-            saving?"Saving local copy…":RecorderService.status);
+            saving?"Saving local copy…":!ready&&accessHint!=null?accessHint:RecorderService.status);
+        settings.setVisibility(!active&&!ready&&accessHint!=null?View.VISIBLE:View.GONE);
+        updateLabel(readiness,(selected()==null?"Choose a microphone before recording. ":"")+
+            (headset?"Bluetooth input listed. Android must confirm the selected route during recording.":
+            "No Bluetooth input reported. Connect a headset in Android settings to use it here."));
         start.setVisibility(ready?View.GONE:View.VISIBLE);
         updateLabel(start,active?"Stop recording":"Start recording");
-        start.setEnabled(active||!devices.isEmpty());
+        start.setEnabled(active||selected()!=null);
         start.setAlpha(start.isEnabled()?1f:.6f);
         updateLabel(play,player!=null?"Stop playback":"Play take");
         for(Button b:new Button[]{play,discard,export}){
@@ -155,8 +179,34 @@ public final class RecorderActivity extends Activity {
         }
         input.setEnabled(!active&&!ready);locked.setEnabled(!active&&!ready);
     }
+    private void openSettings(){
+        if(RecorderService.active!=null||RecorderService.review!=null)return;
+        Intent intent=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package",getPackageName(),null));
+        try {startActivity(intent);}
+        catch(ActivityNotFoundException|SecurityException error){
+            Toast.makeText(this,"Android app settings unavailable",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void refreshAccess(boolean requested){
+        String prior=accessHint;
+        ArrayList<String> issues=new ArrayList<>();
+        if(!RecorderService.permitted(this))issues.add("Microphone access is off.");
+        if((Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                ||!getSystemService(NotificationManager.class).areNotificationsEnabled())
+            issues.add("Notifications are off.");
+        else if(!RecorderService.notifications(this,false))
+            issues.add("Enable the Active microphone notification channel.");
+        else if(locked.isChecked()&&!RecorderService.notifications(this,true))
+            issues.add("Show the recording notification on the lock screen or turn off lock screen recording.");
+        accessHint=issues.isEmpty()?null:String.join(" ",issues);
+        if(accessHint==null&&(requested||prior!=null)&&RecorderService.active==null&&RecorderService.review==null)
+            RecorderService.status="Ready. Tap Start recording to confirm.";
+        render();
+    }
     private void startOrStop(){
         if(RecorderService.active!=null){RecorderService.stopTake("Stopped");render();return;}
+        refreshInputs(false);
         AudioDeviceInfo d=selected();if(d==null||RecorderService.review!=null)return;
         boolean onLock=locked.isChecked();
         ArrayList<String> permissions=new ArrayList<>();
@@ -167,26 +217,25 @@ public final class RecorderActivity extends Activity {
             requestPermissions(permissions.toArray(new String[0]),ACCESS);
             return;
         }
-        if(!RecorderService.notifications(this,onLock)){
-            RecorderService.status="Enable visible recorder notifications and the microphone channel in Android settings.";render();return;
-        }
+        refreshAccess(false);
+        if(accessHint!=null)return;
         String source=name(d.getType())+" "+d.getId();
-        new AlertDialog.Builder(this).setTitle("Start recording?")
+        confirmation=new AlertDialog.Builder(this).setTitle("Start recording?")
             .setMessage(source+"\n\n"+(onLock?"Recording may continue while locked. Use Stop in the recording notification.":"Recording stops when you lock the screen or leave the app.")+
                 "\n\nOnly record with permission. The five-minute limit applies to this take.")
             .setNegativeButton("Cancel",null).setPositiveButton("Record", (dialog,which)->{
-                if(selected()==null||selected().getId()!=d.getId()){RecorderService.status="Input changed. Choose again.";return;}
-                locked.setChecked(false);
+                refreshInputs(false);
+                if(selected()==null||selected().getId()!=d.getId()||selected().getType()!=d.getType()){
+                    RecorderService.status="Input changed. Choose again.";return;
+                }
+                refreshAccess(false);
+                if(accessHint!=null)return;
                 RecorderService.begin(this,d.getId(),source,onLock);render();
-            }).show();
+            }).setOnDismissListener(dialog->{confirmation=null;locked.setChecked(false);}).show();
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
-        if(code==ACCESS){
-            RecorderService.status=RecorderService.permitted(this)&&RecorderService.notifications(this,locked.isChecked())?
-                "Ready. Tap Start recording to confirm.":"Allow microphone and notifications in Android settings.";
-            render();
-        }
+        if(code==ACCESS)refreshAccess(true);
     }
     private void stopPlayback(){
         MediaPlayer old=player;player=null;
@@ -256,9 +305,14 @@ public final class RecorderActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();RecorderService.visible=true;
-        audio.registerAudioDeviceCallback(changes,main);refreshInputs();tick.run();
+        audio.registerAudioDeviceCallback(changes,main);refreshInputs(false);tick.run();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        refreshAccess(false);
     }
     @Override protected void onPause(){
+        if(confirmation!=null)confirmation.cancel();
         stopPlayback();
         RecorderService.Session s=RecorderService.active;
         if(s!=null&&!s.locked)RecorderService.stopTake("Recorder paused");
