@@ -8,7 +8,7 @@ import wave
 from pathlib import Path
 
 
-def exercise(device, package, component, verify, shell, wait_screen, proof):
+def exercise(device, package, component, verify, shell, wait_screen, proof, exported):
     if not __debug__ or package != 'dev.blueraddish.ucli.companion.recorder.dev':
         raise RuntimeError('Expected the disposable recorder package and enabled assertions')
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -134,6 +134,7 @@ def exercise(device, package, component, verify, shell, wait_screen, proof):
             require('node:assert/strict').deepEqual(normalized,raw);
         """, str(importer)], input=data,check=True,creationflags=flags)
         result.update(picker_bytes=size,windows_import=True)
+        exported.update(name=file,size=size,digest=hashlib.sha256(data).hexdigest())
         discard(review())
         assert hashlib.sha256(binary('cat','/sdcard/Download/'+file)).digest()==hashlib.sha256(data).digest()
 

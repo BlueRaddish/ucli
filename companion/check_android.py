@@ -59,7 +59,7 @@ def notification_stamp(record):
     assert timestamp and int(timestamp[1])>0, 'Missing Android notification timestamp'
     return int(timestamp[1])
 
-def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav, alerts, package):
+def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav, alerts, package, exported=None):
     """Exercise the APK and the production worker without using any existing profile."""
     storage = proof / 'worker'
     storage.mkdir()
@@ -112,12 +112,20 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav, aler
         import wave
         if not verify():
             raise RuntimeError('Device identity changed')
-        source = proof / 'UCLI-Sample.wav'
-        with wave.open(str(source), 'wb') as audio:
-            audio.setparams((1, 2, 16000, 0, 'NONE', ''))
-            audio.writeframes(b'\x10\x00\xf0\xff' * 2000)
-        target = '/sdcard/Download/' + source.name
-        run(*device, 'push', source, target)
+        if exported:
+            # Use the exact copy saved by Recorder's Android document picker.
+            source=Path(exported['name'])
+            assert re.fullmatch(r'UCLI-\d{13}\.wav',source.name)
+            size,digest=exported['size'],exported['digest']
+            target='/sdcard/Download/'+source.name
+        else:
+            source = proof / 'UCLI-Sample.wav'
+            with wave.open(str(source), 'wb') as audio:
+                audio.setparams((1, 2, 16000, 0, 'NONE', ''))
+                audio.writeframes(b'\x10\x00\xf0\xff' * 2000)
+            size,digest=source.stat().st_size,hashlib.sha256(source.read_bytes()).hexdigest()
+            target = '/sdcard/Download/' + source.name
+            run(*device, 'push', source, target)
         shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + target)
         offer = admin('offerTake', deviceId=device_id)
         click('Sync now')
@@ -146,16 +154,35 @@ def check_pair(proof, device, run, shell, wait_screen, verify, screen, wav, aler
         else:
             print('Picker controls', [n.get('content-desc') or n.get('text') for n in nodes][:20])
             raise RuntimeError('Fixture unavailable in disposable document picker')
-        nodes = wait_screen('0.25 seconds')
-        assert any(str(source.stat().st_size)+' bytes' in n['text'] for n in nodes)
+        duration=run('node','-p','('+str(size-44)+'/32000).toFixed(2)')
+        if not exported:
+            assert duration=='0.25'
+        nodes = wait_screen(duration+' seconds')
+        assert any(str(size)+' bytes' in n['text'] and '16 kHz mono' in n['text'] for n in nodes)
         assert admin('status')['take']['state'] == 'open'
         click('Send once')
         wait_screen('Recording received')
         receipt = admin('status')['take']
         assert receipt['id'] == offer['id'] and receipt['deviceId'] == device_id and receipt['state'] == 'ready'
-        assert receipt['bytes'] == source.stat().st_size
-        assert receipt['digest'] == hashlib.sha256(source.read_bytes()).hexdigest()
-        admin('cancelTake', id=offer['id'])
+        assert receipt['bytes'] == size and receipt['digest'] == digest
+        if exported:
+            transfer=admin('collectTake',id=offer['id'],deviceId=device_id,digest=digest)
+            # Pass the transient pipe receipt via stdin. No recording or pipe details in the log.
+            verified=run('node','-e',"""
+                const {receiveTake}=require('./ide/extension/devices-worker');
+                const {normalizeWav}=require('./ide/extension/voice-core');
+                const {transfer,take}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+                receiveTake(transfer,take).then(wav=>{
+                    const verified=normalizeWav(wav);
+                    require('node:assert/strict').deepEqual(verified,wav);
+                    console.log('verified '+verified.length);
+                }).catch(()=>{process.exitCode=1;});
+            """,cwd=out.parents[1],input=json.dumps(dict(transfer=transfer,take=receipt)).encode())
+            assert verified=='verified '+str(size)
+            assert not admin('status').get('take')
+            print('PASS Recorder export reached the Windows Voice importer through the approved device session',flush=True)
+        else:
+            admin('cancelTake', id=offer['id'])
         print('PASS Android document picker, WAV review and exact synthetic receipt', flush=True)
 
     def notification(present):
@@ -349,6 +376,7 @@ def main():
     variant=parser.add_mutually_exclusive_group()
     variant.add_argument('--paired', action='store_true')
     variant.add_argument('--recorder', action='store_true', help='Check two idle launches of the offline recorder')
+    parser.add_argument('--send-take',action='store_true',help='With --recorder --virtual-take, pair the separate Devices APK and share the exported file once')
     parser.add_argument('--virtual-take',action='store_true',help='With --recorder, test permission denial and virtual audio only on the new audio-disabled AVD')
     parser.add_argument('--alerts', action='store_true', help='With --paired, verify count-only Android notifications and offline recovery')
     parser.add_argument('--upgrade-from', type=Path, help='With --paired or --recorder, replace the original signed v1 dev APK in place')
@@ -356,6 +384,8 @@ def main():
     args=parser.parse_args()
     if (args.wav or args.alerts) and not args.paired:
         parser.error('--wav and --alerts require --paired')
+    if args.send_take and not args.virtual_take:
+        parser.error('--send-take requires --virtual-take')
     if args.virtual_take and not args.recorder:
         parser.error('--virtual-take requires --recorder')
     if args.upgrade_from and not (args.paired or args.recorder):
@@ -411,6 +441,10 @@ def main():
                 raise RuntimeError('APK signing certificate changed')
             upgrade = {'from_version':1, 'to_version':2, 'signer_sha256':signer,
                        'from_sha256':hashlib.sha256(original.read_bytes()).hexdigest()}
+    if args.send_take:
+        receiver=out/'ucli-companion-paired-dev.apk'
+        paired_id='dev.blueraddish.ucli.companion.paired.dev'
+        assert checked_apk(receiver,paired_id,2,run)==signer, 'Expected paired APK from same development key'
     with tempfile.TemporaryDirectory(dir=out) as home:
         env=os.environ.copy()
         env.update(ANDROID_AVD_HOME=home,ANDROID_USER_HOME=home,ANDROID_EMULATOR_HOME=home,
@@ -469,12 +503,21 @@ def main():
                         assert 'hw.audioInput=no' in config.read_text() and 'hw.audioOutput=no' in config.read_text()
                         assert 'android.permission.POST_NOTIFICATIONS: granted=true' not in shell('dumpsys','package',package)
                         from check_virtual_take import exercise
-                        take_checks=exercise(device,package,component,verify,shell,wait_screen,proof)
+                        exported={}
+                        take_checks=exercise(device,package,component,verify,shell,wait_screen,proof,exported)
                     if paired and attempt==0:
                         alert_checks=check_pair(Path(home),device,run,shell,wait_screen,verify,screen,args.wav,args.alerts,package)
                     shell('am','force-stop',package)
+                if args.send_take:
+                    assert verify() and take_checks and exported
+                    assert 'Success' in run(*device,'install',receiver,timeout=100)
+                    assert 'Status: ok' in shell('am','start','-W','-n',paired_id+'/dev.blueraddish.ucli.companion.DevicesActivity')
+                    check_pair(Path(home),device,run,shell,wait_screen,verify,screen,True,False,paired_id,exported)
+                    take_checks['paired_apk_sha256']=hashlib.sha256(receiver.read_bytes()).hexdigest()
+                    take_checks['sent_and_revoked']=True
+                    shell('am','force-stop',paired_id)
                 (proof/'receipt.json').write_text(json.dumps({'sdk':shell('getprop','ro.build.version.sdk'),
-                    'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,'wav_transfer':args.wav,
+                    'package':package,'paired_sync_and_revoke':paired or args.send_take,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,'wav_transfer':args.wav or args.send_take,
                     'virtual_take':take_checks,'upgrade':upgrade,'android_alerts':alert_checks,'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest()},indent=2))
                 print('PASS device install and two cold launches',proof,flush=True)
             finally:
