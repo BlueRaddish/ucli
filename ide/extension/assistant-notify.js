@@ -50,7 +50,7 @@ public static class UcliNotice {
   }
 
   [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-  struct Notice {
+  internal struct Notice {
     public uint size;
     public IntPtr window;
     public uint id,flags,callback;
@@ -66,22 +66,29 @@ public static class UcliNotice {
   }
   [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
   static extern bool Shell_NotifyIconW(uint message,ref Notice data);
+  internal delegate bool Shell(uint message,ref Notice data);
+  internal static bool Submit(int count,IntPtr window,IntPtr icon,Shell send,Action pump){
+    if(count<1||count>9999||window==IntPtr.Zero||icon==IntPtr.Zero)return false;
+    var data=new Notice{size=(uint)Marshal.SizeOf(typeof(Notice)),window=window,
+      id=1,flags=6,icon=icon,tip="UCLI Assistant"};
+    if(!send(0,ref data))return false;
+    try{
+      data.flags=0x10|0x40; // NIF_INFO | NIF_REALTIME
+      data.infoFlags=1|0x10|0x80; // NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME
+      data.title="UCLI Assistant";
+      data.body=count+(count==1?" item needs":" items need")+" attention. Open Assistant to review.";
+      if(!send(1,ref data))return false;
+      pump();
+      return true;
+    }finally{send(2,ref data);}
+  }
   public static bool Desktop(int count){
     var host=new NativeWindow();
     host.CreateHandle(new CreateParams());
     try{
-      var data=new Notice{size=(uint)Marshal.SizeOf(typeof(Notice)),window=host.Handle,
-        id=1,flags=6,icon=SystemIcons.Application.Handle,tip="UCLI Assistant"};
-      if(!Shell_NotifyIconW(0,ref data))return false;
-      try{
-        data.flags=0x10|0x40; // NIF_INFO | NIF_REALTIME
-        data.infoFlags=1|0x10|0x80; // NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME
-        data.title="UCLI Assistant";
-        data.body=count+(count==1?" item needs":" items need")+" attention. Open Assistant to review.";
-        bool accepted=Shell_NotifyIconW(1,ref data);
-        if(accepted)for(int i=0;i<100;i++){Application.DoEvents();Thread.Sleep(50);}
-        return accepted;
-      }finally{Shell_NotifyIconW(2,ref data);}
+      return Submit(count,host.Handle,SystemIcons.Application.Handle,Shell_NotifyIconW,delegate(){
+        for(int i=0;i<100;i++){Application.DoEvents();Thread.Sleep(50);}
+      });
     }finally{host.DestroyHandle();}
   }
 }
@@ -131,7 +138,7 @@ function windowsDelivery(start=launch){
     child.once('error',fail);child.stdin.once('error',fail);
     child.once('close',code=>{
       if(active!==task)return;
-      if(code!==0)return fail();
+      if(code!==0||!task.started||task.audio||task.desktop)return fail();
       clearTimeout(task.timer);active=undefined;
       status=reports.join(' · ')||'No eligible items when Windows became ready.';
       if(waiting.length)send(waiting.shift());
@@ -148,9 +155,16 @@ function windowsDelivery(start=launch){
           const count=eligible.reduce((n,batch)=>n+batch.count,0);
           const cue=eligible.some(batch=>batch.cue);
           if(!Number.isSafeInteger(count)||count<0||count>9999)return fail();
+          task.audio=cue;
+          task.desktop=count>0;
           child.stdin.end(count+' '+(cue?'1':'0')+'\n');
         }catch{fail();}
-      }else if(Object.hasOwn(outcomes,line))reports.push(outcomes[line]);
+      }else if(Object.hasOwn(outcomes,line)){
+        const channel=line==='SUBMITTED'||line==='DESKTOP_ERROR'?'desktop':'audio';
+        if(!task[channel])return fail();
+        task[channel]=false;
+        reports.push(outcomes[line]);
+      }
     });
   }
   return {send,status:()=>status,dispose(){closed=true;waiting.length=0;stop();}};

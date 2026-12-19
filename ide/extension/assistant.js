@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const {windowsDelivery}=require('./assistant-notify');
 const {current:nativeCurrent}=require('./workNative');
 const {questionCurrent}=require('./voice-review');
-const {windowsRequest,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+const {deliveryRequest,deferDelivery,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,recipe,sourceLabels} = require('./assistant-store');
 const {canDeliver,deliveryLabel,deliver}=require('./assistant-delivery');
 const {offlineDigest,validTopic}=require('./assistant-digest');
@@ -94,22 +94,30 @@ function createAssistant(context,{project,projects,activity,openAlert,openChat,a
     if(quietAt(data.quiet,now))parts.push('Quiet hours');
     return {label:count?'Needs attention ('+count+')':'Assistant',due,detail:parts.join(' · ')||'Nothing due'};
   }
+  function recheck(batch){
+    return deliveryRequest(batch,store.read(),projects.list(),activity.list(),Date.now(),delayed=>{
+      void store.update(s=>deferDelivery(s,delayed)).catch(()=>{
+        if(!stopped)void ui.showWarningMessage('Could not save the quiet-hours summary. Review pending items in Assistant.');
+      });
+    });
+  }
   async function tick(){
     if(ticking||stopped)return;
     ticking=true;
     try{
-      const notify=await store.tick(projects.list,activity.list,Date.now());
+      const notify=await store.tick(projects.list,activity.list,Date.now(),true);
       lastError=undefined;
       const quietNow=quietAt(store.read().quiet,Date.now());
       if(lastQuiet!==undefined&&lastQuiet!==quietNow)refresh();
       lastQuiet=quietNow;
       if(notify?.windows&&!stopped&&allowWindows()){
-        windows.send(()=>stopped||!allowWindows()?{count:0,cue:false}:
-          windowsRequest(notify.windows,store.read(),projects.list(),activity.list(),Date.now()));
+        windows.send(()=>stopped||!allowWindows()?{count:0,cue:false}:recheck(notify.windows));
       }
-      if(notify?.count&&!stopped){
-        const title=(notify.catchup?'Quiet hours ended. ':'')+notify.count+' item'+
-          (notify.count===1?' needs':'s need')+' attention in UCLI.';
+      if(notify?.editor&&!stopped){
+        const {count}=recheck({editor:notify.editor});
+        if(!count)return;
+        const title=(notify.catchup&&!quietNow?'Quiet hours ended. ':'')+count+' item'+
+          (count===1?' needs':'s need')+' attention in UCLI.';
         void ui.showInformationMessage(title,'Review').then(value=>{
           if(value&&!stopped)void home().catch(err=>ui.showWarningMessage(err.message));
         });

@@ -131,12 +131,13 @@ function createStore(storage, changed, claim) {
     pending = op.catch(()=>{});
     return op;
   }
-  return {read:()=>data,update,tick:(projects,events,now)=>update(s=>advance(s,projects(),events(),now),true)};
+  return {read:()=>data,update,tick:(projects,events,now,includeEditor=false)=>
+    update(s=>advance(s,projects(),events(),now,includeEditor),true)};
 }
 
 // A digest and its next due time share one local commit. Delivery is a
 // non-authoritative toast. Closing it never removes a reminder or result.
-function advance(state,projects,events,now) {
+function advance(state,projects,events,now,includeEditor=false) {
   const open = new Map(projects.map(p=>[p.id,p]));
   const unread = events.filter(e=>open.has(e.projectId)&&e.unread);
   state.snoozes = state.snoozes.filter(s=>s.until>now && unread.some(e=>sameEvent(e,s.ref)));
@@ -190,7 +191,8 @@ function advance(state,projects,events,now) {
   }
   const windows=native.desktop.length+native.cue.length;
   if(!editor.ready.length&&!windows)return;
-  return {count:editor.ready.length,catchup:editor.catchup,...(windows?{windows:native}:{})};
+  return {count:editor.ready.length,catchup:editor.catchup,...(windows?{windows:native}:{}),
+    ...(includeEditor&&editor.ready.length?{editor:editor.ready}:{})};
 }
 function attention(state,projects,events,now){
   const messages=[];
@@ -217,18 +219,44 @@ function attention(state,projects,events,now){
   return messages;
 }
 
-function windowsRequest(batch,state,projects,events,now){
-  const active=new Set(attention(state,projects,events,now).map(m=>m.id));
+// The storage write or Windows startup can span a quiet-hours boundary.
+// Recheck before dispatch. Only a still-live item blocked solely by quiet
+// hours returns to the held list. Never retry after a helper submission.
+function deliveryRequest(batch,state,projects,events,now,defer){
+  const active=new Map(attention(state,projects,events,now).map(m=>[m.id,m.kind]));
   const quiet=quietAt(state.quiet,now);
-  const allowed=(kind,channel)=>state[channel+'Types']?.includes(kind)&&
-    (!quiet||state.interrupt?.includes(kind));
-  return {count:batch.desktop.filter(m=>active.has(m.id)&&allowed(m.kind,'desktop')).length,
-    cue:batch.cue.some(m=>active.has(m.id)&&allowed(m.kind,'cue'))};
+  const delayed={};
+  function count(channel){
+    const types=channel==='editor'?state.notify:state[channel+'Types'];
+    let total=0;
+    for(const m of batch[channel]){
+      if(active.get(m.id)!==m.kind||!types?.includes(m.kind))continue;
+      if(quiet&&!state.interrupt?.includes(m.kind))(delayed[channel]??=[]).push(m);
+      else total++;
+    }
+    return total;
+  }
+  const result=batch.editor?{count:count('editor')}:{count:count('desktop'),cue:count('cue')>0};
+  if(Object.keys(delayed).length)defer?.(delayed);
+  return result;
+}
+function deferDelivery(state,delayed){
+  for(const [channel,items] of Object.entries(delayed)){
+    const editor=channel==='editor';
+    const types=editor?state.notify:state[channel+'Types'];
+    const seen=new Set(state[editor?'delivered':channel+'Seen']);
+    const key=editor?'held':channel+'Held';
+    const held=new Set(state[key]);
+    for(const item of items){
+      if(seen.has(item.id)&&types?.includes(item.kind))held.add(item.id);
+    }
+    state[key]=[...held];
+  }
 }
 function watchItems(storage,projectId) {
   const items=storage.get(KEY,{items:[]}).items;
   return items.filter(item=>item.kind==='task' && !item.done && item.projectId===projectId &&
     Number.isSafeInteger(effectiveDue(item))).slice(0,400);
 }
-module.exports = {windowsRequest,sourceLabels,recipe,watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
+module.exports = {windowsRequest:deliveryRequest,deliveryRequest,deferDelivery,sourceLabels,recipe,watchItems,MINUTE,localTime,parseTime,quietAt,nextRun,effectiveDue,isDue,binding,sameEvent,
   briefing,makeRun,createStore,advance};

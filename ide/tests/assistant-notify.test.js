@@ -5,7 +5,7 @@ const {spawnSync}=require('node:child_process');
 const {EventEmitter}=require('node:events');
 const {PassThrough}=require('node:stream');
 const path=require('node:path');
-const {createStore,advance,binding,sameEvent,parseTime,windowsRequest}=require('../extension/assistant-store');
+const {createStore,advance,binding,sameEvent,parseTime,windowsRequest,deliveryRequest,deferDelivery}=require('../extension/assistant-store');
 const {compile,windowsDelivery}=require('../extension/assistant-notify');
 const {normalizeWav}=require('../extension/voice-core');
 
@@ -87,6 +87,93 @@ function simulatedWindows(){
   });
   return {windows,helpers};
 }
+test('editor commit and Windows startup crossing quiet time restore only still-eligible alerts once after restart',async t=>{
+  const {windows,helpers}=simulatedWindows();t.after(()=>windows.dispose());
+  const types=['waiting','failed'];
+  let disk={...state(),notify:types,desktopTypes:types,cueTypes:types,interrupt:['failed'],
+    quiet:{start:'22:00',end:'08:00'}};
+  const storage={get:()=>structuredClone(disk),update:async(_,s)=>{disk=structuredClone(s);}};
+  const reopen=()=>createStore(storage,()=>{});
+  const events=[];
+  const tick=(store,time)=>store.tick(()=>projects,()=>events,time,true);
+  const store=reopen(),pending=[];
+  await tick(store,local('21:55'));
+  events.push(event,other,...['read','snoozed','later-read'].map(id=>({...event,id,native:undefined})));
+  const batch=await tick(store,local('21:59'));
+  assert.equal(batch.count,5);
+  const ready=group=>deliveryRequest(group,store.read(),projects,events,local('22:00'),delayed=>{
+    pending.push(store.update(s=>deferDelivery(s,delayed)));
+  });
+  windows.send(()=>ready(batch.windows));
+  events[2].unread=false;
+  await store.update(s=>{s.snoozes=[{ref:binding(events[3]),until:parseTime('2026-12-19 09:00')}];});
+  assert.deepEqual(ready({editor:batch.editor}),{count:1});
+  const helper=helpers[0];
+  helper.line('READY');
+  assert.equal(helper.stdin.read().toString(),'1 1\n','only the failure may interrupt');
+  helper.line('BUSY');helper.line('SUBMITTED');helper.close();
+  await Promise.all(pending);
+  for(const field of ['held','cueHeld','desktopHeld']){
+    assert.equal(disk[field].length,2);
+    assert.deepEqual(disk[field],disk.held);
+    assert.doesNotMatch(JSON.stringify(disk[field]),/Private|Claude|snoozed/);
+  }
+  assert.equal(await tick(store,local('22:05')),undefined);
+  events[4].unread=false;
+  const morning=parseTime('2026-12-19 08:00');
+  const result=await tick(reopen(),morning);
+  assert.equal(result.count,1);assert.equal(result.catchup,true);
+  assert.deepEqual(windowsRequest(result.windows,disk,projects,events,morning),{count:1,cue:true});
+  assert.equal(await tick(reopen(),morning+60000),undefined);
+});
+
+test('deferred updates respect a changed rule, consumed alert and invalidated native channel',()=>{
+  const one={id:'one',kind:'failed'},two={id:'two',kind:'waiting'};
+  const data={...state(),notify:['failed'],delivered:['one','two'],cueTypes:['failed'],desktopTypes:['waiting'],
+    desktopSeen:[],held:['one']};
+  deferDelivery(data,{editor:[one,two],desktop:[two],cue:[one]});
+  assert.deepEqual(data.held,['one']);
+  assert.deepEqual(data.desktopHeld,[]);
+  assert.deepEqual(data.cueHeld,[]);
+});
+
+test('Assistant activation rechecks quiet time after storage commits and delivers one grouped summary',
+  {skip:process.platform!=='win32'},async t=>{
+    const Module=require('node:module'),load=Module._load;
+    const messages=[],requests=[],registration=()=>({dispose(){}});
+    const editor={workspace:{isTrusted:true,onDidCloseTextDocument:registration,registerTextDocumentContentProvider:registration},
+      window:{showInformationMessage:async text=>{messages.push(text);},showWarningMessage:async text=>{messages.push(text);}}};
+    const stub=t.mock.method(Module,'_load',function(name,...args){return name==='vscode'?editor:load.call(this,name,...args);});
+    const {createAssistant}=require('../extension/assistant');
+    require('../extension/assistant-watch');
+    stub.mock.restore();
+    let now=local('21:59');
+    t.mock.method(Date,'now',()=>now);
+    const types=['waiting','failed'];
+    let disk={...state(),notify:types,desktopTypes:types,cueTypes:types,desktopSeen:[],cueSeen:[],
+      quiet:{start:'22:00',end:'08:00'}};
+    async function open(){
+      const context={subscriptions:[],workspaceState:{
+        get:()=>structuredClone(disk),update:async(_,s)=>{
+          disk=structuredClone(s);
+          if(now===local('21:59'))now=local('22:00');
+        }
+      }};
+      try{
+        createAssistant(context,{projects:{list:()=>projects},activity:{list:()=>[event,other]},
+          windows:{send:check=>requests.push(check()),dispose(){}}});
+        await new Promise(resolve=>setImmediate(resolve));
+      }finally{for(const sub of context.subscriptions)sub.dispose();}
+    }
+    await open();
+    assert.deepEqual(messages,[]);
+    assert.deepEqual(requests,[{count:0,cue:false}]);
+    assert.equal(disk.held.length,2);
+    now=parseTime('2026-12-19 08:00');
+    await open();await open();
+    assert.deepEqual(messages,['Quiet hours ended. 2 items need attention in UCLI.']);
+    assert.deepEqual(requests,[{count:0,cue:false},{count:2,cue:true}]);
+  });
 test('native helper receives only a count and gate bit after startup, batches work and drops late responses',t=>{
   const {windows,helpers}=simulatedWindows();t.after(()=>windows.dispose());
   let enabled=true;
@@ -105,6 +192,84 @@ test('native helper receives only a count and gate bit after startup, batches wo
   windows.send(()=>{assert.fail('Disposed delivery was evaluated');});windows.dispose();
   helpers[2].line('READY');assert(helpers[2].killed);assert.equal(helpers[2].stdin.read(),null);
 });
+
+test('an incomplete helper response cannot be reported as silent success',t=>{
+  const {windows,helpers}=simulatedWindows();t.after(()=>windows.dispose());
+  windows.send(()=>({count:1,cue:true}));
+  helpers[0].line('READY');
+  helpers[0].line('PLAYED');
+  helpers[0].close();
+  assert.match(windows.status(),/unavailable/);
+  windows.send(()=>({count:0,cue:false}));
+  helpers[1].line('READY');helpers[1].close();
+  assert.match(windows.status(),/No eligible/);
+  windows.send(()=>({count:1,cue:false}));
+  helpers[2].line('READY');helpers[2].line('PLAYED');
+  assert(helpers[2].killed);
+  assert.match(windows.status(),/unavailable/);
+});
+
+function memoryCheck(source,command){
+  const program=compile.replace("\n'@ -ReferencedAssemblies",'\n'+source+"\n'@ -ReferencedAssemblies")+command;
+  const binary=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const result=spawnSync(binary,['-NoProfile','-NonInteractive','-Command',program],
+    {windowsHide:true,maxBuffer:262144,timeout:20000});
+  if(result.error)throw result.error;
+  assert.equal(result.status,0,result.stderr.toString().slice(0,600));
+  return result.stdout;
+}
+
+// Marshal the actual NOTIFYICONDATAW into private memory. Only the fake
+// delegate gets the two sentinel handles. No window, shell call or playback.
+test('Windows banner payload has the native layout and silent count-only flags, with cleanup on failure',
+  {skip:process.platform!=='win32'},()=>{
+    const fixture=String.raw`
+public static class BannerFixture {
+  static void Require(bool ok){if(!ok)throw new Exception("Banner contract failed.");}
+  static void Run(int count,int reject,bool pumpError,string expected){
+    string calls="";
+    IntPtr host=new IntPtr(123),icon=new IntPtr(456);
+    UcliNotice.Shell fake=delegate(uint action,ref UcliNotice.Notice data){
+      calls+=action.ToString();
+      bool wide=IntPtr.Size==8;
+      int size=wide?976:956;
+      Require(data.size==size && data.id==1 && data.window==host && data.icon==icon);
+      IntPtr copy=Marshal.AllocHGlobal(size);
+      try{
+        Marshal.StructureToPtr(data,copy,false);
+        Require(Marshal.ReadInt32(copy)==size);
+        Require(Marshal.ReadIntPtr(copy,wide?8:4)==host);
+        Require(Marshal.ReadIntPtr(copy,wide?32:20)==icon);
+        int flags=Marshal.ReadInt32(copy,wide?20:12);
+        if(action==0){
+          Require(flags==6 && Marshal.PtrToStringUni(IntPtr.Add(copy,wide?40:24))=="UCLI Assistant");
+        }else if(action==1){
+          Require(flags==0x50 && Marshal.ReadInt32(copy,wide?948:932)==0x91);
+          Require(Marshal.PtrToStringUni(IntPtr.Add(copy,wide?820:804))=="UCLI Assistant");
+          string text=count+(count==1?" item needs":" items need")+" attention. Open Assistant to review.";
+          Require(Marshal.PtrToStringUni(IntPtr.Add(copy,wide?304:288))==text);
+        }
+      }finally{Marshal.FreeHGlobal(copy);}
+      return action!=reject;
+    };
+    try{
+      bool ok=UcliNotice.Submit(count,host,icon,fake,delegate(){
+        calls+="P";if(pumpError)throw new InvalidOperationException();
+      });
+      Require(!pumpError && ok==(expected=="01P2"));
+    }catch(InvalidOperationException){Require(pumpError);}
+    Require(calls==expected);
+  }
+  public static string Check(){
+    Run(1,-1,false,"01P2");Run(9999,-1,false,"01P2");
+    Run(0,-1,false,"");Run(10000,-1,false,"");
+    Run(1,0,false,"0");Run(2,1,false,"012");Run(3,-1,true,"01P2");
+    return "BANNER_OK";
+  }
+}
+`;
+    assert.equal(memoryCheck(fixture,'[BannerFixture]::Check()').toString().trim(),'BANNER_OK');
+  });
 
 // Compile the same .NET code as the optional Windows helper. The injected
 // callback only copies an already loaded PCM stream to memory. The production
@@ -135,14 +300,8 @@ public static class MemoryFixture {
   }
 }
 `;
-    const program=compile.replace("\n'@ -ReferencedAssemblies",'\n'+gate+"\n'@ -ReferencedAssemblies")+
-      '$wave=[MemoryFixture]::Check()\n[Console]::OpenStandardOutput().Write($wave,0,$wave.Length)';
-    const binary=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-    const result=spawnSync(binary,['-NoProfile','-NonInteractive','-Command',program],
-      {windowsHide:true,maxBuffer:262144,timeout:20000});
-    if(result.error)throw result.error;
-    assert.equal(result.status,0,result.stderr.toString().slice(0,600));
-    const wave=normalizeWav(result.stdout);
+    const wave=normalizeWav(memoryCheck(gate,
+      '$wave=[MemoryFixture]::Check()\n[Console]::OpenStandardOutput().Write($wave,0,$wave.Length)'));
     assert.equal(wave.length,44+2880*2);
     let peak=0;
     for(let pos=44;pos<wave.length;pos+=2)peak=Math.max(peak,Math.abs(wave.readInt16LE(pos)));
