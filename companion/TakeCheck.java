@@ -32,6 +32,10 @@ public final class TakeCheck {
         wake.drained();
         assert wake.next(true,true,false,800)==Take.Wake.Action.ACCEPT;
         assert wake.next(false,true,false,801)==Take.Wake.Action.END;
+        assert wake.next(false,true,true,850)==Take.Wake.Action.ACCEPT;
+        assert wake.next(true,true,false,865)==Take.Wake.Action.DRAIN;
+        wake.drained();
+        assert wake.next(true,true,false,880)==Take.Wake.Action.ACCEPT;
         assert wake.next(false,true,true,900)==Take.Wake.Action.ACCEPT;
         assert wake.next(false,true,false,950)==Take.Wake.Action.HOLD;
         assert wake.next(false,true,false,1550)==Take.Wake.Action.END;

@@ -159,6 +159,7 @@ public final class RecorderService extends Service {
                     if (config!=null && config.isClientSilenced()) muted=true;
                 }
                 boolean locked=screenLocked(this), foreground=visible;
+                now=SystemClock.elapsedRealtime();
                 Take.Wake.Action action=wake.next(foreground,s.locked,locked,now);
                 boolean permitted=permitted(this), same=routed!=null && routed.getId()==s.device;
                 if (action==Take.Wake.Action.HOLD && notice && permitted && same && !muted &&
@@ -172,15 +173,18 @@ public final class RecorderService extends Service {
                 if (action==Take.Wake.Action.END) { reason="Recorder did not return after unlocking"; break; }
                 int read=recorder.read(buffer,0,buffer.length,AudioRecord.READ_NON_BLOCKING);
                 if (read<0) { reason="Audio input interrupted"; break; }
-                if (read==0) { wake.drained(); SystemClock.sleep(20); continue; }
-                if (action==Take.Wake.Action.DRAIN) continue;
                 routed=recorder.getRoutedDevice();
                 if (routed==null || routed.getId()!=s.device) { reason="Selected input disconnected"; break; }
                 if (s.stop.get()!=null) break;
                 // A lock or unlock can also race the nonblocking read itself.
                 Take.Wake.Action after=wake.next(visible,s.locked,screenLocked(this),SystemClock.elapsedRealtime());
                 if (after==Take.Wake.Action.END) { reason="Recorder no longer visible or screen locked"; break; }
-                if (after!=Take.Wake.Action.ACCEPT) continue;
+                if (read==0) {
+                    if (action==Take.Wake.Action.DRAIN && after==Take.Wake.Action.DRAIN) wake.drained();
+                    SystemClock.sleep(20);
+                    continue;
+                }
+                if (action!=Take.Wake.Action.ACCEPT || after!=Take.Wake.Action.ACCEPT) continue;
                 last=now;
                 boolean full=take.append(buffer,read);
                 s.samples=take.count();

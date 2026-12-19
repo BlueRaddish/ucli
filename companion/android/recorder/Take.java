@@ -44,6 +44,7 @@ final class Take {
                 return Action.HOLD;
             }
             if (locked && !allowed) return Action.END;
+            if (wasLocked && !locked) flushing=true;
             wasLocked=locked;
             deadline=-1;
             return flushing ? Action.DRAIN : Action.ACCEPT;
