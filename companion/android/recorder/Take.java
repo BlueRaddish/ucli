@@ -27,6 +27,31 @@ final class Take {
         return null;
     }
 
+    // Keyguard can disappear just before Activity.onStart. While that window
+    // is unresolved do not read audio. Discard the queue before retaining
+    // any more samples, even if Android immediately locks the device again.
+    static final class Wake {
+        private boolean wasLocked, flushing;
+        private long deadline = -1;
+        enum Action { ACCEPT, HOLD, DRAIN, END }
+
+        Action next(boolean visible, boolean allowed, boolean locked, long now) {
+            if (deadline>=0 && now>=deadline) return Action.END;
+            if (!visible && !locked) {
+                if (!allowed || !wasLocked) return Action.END;
+                if (deadline<0) deadline=now+600;
+                flushing=true;
+                return Action.HOLD;
+            }
+            if (locked && !allowed) return Action.END;
+            wasLocked=locked;
+            deadline=-1;
+            return flushing ? Action.DRAIN : Action.ACCEPT;
+        }
+
+        void drained() { flushing=false; }
+    }
+
     int count() { return samples; }
     synchronized boolean append(short[] pcm, int count) {
         if (sealed || erased) throw new IllegalStateException("Take closed");

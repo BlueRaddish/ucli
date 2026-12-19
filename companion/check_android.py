@@ -20,15 +20,18 @@ def port_pair():
             return n
     raise RuntimeError('No available emulator port pair')
 
-def paired_apk(apk, package, code, run):
+def checked_apk(apk, package, code, run, recorder=False):
     """Check package, requested permissions and the signing certificate before boot."""
     if not apk.is_file():
-        raise RuntimeError('Missing paired APK: ' + str(apk))
+        raise RuntimeError('Missing development APK: ' + str(apk))
     tools = sdk/'build-tools/36.0.0'
     badging = run(tools/'aapt2.exe', 'dump', 'badging', apk)
-    assert f"package: name='{package}' versionCode='{code}' " in badging, 'Wrong paired APK identity or version'
+    assert f"package: name='{package}' versionCode='{code}' " in badging, 'Wrong APK identity or version'
     expected = {'android.permission.INTERNET'}
-    if code == 2:
+    if recorder:
+        expected = {'android.permission.'+item for item in (
+            'RECORD_AUDIO','FOREGROUND_SERVICE','POST_NOTIFICATIONS','FOREGROUND_SERVICE_MICROPHONE')}
+    elif code == 2:
         expected.add('android.permission.POST_NOTIFICATIONS')
     assert set(re.findall(r"^uses-permission\S*: name='([^']+)'", badging, re.M)) == expected, 'Unexpected APK permissions'
     certs = run('java', '-jar', tools/'lib/apksigner.jar', 'verify', '--print-certs', apk)
@@ -345,13 +348,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     variant=parser.add_mutually_exclusive_group()
     variant.add_argument('--paired', action='store_true')
-    variant.add_argument('--recorder', action='store_true', help='Idle launch only, no microphone or permission grants')
+    variant.add_argument('--recorder', action='store_true', help='Check two idle launches of the offline recorder')
+    parser.add_argument('--virtual-take',action='store_true',help='With --recorder, test permission denial and virtual audio only on the new audio-disabled AVD')
     parser.add_argument('--alerts', action='store_true', help='With --paired, verify count-only Android notifications and offline recovery')
-    parser.add_argument('--upgrade-from', type=Path, help='With --paired, replace the original signed v1 dev APK in place')
+    parser.add_argument('--upgrade-from', type=Path, help='With --paired or --recorder, replace the original signed v1 dev APK in place')
     parser.add_argument('--wav', action='store_true', help='With --paired, send one synthetic WAV from the disposable document picker')
     args=parser.parse_args()
-    if (args.wav or args.alerts or args.upgrade_from) and not args.paired:
-        parser.error('--wav, --alerts and --upgrade-from require --paired')
+    if (args.wav or args.alerts) and not args.paired:
+        parser.error('--wav and --alerts require --paired')
+    if args.virtual_take and not args.recorder:
+        parser.error('--virtual-take requires --recorder')
+    if args.upgrade_from and not (args.paired or args.recorder):
+        parser.error('--upgrade-from requires --paired or --recorder')
     paired,recorder=args.paired,args.recorder
     suffix='recorder' if recorder else 'paired' if paired else ''
     apk=out/('ucli-companion'+('-'+suffix if suffix else '')+'-dev.apk')
@@ -394,12 +402,12 @@ def main():
         if recorder and verify():
             (proof/'idle-diagnostic.txt').write_text(shell('dumpsys','activity','top')[:30000],encoding='utf8')
         raise RuntimeError('Missing expected control '+label)
-    upgrade = alert_checks = None
-    if args.upgrade_from or args.alerts:
-        signer = paired_apk(apk, package, 2, run)
+    upgrade = alert_checks = take_checks = None
+    if args.upgrade_from or args.alerts or args.virtual_take:
+        signer = checked_apk(apk, package, 2, run, recorder)
         if args.upgrade_from:
             original = args.upgrade_from.resolve(strict=True)
-            if paired_apk(original, package, 1, run) != signer:
+            if checked_apk(original, package, 1, run, recorder) != signer:
                 raise RuntimeError('APK signing certificate changed')
             upgrade = {'from_version':1, 'to_version':2, 'signer_sha256':signer,
                        'from_sha256':hashlib.sha256(original.read_bytes()).hexdigest()}
@@ -437,7 +445,7 @@ def main():
                     assert 'Success' in run(*device,'install',original,timeout=100)
                     uid = installed(shell,package,1)
                     assert 'Status: ok' in shell('am','start','-W','-n',component)
-                    assert any(n['package']==package for n in wait_screen('Open handoff file'))
+                    assert any(n['package']==package for n in wait_screen('Microphone off' if recorder else 'Open handoff file'))
                     shell('am','force-stop',package)
                     assert verify()
                     assert 'Success' in run(*device,'install','-r',apk,timeout=100)
@@ -456,12 +464,18 @@ def main():
                     if recorder:
                         assert 'android.permission.RECORD_AUDIO: granted=true' not in shell('dumpsys','package',package)
                         assert 'RecorderService' not in shell('dumpsys','activity','services',package)
+                    if args.virtual_take and attempt==1:
+                        assert verify() and proc.poll() is None and '-no-audio' in proc.args
+                        assert 'hw.audioInput=no' in config.read_text() and 'hw.audioOutput=no' in config.read_text()
+                        assert 'android.permission.POST_NOTIFICATIONS: granted=true' not in shell('dumpsys','package',package)
+                        from check_virtual_take import exercise
+                        take_checks=exercise(device,package,component,verify,shell,wait_screen,proof)
                     if paired and attempt==0:
                         alert_checks=check_pair(Path(home),device,run,shell,wait_screen,verify,screen,args.wav,args.alerts,package)
                     shell('am','force-stop',package)
                 (proof/'receipt.json').write_text(json.dumps({'sdk':shell('getprop','ro.build.version.sdk'),
                     'package':package,'paired_sync_and_revoke':paired,'install':True,'cold_launches':2,'open_control':not recorder,'recorder_idle':recorder,'wav_transfer':args.wav,
-                    'upgrade':upgrade,'android_alerts':alert_checks,'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest()},indent=2))
+                    'virtual_take':take_checks,'upgrade':upgrade,'android_alerts':alert_checks,'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest()},indent=2))
                 print('PASS device install and two cold launches',proof,flush=True)
             finally:
                 if proc.poll() is None:

@@ -21,6 +21,21 @@ public final class TakeCheck {
         }
         assert Take.interruption(true,false,false,true,true,true,false,300000,0)!=null;
         assert Take.interruption(true,false,false,true,true,true,false,0,3000)!=null;
+        Take.Wake wake=new Take.Wake();
+        assert wake.next(false,true,false,0)==Take.Wake.Action.END;
+        assert wake.next(false,false,true,0)==Take.Wake.Action.END;
+        assert wake.next(false,true,true,1)==Take.Wake.Action.ACCEPT;
+        assert wake.next(false,true,false,10)==Take.Wake.Action.HOLD;
+        assert wake.next(false,true,false,609)==Take.Wake.Action.HOLD;
+        assert wake.next(true,true,false,609)==Take.Wake.Action.DRAIN;
+        assert wake.next(true,true,false,700)==Take.Wake.Action.DRAIN;
+        wake.drained();
+        assert wake.next(true,true,false,800)==Take.Wake.Action.ACCEPT;
+        assert wake.next(false,true,false,801)==Take.Wake.Action.END;
+        assert wake.next(false,true,true,900)==Take.Wake.Action.ACCEPT;
+        assert wake.next(false,true,false,950)==Take.Wake.Action.HOLD;
+        assert wake.next(false,true,false,1550)==Take.Wake.Action.END;
+        System.out.println("PASS wake race, no samples during handover, queue flush and bounded exit");
         short[] pattern={Short.MIN_VALUE,-1,0,1,Short.MAX_VALUE};
         short[] frame=new short[1600];
         for (int i=0;i<frame.length;i++) frame[i]=pattern[i%pattern.length];

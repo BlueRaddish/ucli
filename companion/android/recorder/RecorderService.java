@@ -146,6 +146,7 @@ public final class RecorderService extends Service {
             s.started=true;
             long start=SystemClock.elapsedRealtime(),last=start,checked=start;
             short[] buffer=new short[1600];
+            Take.Wake wake=new Take.Wake();
             while (s.stop.get()==null) {
                 long now=SystemClock.elapsedRealtime();
                 boolean notice=true;
@@ -157,15 +158,29 @@ public final class RecorderService extends Service {
                     AudioRecordingConfiguration config=recorder.getActiveRecordingConfiguration();
                     if (config!=null && config.isClientSilenced()) muted=true;
                 }
-                String interrupted=Take.interruption(visible,s.locked,screenLocked(this),notice,
-                    permitted(this),routed!=null && routed.getId()==s.device,muted,now-start,now-last);
+                boolean locked=screenLocked(this), foreground=visible;
+                Take.Wake.Action action=wake.next(foreground,s.locked,locked,now);
+                boolean permitted=permitted(this), same=routed!=null && routed.getId()==s.device;
+                if (action==Take.Wake.Action.HOLD && notice && permitted && same && !muted &&
+                        now-start<Take.MAX_SECONDS*1000L && now-last<3000) {
+                    SystemClock.sleep(15);
+                    continue;
+                }
+                String interrupted=Take.interruption(foreground,s.locked,locked,notice,
+                    permitted,same,muted,now-start,now-last);
                 if (interrupted!=null) { reason=interrupted; break; }
+                if (action==Take.Wake.Action.END) { reason="Recorder did not return after unlocking"; break; }
                 int read=recorder.read(buffer,0,buffer.length,AudioRecord.READ_NON_BLOCKING);
                 if (read<0) { reason="Audio input interrupted"; break; }
-                if (read==0) { SystemClock.sleep(20); continue; }
+                if (read==0) { wake.drained(); SystemClock.sleep(20); continue; }
+                if (action==Take.Wake.Action.DRAIN) continue;
                 routed=recorder.getRoutedDevice();
                 if (routed==null || routed.getId()!=s.device) { reason="Selected input disconnected"; break; }
                 if (s.stop.get()!=null) break;
+                // A lock or unlock can also race the nonblocking read itself.
+                Take.Wake.Action after=wake.next(visible,s.locked,screenLocked(this),SystemClock.elapsedRealtime());
+                if (after==Take.Wake.Action.END) { reason="Recorder no longer visible or screen locked"; break; }
+                if (after!=Take.Wake.Action.ACCEPT) continue;
                 last=now;
                 boolean full=take.append(buffer,read);
                 s.samples=take.count();
