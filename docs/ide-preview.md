@@ -1,4 +1,4 @@
-# UCLI 0.18.0 development preview
+# UCLI 0.19.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
 
@@ -25,6 +25,8 @@ While an answer streams, expand **Activity** to inspect its progress. You can sc
 On a saved briefing, choose **Offline digest** to read short excerpts grouped by source. Choose **Rank by topic** to find relevant entries using the local BM25 model. Select a citation to highlight the original saved line. Review the digest before appending it to your Agent draft. A full briefing and its digest share one delivery receipt.
 
 ## Review settings and replies
+
+Use the five controls beside your draft to choose a provider, account, model, effort and project permissions. During a supported Codex turn, **Attempts** offers reviewed steering and interruption. For quota checks, reservations across windows and fallback review, see [model routes](ide-models.md).
 
 Select a local model in Agent, then open the picker again to save compatible personal defaults or name a project preset. **Adjust once** changes effort and output limit for one local request. Review the effective sources in the final confirmation. A follow-up uses the active project selection.
 

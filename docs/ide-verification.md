@@ -1,5 +1,15 @@
 # IDE verification
 
+## Windows development preview 0.19.0
+
+December 20, 2026. VSCodium passed 227 checks on the final source at `.build/ide/qa-20261220T022717/receipt.json` with the 0.16.0 opt-ins. Node passed 391 tests using `node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js`. Source hashes, clipboard and foreground window stayed unchanged during the editor run.
+
+- Actual local child processes competed for one Codex account reservation and exercised recovery after an owner exited. Tests checked stale readings across aliases, failure to save a release, invalid paths and overlapping acquisition. The slot applies only within one editor storage location.
+- Simulated transports verified that a blocked request can change the selection after review, without submitting the draft. A follow-up stayed on the original account. No live quota or provider behavior has been verified.
+- The first serial run passed 388 of 390. Two older UI tests lacked a representative storage path and fingerprint. The storage check also obscured a warning about repeating an uncertain attempt. Checked that warning first, corrected the synthetic storage and added a test that missing storage still blocks new requests. The 27 remaining ranks are grouped in the 0.17.0 acceptance table.
+- Added malformed Claude stream tests for early or late text, repeated results, model changes and unexpected tool calls. Native subscription login was skipped. The installed Claude Code client exercised observation hooks with a local responder.
+- Also passed `node ide/tests/check_speech.js --acceptance`, `node ide/tests/check_sftp.js` and the five Python suites listed for 0.17.0. These used generated speech, Chromium, synthetic transfers, a separate local worker process and the signed recorder package. No physical device, independent worker host or paid service was tested.
+
 ## Windows development preview 0.18.0
 
 December 20, 2026. Node passed 370 tests with `node --test --test-concurrency=1 ide/tests/*.test.js worker/*.test.js`. Windows VSCodium passed 227 checks at `.build/ide/qa-20261220T021706/receipt.json` using the 0.16.0 opt-in commands. Source hashes, foreground window and clipboard remained unchanged. The local SSH, generated speech and disposable Claude Code responder checks ran again.
