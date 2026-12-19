@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const {createCapacity,STALE} = require('./models-capacity');
+const {canRead}=require('./models-codex');
 const {available,reviewControl} = require('./models-control');
 const {createRoutes, describe} = require('./models-routes');
 const {provenance} = require('./models-defaults');
@@ -16,6 +17,8 @@ const iso = () => new Date().toISOString();
 const literal = value => value.replace(/[\p{Cc}\p{Cf}]/gu,' ').replaceAll('$(', '\\$(');
 const transcript = messages => messages.map(m => (m.role === 'user' ? 'You' : 'Model') +
   ' · ' + Buffer.byteLength(m.content) + ' bytes\n\n' + m.content).join('\n\n──────────────\n\n');
+
+const providerText=messages=>messages.length===1 ? messages[0].content : transcript(messages);
 
 function createModels(context, {project, refresh, refreshStream = refresh}) {
   const key = id => 'ucli.ide.models.attempts.v1.' + id;
@@ -265,7 +268,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         run.metrics = await routes.providers.send(projectId,route,{
           signal:controller.signal,parent:task.parent,messages,
           bindControls:controls=>{ task.controls=controls; },
-          text:messages.length === 1 ? messages[0].content : transcript(messages),
+          text:providerText(messages),
           beforeSend,started,checkActive:()=>assertCurrent(task),onContent,onActivity,
           observe:info=>{ task.observation=info; }
         });
@@ -428,6 +431,31 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     refresh();
   }
 
+  async function checkOutcome(id,run) {
+    const pin=routes.current(id);
+    const path=project().path;
+    const check=()=>{
+      ensure(id);
+      routes.requireAllowed(id,'codex');
+      if (project().path!==path || routes.current(id)!==pin || !rows(id).includes(run) || !canRead(run))
+        throw Error('Reopen the original project and attempt to check this outcome.');
+    };
+    const result=await routes.providers.outcome(id,run,pin,providerText(run.messages),check);
+    if (!result) return;
+    check();
+    const detail=[run.sessionId+' · '+run.turnId,
+      'The latest native turn matches your original prompt. Stored history cannot confirm server activity or the model used for this turn.',
+      result.status==='inProgress'?'Wait and check again before repeating this request.':
+        'Your local result stays unknown. Review it separately before repeating this request.'];
+    const action='Preview native answer';
+    const choice=await ui.showInformationMessage('Codex history reports '+(result.status==='inProgress'?'in progress':result.status),
+      {modal:true,detail:detail.join('\n\n')},...(result.answer?[action]:[]));
+    if (choice===action && result.answer) {
+      check();
+      await document(['Codex history · separate from the retained partial reply',run.id,run.turnId,result.answer].join('\n\n'),'Native-answer');
+    }
+  }
+
   async function attempts(resumeOnly=false,attemptId) {
     const id = project()?.id;
     ensure(id);
@@ -454,6 +482,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (!active && (run.state!=='unknown'||run.reviewed))
       actions.push({label:'Start fresh from prompt…',description:'Review only the last prompt on your current route',do:'fresh'});
     if (canResume(run)) actions.push({label:'Resume exact Codex thread…',description:run.sessionId,do:'resume'});
+    if (!active && canRead(run) && routes.allowed(id,'codex'))
+      actions.push({label:'Check Codex outcome…',description:'Read native history without resuming or resending',do:'outcome'});
     if (run.state === 'unknown' && !run.reviewed)
       actions.push({label:'Review uncertain outcome…',description:'No automatic resubmission',do:'review'});
     else if (!active) actions.push({label:'Delete retained attempt…',do:'delete'});
@@ -496,6 +526,10 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     if (!rows(id).includes(run)) throw new Error('Reopen the attempt.');
     editingHistory = true;
     try {
+      if (choice.do==='outcome') {
+        refresh();
+        return await checkOutcome(id,run);
+      }
       const review = choice.do === 'review';
       const action = review ? 'Mark reviewed' : 'Delete';
       const yes = await ui.showWarningMessage(review ? 'Acknowledge the unknown outcome?' : 'Delete this local record?', {

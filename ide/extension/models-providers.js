@@ -231,6 +231,29 @@ function createProviders(context,{ensure,project,refresh,observe=()=>{}}) {
       return api.send(key,input);
     },true,options.signal);
   }
+  async function outcome(id,run,pin,prompt,check) {
+    const {route}=run;
+    const profile=pin?.profile;
+    check();
+    if (!codex.canRead(run) || pin?.provider!=='codex' || profile?.provider!=='codex' ||
+        pin.digest!==route.digest || pin.version!==route.version || pin.name!==route.name ||
+        profile.signature!==route.profile.signature || !samePath(profile.exe,route.profile.exe) ||
+        !samePath(profile.home,route.profile.home))
+      throw Error('Select the original Codex model, account, application and profile to check this attempt.');
+    const detail=[project().path,accountTag(pin)+' · '+pin.name+' · '+pin.version,
+      profile.exe,profile.home,'Executable SHA-256 · '+profile.signature,run.sessionId+' · '+run.turnId,
+      'Run this native client to check the account and read the thread history. It can contact its provider. No prompt, resume or stop request will be sent.',
+      'Only the matching latest turn is inspected for display. Your retained attempt stays unchanged.'];
+    const action='Check native history';
+    if (await ui.showWarningMessage('Check the recorded Codex turn?',{modal:true,detail:detail.join('\n\n')},action)!==action) return;
+    check();
+    return withProfile(id,profile,async (info,{rpc,cwd})=>{
+      check();
+      assertBinding(route,info);
+      return codex.readOutcome(rpc,run,cwd,prompt,check);
+    });
+  }
+
   async function inspect(id,route) {
     const result = await verify(id,route);
     await ui.showInformationMessage(display(route) + ' · ' + route.profile.label, {modal:true,detail:[
@@ -241,7 +264,7 @@ function createProviders(context,{ensure,project,refresh,observe=()=>{}}) {
     return result;
   }
 
-  return {choose,review,verify,send,inspect,usable,hasKey:id=>keys.has(id),clearKey:id=>{keys.delete(id);refresh();}};
+  return {choose,review,verify,send,inspect,outcome,usable,hasKey:id=>keys.has(id),clearKey:id=>{keys.delete(id);refresh();}};
 }
 
 module.exports = {createProviders,labels,native,pinned,accountTag,display,permission,assertBinding};

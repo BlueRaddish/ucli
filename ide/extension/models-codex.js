@@ -18,7 +18,7 @@ const args = [
 function client(profile,cwd,signal,turn) {
   const io = childIO(profile,args,cwd,signal,turn ? 600000 : 45000);
   const queue = [];
-  let sequence = 0;
+  let sequence = 0, identified = false;
   async function next() {
     while (true) {
       const line = await io.line();
@@ -41,8 +41,11 @@ function client(profile,cwd,signal,turn) {
     const id = write(method,params);
     for (;;) {
       const incoming = await next();
+      if (incoming.method==='account/updated' && identified)
+        throw Error('Codex account updated during execution.');
       if (incoming.id === id) {
         if (incoming.error) throw new Error('Codex rejected ' + method + '. Check the profile and client compatibility.');
+        if (method==='account/read') identified=true;
         return incoming.result;
       }
       if (incoming.method && method === 'turn/start') {
@@ -263,10 +266,49 @@ async function receive(rpc,options,threadId,turnId,verifyAccount,controls) {
   }
 }
 
+// A stored thread can outlive the listener. Its history is evidence for
+// review only. Never turn a historical record into a successful live send.
+function canRead(run) {
+  return run.state==='unknown' && run.route?.provider==='codex' && run.route.profile?.provider==='codex' &&
+    !!run.acceptedAt && validId(run.sessionId) && validId(run.turnId) && samePath(run.cwd,run.cwd);
+}
+
+async function readOutcome(rpc,run,cwd,prompt,check) {
+  check();
+  if (!canRead(run) || !samePath(run.cwd,cwd)) throw Error('The recorded Codex folder or turn is unavailable.');
+  const {thread}=await rpc.call('thread/read',{threadId:run.sessionId,includeTurns:true}) || {};
+  check();
+  if (account(await rpc.call('account/read',{refreshToken:false})).account!==run.route.digest)
+    throw Error('Codex account changed during the check. Reconnect and try again.');
+  check();
+  const turns=thread?.turns;
+  const turn=Array.isArray(turns) && turns.at(-1);
+  const items=turn?.items;
+  const first=Array.isArray(items) && items[0]?.type==='userMessage' && items[0].content;
+  if (!turn || thread.id!==run.sessionId || thread.ephemeral!==false ||
+      thread.modelProvider!=='openai' || !samePath(thread.cwd,cwd) ||
+      (thread.model!=null && thread.model!==run.route.name) ||
+      (run.route.effort!=null && thread.reasoningEffort!=null && thread.reasoningEffort!==run.route.effort) ||
+      turn.id!==run.turnId || turns.filter(t=>t?.id===turn.id).length!==1 ||
+      !['completed','failed','interrupted','inProgress'].includes(turn.status) ||
+      (turn.error!=null && !['failed','interrupted'].includes(turn.status)) ||
+      (turn.itemsView!==undefined && turn.itemsView!=='full') ||
+      !Array.isArray(first) || first.length!==1 || first[0]?.type!=='text' || first[0].text!==prompt)
+    throw Error('The native history does not confirm this exact latest turn. Check it in Codex before repeating.');
+  const result={status:turn.status};
+  // Never expose other turns, tools, reasoning, or unverified text.
+  const reply=items.at(-1);
+  if (turn.status==='completed' && items.length===2 && reply?.type==='agentMessage' &&
+      reply.phase==='final_answer' && reply.delivery==null && reply.moderation==null &&
+      typeof reply.text==='string' && reply.text.trim() && reply.text.startsWith(run.answer) &&
+      Buffer.byteLength(reply.text)<=192*1024) result.answer=reply.text;
+  return result;
+}
+
 async function withCodex(profile,cwd,signal,handler,turn=false,onVersion) {
   const rpc = client(profile,cwd,signal,turn);
   try { return await handler(await check(rpc,onVersion),rpc); }
   finally { rpc.close(); }
 }
 
-module.exports = {withCodex,send,account,limits,assertThread,check,args,validSteer};
+module.exports = {withCodex,send,account,limits,assertThread,check,args,validSteer,canRead,readOutcome};

@@ -20,14 +20,17 @@ function storageFor(data){
   return roots.get(data);
 }
 const loader = Module._load, ui = {};
-const workspace = {isTrusted:true,workspaceFolders:[],registerTextDocumentContentProvider:()=>({}),onDidCloseTextDocument:()=>({})};
+let previews;
+const workspace = {isTrusted:true,workspaceFolders:[],
+  registerTextDocumentContentProvider:(_,handler)=>{previews=handler;return {};},
+  openTextDocument:async uri=>previews.provideTextDocumentContent(uri),onDidCloseTextDocument:()=>({})};
 const fixture = path.resolve('synthetic');
 const fakeFS = {mkdir:async()=>{},realpath:async p=>p,access:async()=>{},
   stat:async()=>({isFile:()=>true,isDirectory:()=>true})};
 let createModels, port, mockSpawn, mockAPI;
 try {
   Module._load = function(id,...args) {
-    if (id==='vscode') return {window:ui,workspace,env:{},ProgressLocation:{Notification:15}};
+    if (id==='vscode') return {window:ui,workspace,env:{},Uri:{from:v=>({...v,toString:()=>v.path})},ViewColumn:{Beside:2},ProgressLocation:{Notification:15}};
     if (id==='node:http') return {request:(opts,handler)=>{
       assert.equal(opts.host,'127.0.0.1');
       assert.equal(opts.port,11434);
@@ -541,7 +544,7 @@ function nativeClient(t,provider) {
           'account/rateLimits/read':{rateLimits:{primary:{usedPercent:state.used,
             resetsAt:Math.floor(Date.now()/1000)+3600,windowDurationMins:300}}},
           'model/list':{data:[{model:name,supportedReasoningEfforts:[{reasoningEffort:state.effort}]}]},
-          'thread/start':thread,'thread/resume':thread,'turn/start':{turn:{id:turnId}}
+          'thread/read':{thread:state.history},'thread/start':thread,'thread/resume':thread,'turn/start':{turn:{id:turnId}}
         };
         if (method==='turn/steer' || method==='turn/interrupt') {
           if (!state.holdControl) emit({id,result:method==='turn/steer'?{turnId:state.steerTarget||'turn-'+state.turns.length}:{}});
@@ -552,6 +555,7 @@ function nativeClient(t,provider) {
           state.emitTurn=(method,params={},id)=>emit({id,method,params:{threadId,turnId,...params}});
           if(!state.silent)emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:'first'}});
         }
+        if (method==='thread/read') state.onRead?.(emit);
         emit({id,result:responses[method]});
         if (method==='turn/start' && !state.hang) {
           emit({method:'item/agentMessage/delta',params:{threadId,turnId,delta:' reply'}});
@@ -590,6 +594,126 @@ async function runningCodex(t) {
   const end=status=>client.emitTurn('turn/completed',{turn:{id:'turn-1',status}});
   return {view,client,choose,end};
 }
+
+async function uncertainCodex(t) {
+  const {view,client}=await runningCodex(t);
+  await view.models.stop();
+  const original=await view.done('unknown');
+  const restored=editor(view.data);
+  client.calls.length=0;
+  client.history={id:original.sessionId,cwd:original.cwd,modelProvider:'openai',model:original.route.name,
+    ephemeral:false,reasoningEffort:'high',turns:[
+      {id:'older',status:'completed',items:[{type:'agentMessage',text:'unrelated private response'}]},
+      {id:original.turnId,status:'completed',items:[
+        {id:'input',type:'userMessage',content:client.turns[0].input},
+        {id:'output',type:'agentMessage',phase:'final_answer',text:'first reply'}]}]};
+  const reports=[];
+  ui.showInformationMessage=async (msg,opts,button)=>{reports.push({msg,opts,button});};
+  const read=async (target=restored)=>{
+    target.choices.push(row=>row.do==='outcome');
+    await target.models.attempt(original.id);
+  };
+  return {view:restored,client,read,original,reports};
+}
+
+test('read-only recovery compares exact latest native history after restart without unlocking a replay',async t=>{
+  const {view,client,read,original,reports}=await uncertainCodex(t);
+  await read();
+  assert.match(view.warnings.at(-1).options.detail,/thread-fixture · turn-1/);
+  assert.equal(view.warnings.at(-1).button,'Check native history');
+  assert.deepEqual(client.calls.filter(v=>/^(thread|turn)\//.test(v.method)),
+    [{method:'thread/read',params:{threadId:original.sessionId,includeTurns:true}}]);
+  assert.equal(client.calls.at(-1).method,'account/read');
+  assert(!JSON.stringify(client.calls).includes('active request'));
+  assert.equal(reports[0].button,'Preview native answer');
+  assert.match(reports[0].msg,/completed/);
+  assert(!/unrelated|first reply|active request/.test(JSON.stringify(reports)));
+  assert.deepEqual(view.result(),original);
+  await assert.rejects(view.models.send(request('active request')),/uncertain attempt/);
+  assert.equal(client.turns.length,1);
+});
+
+test('native answer preview omits other turns and leaves the original partial answer unchanged',async t=>{
+  const {view,original,read}=await uncertainCodex(t);
+  let preview;
+  ui.showInformationMessage=async (_,opts,button)=>button;
+  ui.showTextDocument=async doc=>{preview=doc;};
+  await read();
+  assert.match(preview,/first reply$/);
+  assert(!/unrelated|active request/.test(preview));
+  assert.deepEqual(view.result(),original);
+});
+
+test('non-final, inconsistent, extra or oversized text never becomes a preview',async t=>{
+  const {view,client,read,original,reports}=await uncertainCodex(t);
+  const turn=client.history.turns.at(-1);
+  for (const status of ['inProgress','failed','interrupted']) {
+    turn.status=status;
+    await read();
+    assert.equal(reports.at(-1).button,undefined);
+  }
+  turn.status='completed';
+  const items=structuredClone(turn.items);
+  for (const change of [a=>a[1].phase='commentary',a=>a[1].text='different',a=>a[1].moderation={},
+    a=>a[1].text+='x'.repeat(192*1024),a=>a.splice(1,0,{type:'reasoning',text:'sensitive'})]) {
+    turn.items=structuredClone(items);
+    change(turn.items);
+    await read();
+    assert.equal(reports.at(-1).button,undefined);
+  }
+  assert.deepEqual(view.result(),original);
+});
+
+test('ambiguous, mismatched and incomplete Codex history fails closed',async t=>{
+  const {client,read,reports}=await uncertainCodex(t);
+  const good=client.history;
+  for (const change of [h=>h.cwd=fixture,h=>h.modelProvider='different',h=>h.id='wrong-thread',
+    h=>h.model='different',h=>h.reasoningEffort='low',h=>h.ephemeral=true,h=>h.turns=null,
+    (h,v)=>h.turns.push(v),h=>h.turns.reverse(),(h,v)=>v.id='wrong-turn',(h,v)=>v.error={},
+    (h,v)=>v.status='future',(h,v)=>v.itemsView='summary',(h,v)=>v.items[0].content[0].text='changed']) {
+    const h=client.history=structuredClone(good);
+    change(h,h.turns.at(-1));
+    await assert.rejects(read(),/exact latest turn/);
+  }
+  assert.deepEqual(reports,[]);
+});
+
+test('history access requires the current profile and fresh approval and is locked throughout review',async t=>{
+  const {view,client,read}=await uncertainCodex(t);
+  const prior=client.children.length;
+  ui.showWarningMessage=async()=>{
+    await assert.rejects(view.models.send(request('overlap')),/finish/);
+    return undefined;
+  };
+  await read();
+  ui.showWarningMessage=async(_,opts,button)=>{view.p.path=path.resolve('another');return button;};
+  await assert.rejects(read(),/original project/);
+  const stored=view.data.get(routeKey);
+  stored.route.digest='0'.repeat(64);
+  await assert.rejects(read(editor(view.data)),/original Codex/);
+  stored.policy='local';
+  const blocked=editor(view.data);
+  let choices;
+  ui.showQuickPick=async rows=>{choices=rows;};
+  await blocked.models.attempt(view.result().id);
+  assert(!choices.some(v=>v.do==='outcome'));
+  assert.equal(client.children.length,prior);
+});
+
+test('account changes before or during the native read suppress every result',async t=>{
+  const {view,client,read,original,reports}=await uncertainCodex(t);
+  const prior=client.email;
+  client.email='other@example.invalid';
+  await assert.rejects(read(),/account or provider/);
+  assert(!client.calls.some(c=>c.method==='thread/read'));
+  client.email=prior;
+  client.onRead=emit=>emit({method:'account/updated',params:{}});
+  await assert.rejects(read(),/account updated/);
+  client.onRead=()=>{client.email='changed@example.invalid';};
+  await assert.rejects(read(),/account changed/);
+  assert.deepEqual(view.result(),original);
+  assert.deepEqual(reports,[]);
+});
 
 test('reviewed steering and interruption bind to the running turn and never replace its final status',async t=>{
   const {view,client,choose,end}=await runningCodex(t);
