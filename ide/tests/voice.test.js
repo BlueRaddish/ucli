@@ -402,6 +402,49 @@ test('a damaged microphone packet retains only the preceding complete samples fo
   assert.deepEqual(retry.stdin.read(),core.encodePCM(Buffer.from([1,2])));
 });
 
+test('hung input startup stops promptly and a late connection cannot replace a new take',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=fakeHost();t.after(h.end);
+  await h.send('mic');const stalled=h.children[0];
+  t.mock.timers.tick(11999);assert(h.last().busy);
+  t.mock.timers.tick(1);assert(stalled.killed);assert.equal(h.last().stage,'idle');
+  assert.match(h.last().detail,/did not open/);
+  await h.send('mic');const fresh=h.children[1];
+  stalled.line('READY');stalled.line('PCM AQI=');stalled.close();
+  assert.equal(h.last().stage,'capture');
+  fresh.line('READY');fresh.line('PCM AwQ=');await h.send('stop');fresh.close();
+  assert.deepEqual(h.children[2].stdin.read(),core.encodePCM(Buffer.from([3,4])));
+});
+
+test('missing audio times out from the last complete sample, preserving silence for manual retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=fakeHost();t.after(h.end);
+  await h.send('mic');const capture=h.children[0];
+  t.mock.timers.tick(9000);capture.line('READY');
+  t.mock.timers.tick(4900);capture.line('PCM AQI=');
+  t.mock.timers.tick(4900);capture.line('PCM AAA=');
+  t.mock.timers.tick(4999);assert.equal(h.last().stage,'listening');
+  t.mock.timers.tick(1);assert(capture.killed);assert.equal(h.last().stage,'idle');
+  assert.match(h.last().detail,/Retry audio/);
+  capture.line('PCM AwQ=');capture.close();assert.equal(h.children.length,1);
+  await h.send('mic');const noData=h.children[1];noData.line('READY');
+  t.mock.timers.tick(5000);assert(noData.killed);assert(h.last().hasAudio);
+  await h.send('retry');
+  assert.deepEqual(h.children[2].stdin.read(),core.encodePCM(Buffer.from([1,2,0,0])));
+});
+
+test('empty, invalid, oversized and duplicate input events stop capture without automatic transcription',async t=>{
+  const h=fakeHost();t.after(h.end);
+  for(const line of ['PCM ','PCM AQI=!','PCM '+Buffer.alloc(3202).toString('base64'),'READY']){
+    await h.send('mic');const capture=h.children.at(-1);
+    capture.line('READY');capture.line('PCM AQI=');capture.line(line);
+    assert(capture.killed);assert(h.last().hasAudio);capture.close();
+    assert.equal(h.children.at(-1),capture);
+  }
+  await h.send('retry');
+  assert.deepEqual(h.children.at(-1).stdin.read(),core.encodePCM(Buffer.from([1,2])));
+});
+
 test('the five minute buffer ceiling stops once and excludes late data',async t=>{
   const h=fakeHost();t.after(h.end);
   await h.send('mic');const capture=h.children[0];capture.line('READY');

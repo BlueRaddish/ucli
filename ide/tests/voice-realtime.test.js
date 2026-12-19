@@ -84,6 +84,17 @@ test('disconnect during key review invalidates the returned credential',windows,
   assert.equal(h.last().busy,false);
 });
 
+test('a stalled Realtime microphone disconnects without committing a reply or reusing late audio',windows,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {h,stats}=await setup(t);
+  await h.send('rtConnect');h.results.consent='Stream audio';await h.send('rtRecord');
+  const child=h.children[0];child.line('READY');pcm(child);
+  t.mock.timers.tick(5000);
+  assert(child.killed);assert(!h.last().busy);assert.equal(h.last().realtime.stage,'closed');
+  pcm(child);child.close();
+  assert.equal(stats.bytes,3200);assert.equal(stats.closed,1);assert.equal(stats.finish,0);
+});
+
 test('a limit stops capture without committing a reply, local dictation stays available',windows,async t=>{
   const {h,stats}=await setup(t);
   await h.send('rtConnect');

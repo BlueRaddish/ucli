@@ -89,7 +89,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     }
     const old=job;job=undefined;
     if(old){
-      clearInterval(old.replyTimer);clearTimeout(old.timer);clearTimeout(old.kill);clearInterval(old.watchQuiet);
+      clearInterval(old.replyTimer);clearTimeout(old.timer);clearTimeout(old.idle);clearTimeout(old.kill);clearInterval(old.watchQuiet);
       if(old.kind==='inputs')old.resolve?.([]);
       old.child?.kill();
       if(old.controller){
@@ -123,7 +123,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     child.once('error',()=>fail('Windows speech could not start. Check PowerShell and your installed speech language.'));
     child.once('close',code=>{
       if(job!==task)return;
-      clearTimeout(task.timer);clearTimeout(task.kill);clearInterval(task.watchQuiet);job=undefined;
+      clearTimeout(task.timer);clearTimeout(task.idle);clearTimeout(task.kill);clearInterval(task.watchQuiet);job=undefined;
       if(owner?.id!==project()?.id||!trusted()){task.resolve?.([]);return;}
       try{finish(code,task);}catch(error){task.resolve?.([]);post(error.message);}
     });
@@ -187,18 +187,37 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     task.child.stdin.end(wave);
     post('Starting Windows live recognition…');
   }
-  function streamMicrophone(device,handlers){
+  // Windows can block inside a driver call, before its own polling loop
+  // can report a disconnect. Bound both startup and the gap between frames.
+  function runMicrophone({ready,audio,done},timeout){
+    function expect(active,delay){
+      clearTimeout(active.idle);
+      active.idle=setTimeout(()=>{
+        if(job===active&&!active.kill)interrupt(active.ready?
+          'The microphone stopped returning audio. Check the input.':
+          'The microphone did not open. Check the input and Windows microphone permissions.');
+      },delay);
+    }
     const task=run('capture',(line,active)=>{
-      if(active.kill)return;
+      if(active.kill&&active.source==='realtime')return;
       if(line==='READY'&&!active.ready){
         active.ready=true;
-        handlers.ready();
-      }else if(line.startsWith('PCM ')&&active.ready&&!active.kill){
-        const bytes=Buffer.from(line.slice(4),'base64');
-        if(!bytes.length||bytes.length%2)throw new Error('Invalid microphone data.');
-        handlers.audio(bytes);
-      }else throw new Error('Unexpected microphone event.');
-    },code=>handlers.done(code),25000);
+        expect(active,5000);
+        return ready();
+      }
+      if(!active.ready||!line.startsWith('PCM '))throw new Error('Unexpected microphone event.');
+      // A WinMM frame contains at most 100 ms of mono PCM16 at 16 kHz.
+      const packet=line.slice(4),bytes=Buffer.from(packet,'base64');
+      if(!bytes.length||bytes.length>3200||bytes.length%2||bytes.toString('base64')!==packet)
+        throw new Error('The microphone returned incomplete audio.');
+      expect(active,5000);
+      audio(bytes);
+    },done,timeout);
+    expect(task,12000);
+    return task;
+  }
+  function streamMicrophone(device,handlers){
+    const task=runMicrophone(handlers,25000);
     task.source='realtime';
     const control={
       stop(){
@@ -209,7 +228,7 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
       abort(){
         if(job!==task)return;
         job=undefined;
-        clearTimeout(task.timer);clearTimeout(task.kill);task.child.kill();
+        clearTimeout(task.timer);clearTimeout(task.idle);clearTimeout(task.kill);task.child.kill();
       }
     };
     try{task.child.stdin.write(device.token+'\n');}
@@ -221,22 +240,19 @@ function createVoice(context,{project,projects,appendDraft,models,activity,snaps
     if(realtime.active()||job||choosing||(!panel.visible&&source!=='global'))return;
     const chunks=[];
     let size=0;
-    const task=run('capture',(line,active)=>{
-      if(line==='READY'){
-        active.ready=true;
-        post('Listening · '+input.label);
-      }else if(line.startsWith('PCM ')&&active.ready){
-        const bytes=Buffer.from(line.slice(4),'base64');
+    const task=runMicrophone({
+      ready(){post('Listening · '+input.label);},
+      audio(bytes){
         const remaining=MAX_MS*32-size;
-        if(bytes.length%2)throw new Error('The microphone returned incomplete audio.');
         if(remaining>0){chunks.push(bytes.subarray(0,remaining));size+=Math.min(bytes.length,remaining);}
         if(size===MAX_MS*32)stop();
+      },
+      done(code){
+        if(!size)return post('No sound captured. Check the input and Windows microphone permissions.');
+        lastWave=encodePCM(Buffer.concat(chunks,size));previousTake=undefined;
+        if(code!==0)return post('Capture was interrupted. Use Retry to transcribe the partial take.');
+        transcribe('the recording');
       }
-    },code=>{
-      if(!size)return post('No sound captured. Check the input and Windows microphone permissions.');
-      lastWave=encodePCM(Buffer.concat(chunks,size));previousTake=undefined;
-      if(code!==0)return post('Capture was interrupted. Use Retry to transcribe the partial take.');
-      transcribe('the recording');
     },MAX_MS+15000);
     task.partial=()=>size?encodePCM(Buffer.concat(chunks,size)):undefined;
     task.source=source;task.held=held;

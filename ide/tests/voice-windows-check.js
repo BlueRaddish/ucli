@@ -8,7 +8,22 @@ const {codeFixture,destination,gestureClock}=require('./voice-fixture');
 
 const gateTest=String.raw`
 public static class GateTest {
+  static void Reject(Action observe){
+    try{observe();}catch(InvalidOperationException){return;}
+    throw new Exception("Disconnected or damaged buffer accepted.");
+  }
   public static void Verify(){
+    var progress=new UcliCapture.InputProgress();
+    if(progress.Poll(0,3200,3200,100)!=-1 || progress.Poll(1,0,3200,3000)!=0)
+      throw new Exception("Unready header counted as audio.");
+    Reject(delegate{progress.Poll(1,0,3200,3501);});
+    progress=new UcliCapture.InputProgress();
+    if(progress.Poll(1,3200,3200,3200)!=3200 || progress.Poll(1,2,3200,6500)!=2 ||
+        progress.Poll(1,0,3200,9999)!=0)throw new Exception("Valid frame lost.");
+    Reject(delegate{progress.Poll(0,3200,3200,10001);});
+    Reject(delegate{progress.Poll(1,3202,3200,10002);});
+    Reject(delegate{progress.Poll(1,3,3200,10003);});
+    Reject(delegate{progress.Poll(1,3202,3202,10004);});
     string name=@"Local\UCLI-Voice-Synthetic-"+Guid.NewGuid().ToString("N");
     int starts=0;
     using(var entered=new ManualResetEvent(false))

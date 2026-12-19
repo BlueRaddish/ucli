@@ -109,15 +109,29 @@ public static class UcliCapture {
   static void Check(uint code){
     if(code!=0)throw new InvalidOperationException("Input device unavailable.");
   }
-  static bool Write(IntPtr address){
+  const int FrameBytes=3200;
+  public sealed class InputProgress {
+    long received;
+    // -1 is pending, 0 is a returned empty header. Neither is a sample,
+    // even if a disconnected driver keeps completing empty headers.
+    public int Poll(uint flags,uint recorded,uint capacity,long now){
+      bool done=(flags&1)!=0;
+      if(done && (capacity!=FrameBytes || recorded>capacity || (recorded&1)!=0))
+        throw new InvalidOperationException("Invalid input buffer.");
+      if(done && recorded>0)received=now;
+      else if(now-received>3500)throw new InvalidOperationException("Device stopped.");
+      return done?(int)recorded:-1;
+    }
+  }
+  static int Write(IntPtr address,InputProgress progress,long now){
     Header header=(Header)Marshal.PtrToStructure(address,typeof(Header));
-    if((header.flags&1)==0)return false;
-    if(header.recorded>0 && header.recorded<=header.size){
-      byte[] pcm=new byte[header.recorded];
+    int count=progress.Poll(header.flags,header.recorded,header.size,now);
+    if(count>0){
+      byte[] pcm=new byte[count];
       Marshal.Copy(header.data,pcm,0,pcm.Length);
       Console.WriteLine("PCM "+Convert.ToBase64String(pcm));
     }
-    return true;
+    return count;
   }
   public static void Start(){
     string request=Console.ReadLine();
@@ -151,9 +165,9 @@ public static class UcliCapture {
     Check(waveInOpen(out handle,index,ref fmt,IntPtr.Zero,IntPtr.Zero,0));
     try {
       for(int i=0;i<headers.Length;i++){
-        buffers[i]=Marshal.AllocHGlobal(3200);
+        buffers[i]=Marshal.AllocHGlobal(FrameBytes);
         headers[i]=Marshal.AllocHGlobal((int)headerSize);
-        Marshal.StructureToPtr(new Header{data=buffers[i],size=3200},headers[i],false);
+        Marshal.StructureToPtr(new Header{data=buffers[i],size=FrameBytes},headers[i],false);
         Check(waveInPrepareHeader(handle,headers[i],headerSize));
         prepared++;
         Check(waveInAddBuffer(handle,headers[i],headerSize));
@@ -164,19 +178,18 @@ public static class UcliCapture {
       watch.Start();
       Console.WriteLine("READY");
       int cursor=0;
-      long received=0;
+      var progress=new InputProgress();
       while(!stopping && watch.ElapsedMilliseconds<299900){
-        if(Write(headers[cursor])){
-          received=watch.ElapsedMilliseconds;
+        int written=Write(headers[cursor],progress,watch.ElapsedMilliseconds);
+        if(written>=0){
           Check(waveInAddBuffer(handle,headers[cursor],headerSize));
           cursor=(cursor+1)%headers.Length;
-        }else{
-          if(watch.ElapsedMilliseconds-received>3500)throw new InvalidOperationException("Device stopped.");
-          Thread.Sleep(20);
         }
+        if(written<=0)Thread.Sleep(20);
       }
+      watch.Stop();
       Check(waveInReset(handle));
-      for(int k=0;k<headers.Length;k++)Write(headers[(cursor+k)%headers.Length]);
+      for(int k=0;k<headers.Length;k++)Write(headers[(cursor+k)%headers.Length],progress,watch.ElapsedMilliseconds);
     } finally {
       waveInReset(handle);
       for(int i=0;i<prepared;i++)waveInUnprepareHeader(handle,headers[i],headerSize);
