@@ -257,6 +257,22 @@ class ModelFixture:
         wait_for(ready, 'selected local route')
         check(MODEL in agent.locator('#model').inner_text() and 'effort low' in agent.locator('#route-info').inner_text(),
               'Agent selects the synthetic local model and its advertised effort')
+        action('tool',name='modelDiagnostics')
+        enter('Provider capabilities', 'Ollama')
+        enter('Ollama ·', 'Refresh catalog only')
+        confirm('Refresh catalog', self.endpoint, 'No prompt')
+        enter('Cached catalog · Ollama', MODEL)
+        confirm('Check local model', DIGEST, 'Text support and effort unverified')
+        summary = native.locator('.monaco-dialog-box')
+        summary.wait_for()
+        check(all(term in summary.inner_text() for term in
+                  ['Local model checked', MODEL, 'cloud disabled', 'low', 'high', '8192', DIGEST]),
+              'Catalog refresh checks the exact local weights, effort, context and cloud policy')
+        native.evaluate('document.querySelector(".monaco-dialog-box .monaco-button").click()')
+        wait_for(ready, 'return from model inspection')
+        check(MODEL in pin('model').inner_text() and 'low' in pin('effort').inner_text()
+              and self.turns == 0 and agent.locator('#prompt').input_value() == DRAFT,
+              'Checking the catalog leaves selection, effort and unsent draft intact')
         pin('account').click()
         confirm('Cancel', 'Local Ollama models use no account')
         wait_for(ready, 'dismissed local account help')
@@ -348,7 +364,7 @@ class ModelFixture:
         wait_for(lambda: latest(1, 'waiting', FIRST.splitlines()[0]), 'quiet stream still listening')
         check('Still listening' in agent.locator('.reply-status').inner_text() and
               agent.locator('#prompt').input_value() == 'Next unsent question' and
-              agent.locator('#stop-model').is_visible() and self.turns == 1 and not ready(),
+              agent.evaluate('document.getElementById("stop-model").getClientRects().length > 0') and self.turns == 1 and not ready(),
               'A quiet partial stream shows waiting while preserving the draft, stop control and single request')
         self.release.set()
         wait_for(lambda: latest(1, 'finished', 'Complete ☕') and ready(), 'complete first turn')

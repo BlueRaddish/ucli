@@ -747,7 +747,7 @@ test('a quiet partial stream stays stoppable and resumes without persisting a fa
   const {view,client,end}=await runningCodex(t);
   const latest=()=>view.models.messages('conversation').at(-1);
   try {
-    assert.equal(latest().waiting,false);
+    assert.equal(Object.hasOwn(latest(),'waiting'),false);
     await delay(10100);
     await waitFor(()=>view.renders.at(-1)?.waiting);
     assert.equal(view.result().state,'running');
@@ -756,10 +756,10 @@ test('a quiet partial stream stays stoppable and resumes without persisting a fa
     assert.equal(latest().answer,'first');
     client.emitTurn('item/agentMessage/delta',{delta:' again'});
     await waitFor(()=>view.renders.at(-1)?.answer==='first again');
-    assert.equal(latest().waiting,false);
+    assert.equal(Object.hasOwn(latest(),'waiting'),false);
     end('completed');
     await view.done();
-    assert.equal(latest().waiting,false);
+    assert.equal(Object.hasOwn(latest(),'waiting'),false);
     assert.equal(client.turns.length,1);
   } finally {
     if (view.models.status().busy) await view.models.stop();

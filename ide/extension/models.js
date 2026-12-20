@@ -95,7 +95,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         .slice(0,6).reverse().map(run => ({
           id:run.id,model:display(run.route) + ' · ' + run.route.name,prompt:run.messages.at(-1).content,
           answer:run.answer,state:run.state,note:note(run),events:events(run),
-          waiting:active?.run===run && active.waiting===true && run.state==='running'
+          ...(active?.run===run && active.waiting && run.state==='running'?{waiting:true}:{})
         }));
     } catch { return []; } // status() exposes invalid storage and disables sending.
   }

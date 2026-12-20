@@ -25,7 +25,9 @@ Confirming a connection runs the selected application and may contact its provid
 
 ### Check capabilities and recover a connection
 
-Open **Model connections → Provider capabilities**. This view reads existing observations only. The first screen separates application discovery, version, account status and the last check. Select a provider for a detailed capability report. A filename match cannot establish a working application or a signed-in account. Even a successful catalog check cannot guarantee a future response.
+Open **Model connections → Provider capabilities**. The opening screen reads existing observations only. The first screen separates application discovery, version, account status and the last check. Select a provider for a detailed capability report. A filename match cannot establish a working application or a signed-in account. Even a successful catalog check cannot guarantee a future response.
+
+**Refresh catalog only** checks available models without repinning the project or sending a prompt. Review the local endpoint or confirm the selected Codex or direct API connection. Under Ollama, select a row and choose **Check local model** to confirm the exact weights, text support, effort choices and reported context. If a local check fails, earlier results are labelled with their original time. A new account check discards the previous account's results. Claude Code model names remain manual.
 
 | Provider | Integrated requests | Catalog and recovery |
 | --- | --- | --- |
