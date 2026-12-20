@@ -492,7 +492,33 @@ function createRoutes(context, {project, refresh, ensure, reason}) {
   }
   async function diagnostics(id){
     ensure(id);
-    return inspect({ui,id,project,ensure,summary:connectionStatus(),cached:key=>reports.get(id,key),
+    const original=state(id);
+    function guard(){
+      ensure(id);
+      if(state(id)!==original)throw Error('Project settings changed. Open provider capabilities again.');
+    }
+    return inspect({ui,id,project,ensure:guard,route:original.route,summary:connectionStatus(),cached:key=>reports.get(id,key),
+      refreshCatalog:async (key,item)=>{
+        guard();
+        requireAllowed(id,key);
+        if(key==='ollama'){
+          const {items}=await check(id);
+          guard();
+          if(item){
+            const exact=items.find(m=>m.name===item.name&&m.digest===item.digest);
+            if(!exact)throw Error('Local weights changed. Refresh the catalog and review the new digest.');
+            await inspectLocal(id,exact);
+          }
+        }else{
+          const route=original.route;
+          if(!['codex','anthropic'].includes(key)||route?.provider!==key||!providers.usable(id,route))
+            throw Error('Select the original connection in the model picker before refreshing.');
+          // Includes the existing explicit connection approval and binding check.
+          await verify(id,route);
+        }
+        guard();
+        return connectionStatus().providers.find(p=>p.id===key);
+      },
       launchers:()=>vscode.commands.executeCommand('ucli.nativeConnections'),
       openTerminal:()=>vscode.commands.executeCommand('ucli.openAgent'),
       providerAction:async key=>{

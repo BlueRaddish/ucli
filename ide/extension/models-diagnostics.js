@@ -3,6 +3,8 @@
 // The control API is deliberately an allowlist. Never spread records from
 // workspace storage or native tools into a response.
 const {launcherStatus}=require('./models-native');
+const {catalog,stateOf,browse}=require('./models-connections');
+const ollama=require('./models-ollama');
 const matrix=[
   {id:'codex',label:'Codex',connection:'ChatGPT profile',catalog:'reported',effort:'reported',
     usage:'account windows',text:true,resume:true,terminal:true,tools:'read-only sandbox',
@@ -70,8 +72,16 @@ function createDiagnostics(){
   const reports=new Map();
   function update(id,key,values){
     const index=id+':'+key;
-    const prior=values.check==='checking'?{}:reports.get(index);
-    reports.set(index,{...prior,...values,checkedAt:Date.now()});
+    const prior=reports.get(index);
+    const next={...(values.check==='checking'?{}:prior),...values,checkedAt:Date.now()};
+    // Only the fixed loopback service has a historical catalog. Starting
+    // any credentialed check discards the previous connection's entries.
+    if(key==='ollama'&&values.check==='checking'){
+      const last=catalog(key,prior);
+      if(last?.items?.length)next.previous={items:last.items,checkedAt:last.checkedAt};
+    }
+    if(values.check==='passed')delete next.previous;
+    reports.set(index,next);
   }
   const get=(id,key)=>reports.get(id+':'+key);
   function snapshot(id,{route,presets},usable){
@@ -95,7 +105,7 @@ function createDiagnostics(){
       return {id:key,label:entry.label,selected,connection:entry.connection,binding,versionSupport:support(key,report),
         application:app,version:version(report?.version),account,
         check:report?.check||'unchecked',checkedAt:time(report?.checkedAt),launcherCheckedAt:time(file?.checkedAt),
-        catalog:entry.catalog,cachedCount:report?.items?.length??null,
+        catalog:entry.catalog,cachedCount:catalog(key,report,route,usable)?.items?.length??null,
         savedPin:!!saved,lastSavedCheck:time(saved?.checkedAt),
         capabilities:{text:entry.text,terminal:entry.terminal,tools:entry.tools,effort:entry.effort,
           usage:entry.usage,exactResume:entry.resume,steering:false,stopListening:entry.text,remoteCancellation:false}};
@@ -105,7 +115,7 @@ function createDiagnostics(){
   return {update,get,snapshot};
 }
 
-async function inspect({ui,project,id,ensure,summary,cached,providerAction,launchers,openTerminal}){
+async function inspect({ui,project,id,ensure,summary,cached,providerAction,launchers,openTerminal,route,refreshCatalog}){
   const rows=summary.providers.map(p=>({label:p.label,provider:p,
     description:p.connection+' · '+(p.capabilities.text&&!p.allowed?'blocked by project policy':p.check),
     detail:p.application+' · version '+(p.version||'unknown')+' · account '+p.account+
@@ -115,11 +125,18 @@ async function inspect({ui,project,id,ensure,summary,cached,providerAction,launc
   if(!picked)return;
   ensure(id);
   const p=picked.provider,entry=matrix.find(r=>r.id===p.id);
+  const status=stateOf(p,route,cached(p.id));
   const controls=[
-    {label:'Inspect capabilities',action:'details',description:p.capabilities.text?'Reviewed text requests':'No integrated model execution'}
+    {label:'Inspect capabilities',action:'details',description:p.capabilities.text?'Reviewed text requests':'No integrated model execution',
+      detail:status}
   ];
-  if(p.cachedCount)controls.push({label:'Browse cached catalog…',action:'cache',description:p.cachedCount+' models · last check'});
-  if(p.allowed)controls.push({label:p.id==='ollama'?'Refresh installed models…':'Connect or reconnect…',action:'connect',
+  if(p.cachedCount)controls.push({label:'Browse cached catalog…',action:'cache',
+    description:p.cachedCount+' models · '+(p.check==='passed'?'last check':'earlier cache')});
+  const refreshable=refreshCatalog&&p.allowed&&(p.id==='ollama'||
+    (p.selected&&['codex','anthropic'].includes(p.id)&&p.account!=='key required'));
+  if(refreshable)controls.push({label:'Refresh catalog only…',action:'refresh',
+    description:'Recheck availability · keep the project selection'});
+  if(p.allowed)controls.push({label:p.id==='ollama'?'Choose installed model…':'Connect or reconnect…',action:'connect',
     description:p.id==='anthropic'?'Separate paid API key':'Review the connection first'});
   if(entry.terminal||p.id==='muse')controls.push({label:'Check launcher filenames…',action:'files',description:'No execution'});
   if(entry.terminal)controls.push({label:'Open native launch picker…',action:'open',
@@ -130,20 +147,20 @@ async function inspect({ui,project,id,ensure,summary,cached,providerAction,launc
   if(selected.action==='connect')return providerAction(p.id);
   if(selected.action==='files')return launchers();
   if(selected.action==='open')return openTerminal();
-  if(selected.action==='cache'){
-    const latest=cached(p.id);
-    const row=await ui.showQuickPick((latest?.items||[]).map(m=>({label:m.name,model:m,
-      description:m.efforts?.length?'Effort · '+m.efforts.join(', '):!m.efforts?'Check effort on selection':'Default effort',
-      detail:entry.tools+' · select through the model picker to recheck availability'})),
-      {title:'Cached catalog · '+p.label,placeHolder:'Read only · last reported entries, availability can change'});
-    if(!row)return;
+  const browser={ui,ensure,id,route,cached,refreshCatalog};
+  if(selected.action==='cache'&&p.cachedCount)return browse(browser,p,entry);
+  if(selected.action==='refresh'&&refreshable){
+    if(p.id==='ollama'){
+      const button='Refresh catalog';
+      const confirmation=await ui.showInformationMessage('Check installed models?',{modal:true,
+        detail:'Read the Ollama version, cloud setting and local model list from '+ollama.endpoint+
+          '. No prompt, installation or selection change.'},button);
+      if(confirmation!==button)return;
+      ensure(id);
+    }
+    const updated=await refreshCatalog(p.id);
     ensure(id);
-    return ui.showInformationMessage(p.label+' · '+row.label,{modal:true,detail:[
-      'Cached · '+new Date(latest.checkedAt).toLocaleString(),row.description,
-      row.model.digest?'Weights · '+row.model.digest:'',
-      row.model.context?'Last reported context · '+row.model.context+' tokens':'',
-      'Tools · '+entry.tools,entry.recovery
-    ].filter(Boolean).join('\n\n')});
+    return browse(browser,updated,entry);
   }
   const when=v=>v?new Date(v).toLocaleString():'never';
   await ui.showInformationMessage(p.label+' · capability details',{modal:true,detail:[
@@ -154,6 +171,7 @@ async function inspect({ui,project,id,ensure,summary,cached,providerAction,launc
     p.capabilities.text&&!p.allowed?'Project model permissions block integrated checks and requests.':'',
     p.savedPin?'Saved selection or preset · '+when(p.lastSavedCheck):'No saved pin',
     'Catalog · '+p.catalog+' · effort '+entry.effort+' · usage '+entry.usage,
+    status,
     'Tools · '+entry.tools+' · exact resume '+(entry.resume?'requires a matched completed turn':'unavailable'),
     p.id==='codex'?'During a supported active turn, open its attempt to review steering or interruption. Only a final status confirms interruption.':
     entry.text?'Stop listening disconnects the stream. Remote cancellation and live steering are unavailable.':
