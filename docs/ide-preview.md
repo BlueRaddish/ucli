@@ -1,6 +1,8 @@
-# UCLI 0.19.0 development preview
+# UCLI 0.20.0 development preview
 
 This build puts work from phases 2–10 in the editor. Windows editor checks use disposable projects. Live account, voice hardware and physical device acceptance remain open. The [roadmap](ide-roadmap.md) keeps those boxes open.
+
+To try the new model controls, open **Model connections → Provider capabilities** and choose **Refresh catalog only** for an eligible connection. The selection and draft stay in place. For an interrupted Codex stream, use **Attempts → Check Codex outcome** to inspect the last recorded turn without sending anything again.
 
 ## Open the preview
 
