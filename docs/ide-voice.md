@@ -36,6 +36,9 @@ UCLI limits each connection to three minutes, three turns and 256 output tokens 
 3. Stop to transcribe the whole take with the installed Windows dictation
    engine. Takes are limited to five minutes. Escape cancels a pending or
    active action. A short hold released during device startup cancels capture.
+   Voice stops a stalled microphone after 12 seconds of startup or five
+   seconds without usable samples during capture. Ordinary silence still
+   provides samples. Realtime disconnects without requesting a new reply.
    If the microphone disconnects and returns partial audio, **Retry audio**
    can transcribe what arrived. Losing focus during local capture stops
    recording and keeps any complete audio received so far for retry.

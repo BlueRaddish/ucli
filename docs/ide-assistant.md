@@ -67,7 +67,9 @@ microphone or speaker, the cue is skipped without retry.
 
 **Allow through quiet hours** selects which enabled event types may
 interrupt silence across editor messages, Windows banners and sounds.
-The default is none. Deferred items still due at the end of quiet hours
+The default is none. UCLI checks the delivery rules again just before
+sending. If quiet hours have started, eligible items wait for catch-up
+even across an editor restart. Deferred items still due at the end of quiet hours
 produce at most one grouped notification per channel. **Choose local log types** separately
 enables a count log, including during quiet hours. **View delivery log** lists
 up to 100 time, type and count entries in this workspace. Counts reflect
