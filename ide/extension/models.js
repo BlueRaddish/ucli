@@ -94,7 +94,8 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       return rows(id).filter(run => (run.conversationId || '') === (conversationId || ''))
         .slice(0,6).reverse().map(run => ({
           id:run.id,model:display(run.route) + ' · ' + run.route.name,prompt:run.messages.at(-1).content,
-          answer:run.answer,state:run.state,note:note(run),events:events(run)
+          answer:run.answer,state:run.state,note:note(run),events:events(run),
+          waiting:active?.run===run && active.waiting===true && run.state==='running'
         }));
     } catch { return []; } // status() exposes invalid storage and disables sending.
   }
@@ -185,7 +186,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
     };
     task.checkpoint=save;
     await save();
-    let dispatched = false, renderTimer, release;
+    let dispatched = false, renderTimer, waitingTimer, release;
     try {
       assertCurrent(task);
       // Prepare the view for an explicit Show stream without opening a pane.
@@ -224,6 +225,14 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
         refreshStream();
       };
       const changed = async immediate => {
+        // Silence is a view hint only. A quiet provider can still be working.
+        task.waiting=false;
+        clearTimeout(waitingTimer);
+        if (run.answer) waitingTimer=setTimeout(()=>{
+          if (active!==task || controller.signal.aborted || run.state!=='running') return;
+          task.waiting=true;
+          render();
+        },10000);
         // Deliver a trailing refresh even if this is the last chunk before a
         // long wait. Completed turns and project switches cannot repaint it.
         const wait = 500 - (Date.now() - lastRender);
@@ -286,6 +295,7 @@ function createModels(context, {project, refresh, refreshStream = refresh}) {
       run.state = dispatched ? 'unknown' : 'not sent';
       run.cause = controller.signal.aborted ? 'cancel' : failure(error);
     } finally {
+      clearTimeout(waitingTimer);
       clearTimeout(renderTimer);
       clearTimeout(checkpointTimer);
       try { release?.(); }

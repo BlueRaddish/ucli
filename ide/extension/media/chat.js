@@ -154,8 +154,10 @@ function updateReply(block,run){
   const status=block.querySelector('.reply-status');
   const issue=['unknown','failed','interrupted','not sent'].includes(run.state);
   status.classList.toggle('issue',issue);
-  updateText(block.querySelector('.state'),run.state);
-  updateText(status,[replyStatus(run),run.note].filter(Boolean).join(' '));
+  const waiting=run.state==='running' && run.waiting;
+  updateText(block.querySelector('.state'),waiting?'waiting':run.state);
+  updateText(status,waiting?'No new text or activity for 10 seconds. Still listening.':
+    [replyStatus(run),run.note].filter(Boolean).join(' '));
   activity.hidden=!events.length;
   if(events.length){
     updateText(activity.querySelector('summary'),'Activity ('+events.length+') · '+events.at(-1));

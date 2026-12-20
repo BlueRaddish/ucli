@@ -345,10 +345,16 @@ class ModelFixture:
         wait_for(lambda: action('state')['draft']=='Next unsent question', 'typing during stream')
         agent.evaluate('document.querySelector(".model-request").open=true')
         capture('model-stream.png')
+        wait_for(lambda: latest(1, 'waiting', FIRST.splitlines()[0]), 'quiet stream still listening')
+        check('Still listening' in agent.locator('.reply-status').inner_text() and
+              agent.locator('#prompt').input_value() == 'Next unsent question' and
+              agent.locator('#stop-model').is_visible() and self.turns == 1 and not ready(),
+              'A quiet partial stream shows waiting while preserving the draft, stop control and single request')
         self.release.set()
         wait_for(lambda: latest(1, 'finished', 'Complete ☕') and ready(), 'complete first turn')
         check(agent.evaluate('document.querySelector(".model-request").open') and
               agent.locator('#prompt').input_value()=='Next unsent question' and
+              'Still listening' not in agent.locator('.reply-status').inner_text() and
               'Incomplete block' not in agent.locator('.answer').inner_text(),
               'Finishing a split UTF-8 stream preserves expanded details and the next draft')
         agent.locator('#prompt').fill(DRAFT)
