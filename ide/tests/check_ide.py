@@ -726,6 +726,25 @@ def main():
               'A saved SSH destination reopens without starting a connection')
         close_picker()
         if os.environ.get('UCLI_CHECK_SSH')=='1':
+            # Complete two local schedule slots before the SSH endpoint exists.
+            # Only the three allowlisted snapshots go into the SFTP fixture.
+            job=PROOF/'offline-job'
+            source=PROOF/'worker-input.txt'
+            source.write_bytes(b'Local worker receipt check.')
+            def job_cli(command,*args,expected=0):
+                env={key:os.environ[key] for key in ('SystemRoot','TEMP','TMP','WINDIR') if key in os.environ}
+                result=subprocess.run([shutil.which('node.exe'),ROOT/'worker/cli.js',command,job,*args],
+                                      cwd=PROOF,env=env,capture_output=True,timeout=10,creationflags=subprocess.CREATE_NO_WINDOW)
+                assert result.returncode==expected,(command,result.returncode,result.stderr[:300])
+                return json.loads(result.stdout)
+            start=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=90)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            setup=job_cli('init','--mode','local','--input',source,'--start',start,'--count','2','--every','90','--grace','60')
+            plan=job_cli('review')
+            assert plan['job']['mode']=='local' and plan['text']==source.read_text() and plan['job']['count']==2
+            task=job_cli('run','--approve',plan['approval'],expected=3)
+            assert task['jobId']==setup['jobId'] and task['missed']==1 and task['state']=='finished'
+            before={p:p.read_bytes() for p in job.rglob('*') if p.is_file()}
+            assert not (job/'run-0001/result.txt').exists() and task['occurrence']==2
             ssh=action('sshFixture',step='info')
             host=ssh['host']
             def approve_ssh(label,expected):
@@ -763,6 +782,33 @@ def main():
             open_agent_shell(2)
             second=action('sshFixture',step='disconnect')
             check(second['connections']==2 and second['exec']==0,'Reconnecting starts a shell without replaying a remote task')
+            action('tool',name='remote')
+            enter('Remote connections','Open SSH workspace')
+            enter('OpenSSH destination',host)
+            enter(host+' ·','Inspect worker')
+            enter('Worker status ·','/qa/status.json')
+            approve_ssh('Read worker status','/qa/status.json')
+            dialog=native.locator('.monaco-dialog-box')
+            def wait_worker(title):
+                deadline=time.monotonic()+10
+                while time.monotonic()<deadline:
+                    if dialog.count()==1 and title in dialog.inner_text():
+                        return dialog.inner_text()
+                    time.sleep(.06)
+                raise TimeoutError(title)
+            status=wait_worker('Review result')
+            check(task['jobId'] in status and '2 of 2 · 1 missed' in status and 'finished' in status,
+                  'A separate local worker reports one missed and one finished occurrence over authenticated SFTP')
+            native.evaluate('Array.from(document.querySelectorAll(".monaco-dialog-box .monaco-button")).find(e=>e.innerText.trim()==="Review result").click()')
+            wait_worker('Read worker receipt')
+            approve_ssh('Read worker receipt','/qa/run-0002/receipt.json')
+            wait_worker('Read worker output')
+            approve_ssh('Read worker output','/qa/run-0002/result.txt')
+            summary=wait_worker('Result matches worker receipt')
+            check('Offline text report' in summary and hashlib.sha256(source.read_bytes()).hexdigest() in summary and
+                  before=={p:p.read_bytes() for p in job.rglob('*') if p.is_file()},
+                  'The exact result matches the worker receipt and inspection leaves every claim unchanged')
+            native.evaluate('document.querySelector(".monaco-dialog-box .monaco-button").click()')
             action('tool',name='remote')
             enter('Remote connections','Forward a port')
             enter('OpenSSH destination',host)

@@ -50,6 +50,7 @@ async function run(editorCallback=undefined){
   const hostKey=utils.generateKeyPairSync('ed25519'),userKey=utils.generateKeyPairSync('ed25519');
   const approved=utils.parseKey(userKey.public);
   const stats={verified:0,opens:0,reads:0,closes:0,requests:0,forwards:0,banners:0,exec:0};
+  const snapshots=new Map([[remoteFile,contents]]);
   const clients=new Set(),children=new Set(),sockets=new Set(),faults=[];
   let tunnel,sshPort,appPort,hold,probe,activeShell;
   const app=http.createServer((req,res)=>{
@@ -102,20 +103,21 @@ async function run(editorCallback=undefined){
         });
         session.on('sftp',allow=>{
           const sftp=allow(),handle=Buffer.from('only');
-          let open=false;
+          let open=false,selected;
           sftp.on('error',()=>{});
           sftp.on('OPEN',(id,file,flags)=>{
-            if(open||file!==remoteFile||flags!==mode.READ)return sftp.status(id,status.PERMISSION_DENIED);
+            if(open||!snapshots.has(file)||flags!==mode.READ)return sftp.status(id,status.PERMISSION_DENIED);
             ++stats.opens;
+            selected=snapshots.get(file);
             open=true;
             sftp.handle(id,handle);
           });
           sftp.on('READ',(id,key,offset,length)=>{
             if(!open||!key.equals(handle)||!Number.isSafeInteger(offset)||offset<0||length>16384)
               return sftp.status(id,status.PERMISSION_DENIED);
-            if(offset>=contents.length)return sftp.status(id,status.EOF);
+            if(offset>=selected.length)return sftp.status(id,status.EOF);
             ++stats.reads;
-            sftp.data(id,contents.subarray(offset,offset+Math.min(length,7001)));
+            sftp.data(id,selected.subarray(offset,offset+Math.min(length,7001)));
           });
           sftp.on('CLOSE',(id,key)=>{
             if(!open||!key.equals(handle))return sftp.status(id,status.FAILURE);
@@ -203,7 +205,7 @@ async function run(editorCallback=undefined){
     if(editorCallback){
       await fs.writeFile(key,userKey.private,{mode:0o600,flag:'wx'});
       await fs.writeFile(known,trust(hostKey.public),{mode:0o600,flag:'wx'});
-      await Promise.race([editorCallback({host,sshPort,appPort,start,remoteFile,contents,stats,
+      await Promise.race([editorCallback({host,sshPort,appPort,start,remoteFile,contents,stats,snapshots,
         terminalArgs:()=>['-T',...isolatedArgs(transport.argsFor(host,'terminal'))],
         endShell(){
           assert(activeShell);

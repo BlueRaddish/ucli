@@ -1,7 +1,7 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const transport=require('./remoteTransport');
-const {parseStatus,related}=require('./workerStatus');
+const {parseStatus,related,parseReceipt,verifyResult}=require('./workerStatus');
 function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,ssh=transport}){
   const ui=vscode.window;
   const sessions=new Map(),tunnels=new Map(),reads=new Set(),history=new Map(),copies=new Map();
@@ -133,19 +133,32 @@ function createWorkspaces(context,{vscode,project,ensure,recordTerminal,openWeb,
       stamp(p,host,'Worker report · '+report.status);
       const actions=['Refresh'];
       if(report.receipt)actions.push('Review receipt');
-      if(report.result)actions.push('Review result');
+      if(report.receipt&&report.result)actions.push('Review result');
       const answer=await ui.showInformationMessage('Worker · '+host,{modal:true,detail:report.detail},...actions);
       if(!answer)return;
       check(p);
       if(answer==='Refresh')continue;
-      const next=related(file,answer==='Review receipt'?report.receipt:report.result);
-      if(!ssh.validPath(next))throw Error('Use a valid absolute file path.');
-      if(!await approval(p,host,'Read worker output',next+'\n\nCheck the exact path. Output is untrusted. No changes will be applied.'))return;
-      let text;
-      try{text=await get(next);}
-      catch(error){stamp(p,host,'Worker output read failed');throw error;}
-      stamp(p,host,'Worker output read succeeded');
-      await ui.showInformationMessage('Worker output · '+host,{modal:true,detail:next+'\n\n'+text});
+      if(!['Review receipt','Review result'].includes(answer)||!report.receipt)return;
+      const output=answer==='Review result';
+      const receiptPath=related(file,report.receipt);
+      if(!ssh.validPath(receiptPath))throw Error('Use a valid absolute file path.');
+      if(!await approval(p,host,'Read worker receipt',receiptPath+'\n\nCheck the receipt for this job and occurrence. No result text is read.'))return;
+      try{
+        const receipt=parseReceipt(await get(receiptPath),report);
+        if(!output){
+          stamp(p,host,'Worker receipt matches report');
+          return await ui.showInformationMessage('Worker receipt · '+host,{modal:true,detail:receiptPath+'\n\n'+receipt.detail});
+        }
+        const next=related(file,report.result);
+        if(!ssh.validPath(next))throw Error('Use a valid absolute file path.');
+        if(!await approval(p,host,'Read worker output',[next,receipt.detail,
+          'Compare the file with the receipt from this host. Both are untrusted. No changes will be applied.'].join('\n\n')))return;
+        const text=await get(next);
+        verifyResult(text,receipt);
+        stamp(p,host,'Worker output matches receipt · '+receipt.state);
+        const label=receipt.state==='finished'?'Result':'Partial output · '+receipt.state;
+        await ui.showInformationMessage(label+' matches worker receipt · '+host,{modal:true,detail:next+'\n\n'+text});
+      }catch(error){stamp(p,host,'Worker output unconfirmed · check original host');throw error;}
       return;
     }
   }

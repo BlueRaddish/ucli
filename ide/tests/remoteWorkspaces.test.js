@@ -247,14 +247,50 @@ const when=Date.now();
 const report={schema:'ucli-worker/v1',jobId:require('node:crypto').randomUUID(),mode:'local',
   state:'finished',heartbeatAt:new Date(when).toISOString(),staleAfterMs:30000,occurrence:1,total:1,nextAt:null,
   missed:0,maxTokens:0,maxTotalTokens:0,receipt:'run-0001/receipt.json',result:'run-0001/result.txt'};
-test('worker inspection reviews a report and fetches only the approved occurrence result',async()=>{
-  const s=fake();
-  s.values=[JSON.stringify(report),'Saved offline results'];
+const receiptFor=(output,extras={})=>JSON.stringify({schema:report.schema,jobId:report.jobId,occurrence:1,
+  state:'finished',plannedAt:null,endedAt:report.heartbeatAt,startedAt:report.heartbeatAt,approval:'1'.repeat(64),
+  maxTokens:0,inputSha256:'2'.repeat(64),resultSha256:output===null?null:
+    require('node:crypto').createHash('sha256').update(output).digest('hex'),...extras});
+test('worker result review binds status, receipt and exact UTF-8 output with separate approvals',async()=>{
+  const s=fake(),output='Saved offline results ☕\r\n';
+  s.values=[JSON.stringify(report),receiptFor(output),output];
   s.choices=['Review result'];
+  const prompts=[];
+  s.onPrompt=()=>prompts.push(s.modal);
   await s.run(['workspace','worker'],['demo','/jobs/plan/status.json']);
-  assert.deepEqual(s.reads.map(r=>r.file),['/jobs/plan/status.json','/jobs/plan/run-0001/result.txt']);
-  assert.match(s.display,/Saved offline results/);
+  assert.deepEqual(s.reads.map(r=>r.file),['/jobs/plan/status.json','/jobs/plan/run-0001/receipt.json','/jobs/plan/run-0001/result.txt']);
+  assert.equal(prompts.length,3);
+  s.reads.forEach((row,i)=>assert(prompts[i].includes(row.file)));
+  assert(s.display.endsWith(output));
   assert.equal(s.terminals.length,0);
+  s.dispose();
+});
+test('bad receipt, declined result and edited file never display unverified output',async()=>{
+  for(const change of [{jobId:require('node:crypto').randomUUID()},{occurrence:2},{state:'failed'},
+    {maxTokens:1},{resultSha256:null},{schema:'new'},'decline','tamper']){
+    const s=fake();
+    s.values=[JSON.stringify(report),receiptFor('original',typeof change==='string'?{}:change),'private changed result'];
+    s.choices=['Review result'];
+    const run=()=>s.run(['workspace','worker'],['demo','/job/status.json']);
+    if(change==='decline'){
+      s.onPrompt=()=>{if(s.reads.length===2)s.yes=false;};
+      await run();
+    }else await assert.rejects(run(),/receipt/);
+    assert.equal(s.reads.length,change==='tamper'?3:2);
+    assert(!s.display.includes('private changed result'));
+    assert.equal(s.terminals.length,0);
+    s.dispose();
+  }
+});
+test('between occurrences, receipt review shows only the last matching outcome and safe metadata',async()=>{
+  const s=fake();
+  s.values=[JSON.stringify({...report,total:2,state:'waiting',result:null}),
+    receiptFor(null,{state:'missed',note:'private message'})];
+  s.choices=['Review receipt'];
+  await s.run(['workspace','worker'],['demo','/job/status.json']);
+  assert.equal(s.reads.length,2);
+  assert.match(s.display,/Occurrence 1 · missed/);
+  assert(!s.display.includes('private message'));
   s.dispose();
 });
 test('worker report binds job and occurrence, rejects stale claims or paths outside the job',async()=>{

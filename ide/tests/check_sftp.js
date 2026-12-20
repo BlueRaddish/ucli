@@ -49,7 +49,7 @@ async function check(){
     await assert.rejects(read('binary.txt'),/UTF-8/);
     assert.deepEqual((await fs.readdir(cwd)).sort(),[...fixtures.keys()].sort());
     for(const [name,bytes] of fixtures)assert.deepEqual(await fs.readFile(path.join(cwd,name)),bytes);
-    const {parseStatus,related}=require('../extension/workerStatus');
+    const {parseStatus,related,parseReceipt,verifyResult}=require('../extension/workerStatus');
     const cli=path.resolve(__dirname,'../../worker/cli.js');
     const run=async(...args)=>{
       const {stdout}=await require('node:util').promisify(require('node:child_process').execFile)(
@@ -67,8 +67,11 @@ async function check(){
     await run('run',job,'--approve',plan.approval);
     const completed=parseStatus(await read('job/status.json'),ready.id);
     assert.equal(completed.status,'finished');
-    const receipt=JSON.parse(await read(related('/job/status.json',completed.receipt).slice(1)));
+    const raw=await read(related('/job/status.json',completed.receipt).slice(1));
+    const receipt=JSON.parse(raw),bound=parseReceipt(raw,completed);
     const output=await read(related('/job/status.json',completed.result).slice(1));
+    verifyResult(output,bound);
+    assert.throws(()=>verifyResult(output+'changed',bound),/differs/);
     assert.equal(receipt.jobId,init.jobId);
     assert.equal(receipt.occurrence,1);
     assert.equal(receipt.resultSha256,require('node:crypto').createHash('sha256').update(output).digest('hex'));

@@ -30,6 +30,12 @@ async function start(vscode,transport){
   const ready=Promise.withResolvers(),done=Promise.withResolvers();
   const task=run(async fixture=>{
     const {host,appPort,remoteFile,start,stats,contents}=fixture;
+    const fs=require('node:fs/promises');
+    for(const file of ['status.json','run-0002/receipt.json','run-0002/result.txt']){
+      const bytes=await fs.readFile(path.join(proof,'offline-job',file));
+      assert(bytes.length>0&&bytes.length<16384);
+      fixture.snapshots.set('/qa/'+file,bytes);
+    }
     const port=await bind(0);
     let stream,tab,docCopy,connections=0;
     const tabs=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs);
@@ -39,7 +45,7 @@ async function start(vscode,transport){
       return fixture.terminalArgs();
     };
     transport.readText=(target,file,options)=>{
-      assert.equal(target,host);assert.equal(file,remoteFile);
+      assert.equal(target,host);assert(fixture.snapshots.has(file));
       return original.readText(target,file,{...options,start});
     };
     transport.forward=async(target,remote,local,options)=>{
@@ -94,6 +100,7 @@ async function start(vscode,transport){
           done.resolve();
           await task;
           assert.equal(stats.exec,0);
+          assert.equal(stats.opens,4);assert.equal(stats.closes,4);
           return {...stats,released:true};
         }
       });

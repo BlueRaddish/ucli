@@ -19,7 +19,11 @@ Snapshots and previews require a previously verified host key and working nonint
 
 Use a separately powered, owner-controlled machine. The checkout contains `worker/README.md` and `worker/cli.js`. Initialize a new job directory there, review the input and limits on that host, then approve that exact job. The local report counts text. The optional model path requires existing cloud-disabled Ollama weights. A scheduled job needs a persistent session with the worker running. The IDE never starts remote work or submits credentials from this view.
 
-Choose **Inspect worker** under the saved SSH host and enter the absolute path to `status.json`. Review the read before connecting. Check the job ID, latest occurrence, limits, missed count and last report. Refresh checks the same job. A stale heartbeat or unavailable host cannot confirm the outcome. Review a receipt or result using a separate SFTP read. Files are untrusted snapshots. Use the worker's local status command to recheck the stored result. The Windows acceptance test uses a real local SFTP subsystem over pipes without an authenticated network hop.
+Choose **Inspect worker** under the saved SSH host and enter the absolute path to `status.json`. Review the read before connecting. Check the job ID, latest occurrence, limits, missed count and last report. Refresh checks the same job. A stale heartbeat or unavailable host cannot confirm the outcome. **Review receipt** asks to read the exact occurrence receipt and compares it with the job and run in the displayed report.
+
+**Review result** first checks that receipt, then requests separate approval for the output file. A result opens only when its SHA-256 matches the receipt. UCLI labels incomplete results and leaves the worker untouched. A match confirms consistency between two files supplied by the same host. Both are untrusted snapshots. Use the worker's local status command to recheck the stored result.
+
+Windows checks use a local SFTP subsystem over pipes and a separate loopback SSH server with disposable identities. The editor test reads three snapshots from an offline text job. A separately powered host is still required to check PC-off scheduling.
 
 ## Preview lifetime
 
