@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>UCLI · Real-world testing</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--paper:#fff;--ink:#162436;--muted:#506175;--line:#d5dee6;--accent:#075e55;--wash:#e1f4ed;--warn:#954500;--gold:#fff1db;--focus:#2b5aeb}
+@media(prefers-color-scheme:dark){:root{--bg:#10171f;--paper:#19232f;--ink:#edf3fa;--muted:#b1bfcd;--line:#384858;--accent:#8fefd3;--wash:#133e3a;--warn:#ffcb87;--gold:#4a331c;--focus:#9cb7ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:1140px;padding:26px 30px 60px;margin:auto}
+header,nav,.row,.controls,.links,footer,.brand,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row,footer{justify-content:space-between}
+.brand{font-size:13px;letter-spacing:1px;font-weight:700}
+.logo{font:bold 16px monospace;display:grid;place-items:center;background:var(--accent);color:var(--paper);border-radius:8px;width:32px;height:32px}
+.version,.muted,footer,small{font-size:13px;color:var(--muted);font-weight:400;letter-spacing:0}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,4vw,42px);letter-spacing:-1.5px;margin:22px 0 2px;line-height:1.25}
+h2{font-size:25px;letter-spacing:-.6px;line-height:1.3;margin:10px 0 8px}h3{font-size:16px;margin:21px 0 8px}
+a{color:var(--accent);text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
+button,input,select,textarea{font:inherit;color:inherit}
+button,select,input,.link{padding:8px 13px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-size:14px;min-height:40px}
+button,.link{cursor:pointer;font-weight:600}.link{display:inline-flex;align-items:center;text-decoration:none;gap:8px}
+button:hover,.link:hover{border-color:var(--accent);color:var(--accent)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.primary,.primary:hover{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+nav{border-bottom:1px solid var(--line);margin:22px 0 18px;gap:20px}
+nav button{background:none;border:0;border-radius:0;border-bottom:3px solid transparent;padding:11px 0;color:var(--muted)}
+nav [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#progress{margin-left:auto;color:var(--muted);font-size:13px}
+#board{display:grid;grid-template-columns:minmax(240px,31%) minmax(0,1fr);gap:20px;align-items:start}
+.panel,dialog{border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:24px;min-width:0}
+aside.panel{padding:8px}
+#list button{display:flex;width:100%;font-size:14px;align-items:center;text-align:left;gap:10px;border:1px solid transparent;min-height:52px;padding:8px 10px;background:transparent}
+#list button:hover{border-color:var(--line)}
+#list [aria-current=true]{color:var(--accent);background:var(--wash)}
+#list small{margin-left:auto;white-space:nowrap}
+.mark{flex:none;width:19px;height:19px;border-radius:50%;border:1.5px solid var(--muted);color:var(--accent);display:grid;place-items:center;font-size:12px;line-height:1}
+.ready{background:var(--accent);border-color:var(--accent);color:var(--paper)}
+.later{color:var(--warn);border-color:var(--warn)}
+.badge,b.code{color:var(--accent);background:var(--wash);font-weight:650;font-size:13px;padding:4px 9px;border-radius:6px}
+.paid{color:var(--warn);background:var(--gold)}
+#intro{color:var(--muted)}
+ol{padding-left:22px;margin:16px 0}li{padding-left:4px;margin-bottom:9px}li::marker{color:var(--accent);font-weight:700}
+.box{background:var(--bg);padding:15px;border-radius:10px;font-size:14px;margin:14px 0}
+.box p{margin:6px 0 10px}.box code{display:block;font-size:12px;margin-top:8px;user-select:all}
+.links{gap:8px}.link{font-size:13px;padding:7px 10px}
+.actions{padding-top:18px;border-top:1px solid var(--line);margin-top:20px}
+.actions button[aria-pressed=true]{border-color:var(--accent);background:var(--wash);color:var(--accent)}
+#next{margin-left:auto}
+#related{margin-top:18px}summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.task{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;border-top:1px solid var(--line);padding:16px 0;break-inside:avoid}
+.task b.code{text-align:center;font-family:monospace}.task p{font-size:14px;color:var(--muted);margin:4px 0 8px}
+.task button{min-height:32px;font-size:12px;margin:3px 6px 0 0;padding:4px 8px}
+#items{margin-top:18px}.controls{margin-top:14px}.controls input{flex:1;min-width:130px}
+footer{margin-top:20px;align-items:start}footer p{max-width:65ch}
+dialog{color:var(--ink);width:min(94%,540px);margin:auto}dialog::backdrop{background:#06142688}
+textarea{padding:12px;resize:vertical;width:100%;min-height:150px;margin-top:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+#message{color:var(--accent);font-size:14px}#mobile{display:none}
+[hidden]{display:none!important}
+@media(max-width:760px){main{padding:16px 14px 30px}#board{display:block}aside.panel{display:none}#mobile{display:block;width:100%;margin-bottom:12px;font-size:16px}.panel{padding:16px}nav{gap:13px}#progress{width:100%;margin-bottom:8px}#next{margin-left:0}header{gap:6px}header button{font-size:13px}button,.link{min-height:44px}.task{gap:8px;grid-template-columns:38px auto}#filters{width:100%}}
+@media print{body{--ink:#111;--muted:#303030;--accent:#104f46;--bg:white;--paper:white;--line:#ccc}header button,nav,#board,footer,.controls,dialog,#count{display:none!important}#road[hidden],.task[hidden]{display:block!important}main,.panel{padding:0;border:none}.task{padding:8px 0}.task button{border:none;padding:0;min-height:0}.task p{margin:1px 0}h1{font-size:24px}}
+</style>
+<main>
+<header><div class="brand"><span class="logo" aria-hidden="true">&gt;_</span> UCLI <span class="version">IDE · 0.20.0</span></div>
+<div class="links"><button id="preview">Open UCLI Preview</button><button id="share" class="primary">Prepare handoff</button></div></header>
+<h1>Real-world testing</h1>
+<p id="intro">57 of 84 roadmap items verified locally. Start with one setup. You can come back for the rest.</p>
+<nav aria-label="Checklist views"><button id="setupTab" aria-pressed="true">Your setup</button><button id="roadTab" aria-pressed="false">Open roadmap · 27</button><span id="progress" aria-live="polite"></span></nav>
+<noscript>Open this file in a browser with JavaScript enabled. <a href="ide-roadmap.md">Read the full roadmap</a></noscript>
+<section id="board">
+<aside class="panel"><div id="list" aria-label="Setup areas"></div></aside>
+<select id="mobile" aria-label="Setup area"></select>
+<article class="panel">
+<div class="row"><span id="tag" class="badge"></span><small id="index"></small></div>
+<h2 id="heading" tabindex="-1"></h2>
+<p id="lead"></p>
+<div id="launch"></div>
+<ol id="steps"></ol>
+<div class="links" id="links"></div>
+<p id="extra" class="muted" style="margin-top:12px"></p>
+<div class="actions"><button id="ready">Mark ready</button><button id="later">Later</button><button id="next">Next setup →</button></div>
+<p class="muted" style="margin-top:8px">Ready means you’ve prepared this area. Testing and spend still need separate approval.</p>
+<details id="related"><summary id="relatedTitle"></summary><div id="relatedRows"></div></details>
+</article></section>
+<section id="road" class="panel" hidden>
+<h2 tabindex="-1" id="roadTitle">Remaining checks</h2><p>The buttons under each rank open its setup steps. Only verified results close an item on the main roadmap.</p>
+<div class="controls"><input id="query" type="search" aria-label="Search open roadmap" placeholder="Find a rank, feature or provider"><select id="filters" aria-label="Filter setup area"></select><button id="clear">Clear</button><button id="print">Print list</button></div>
+<p id="count" class="muted" role="status"></p><div id="items"></div></section>
+<footer><p id="save"></p><div class="links"><a href="ide-roadmap.md">Full roadmap</a><a href="ide-verification.md">Test record</a><a href="ide-preview.md">Preview guide</a></div></footer>
+</main>
+<dialog id="previewBox" aria-labelledby="previewTitle">
+<h2 id="previewTitle">Open UCLI Preview</h2>
+<p>Use the separate test project and preview profile. Your installed editor stays unchanged.</p>
+<div id="previewLaunch"></div>
+<p class="muted">On a prepared Windows checkout, you can also run <code>python tools/ide.py preview</code> from the repository root. <a href="ide-preview.md" target="_blank" rel="noopener">Preview guide</a></p>
+<button id="closePreview">Close</button>
+</dialog>
+<dialog id="handoff" aria-labelledby="handoffTitle">
+<h2 id="handoffTitle">Ready for testing</h2>
+<p>Copy this summary into our chat. It contains only area names. No sign-ins, payments or messages start here.</p>
+<textarea aria-label="Handoff summary" readonly id="summary"></textarea>
+<div class="row"><button id="close">Close</button><button id="copy" class="primary">Copy summary</button></div><p role="status" id="message"></p></dialog>
+<script>
+'use strict';
+const titles={
+  "15": "Resume an exact native conversation",
+  "20": "Set quiet hours and delivery rules",
+  "21": "Review native permission requests",
+  "26": "Show a live model catalog",
+  "27": "Add the manual model selector",
+  "28": "Send one real request from Agent",
+  "29": "Stream a conversation",
+  "30": "Track each attempt durably",
+  "31": "Follow up, steer or start fresh",
+  "32": "Interrupt and recover safely",
+  "34": "Repeat the full loop with a second provider",
+  "35": "Support direct APIs alongside subscriptions",
+  "36": "Isolate accounts per provider",
+  "37": "Show remaining capacity",
+  "39": "Preview an automatic model and effort choice",
+  "40": "Handle limits without losing work",
+  "41": "Offer optional AI help for complex routing",
+  "42": "Add providers one capability at a time",
+  "58": "Restore Murmur's gestures",
+  "59": "Protect ordinary shortcuts",
+  "61": "Share the microphone safely",
+  "65": "Offer optional realtime conversation",
+  "66": "Use a phone as an optional microphone",
+  "77": "Link and revoke devices",
+  "79": "Run an agent while the PC is off",
+  "80": "Run schedules independently of the desktop",
+  "84": "Package the Android app"
+};
+const groups=[
+{id:'codex',name:'Codex with ChatGPT',tag:'Start here',intro:'Use a dedicated ChatGPT test account. This is the first route for native model and recovery tests.',steps:[
+ 'Open the Codex shortcut. Check the signed app and the codex-a test folder, type YES in the console, then finish in the browser.',
+ 'Open UCLI Preview. In Agent → Provider, choose Codex. Use the executable and test profile shown by the launcher. Review the account check. Leave the prompt unsent.',
+ 'Keep a blank test project available. I’ll ask separately before a live request that could use your allowance.'],
+links:[['ChatGPT sign-in','https://chatgpt.com/auth/login'],['Codex login guide','https://developers.openai.com/codex/auth/'],['UCLI model setup','ide-models.md']],launch:['01 Codex'],extra:'A website login alone does not connect the CLI. The native app saves credentials in its own profile or system credential store.'},
+{id:'claude',name:'Claude Code',tag:'Second provider',intro:'Use a Claude subscription that supports Claude Code. The direct API has its own billing.',steps:[
+ 'Open the Claude Code shortcut. Verify the app and claude-a test profile, then type YES. Complete subscription sign-in in the browser.',
+ 'In UCLI Preview → Agent → Provider, choose Claude Code and select the executable and profile shown in the console. Confirm the intended account and model.',
+ 'For permission testing, use Claude Code with activity in a disposable project. Keep the original terminal available to review or deny requests.'],
+links:[['Claude sign-in','https://claude.ai/login'],['Claude Code authentication','https://code.claude.com/docs/en/authentication'],['Permission review','ide-native.md']],launch:['02 Claude Code'],extra:'The shortcut uses claude auth login --claudeai. UCLI currently observes permission requests. The decision stays in the original client.'},
+{id:'accounts',name:'Account switching & limits',tag:'Optional second login',intro:'Use a second authorized account on the same provider. A second account on a different provider cannot demonstrate isolation.',steps:[
+ 'Set up the first account, then open the matching second-account shortcut. Check the browser account carefully and use the separate B profile.',
+ 'Save clearly different project presets for A and B. Keep a compatible model and effort on each where possible.',
+ 'Use an already reported limit or wait for one naturally. Do not spend down a quota for testing.'],
+links:[['Account and quota guide','ide-models.md']],launch:['03 Codex second account','04 Claude second account'],extra:'Start with Codex for quota and switching. Claude Code has limited catalog and usage reporting. Unknown values must stay unknown.'},
+{id:'local',name:'Local model adviser',tag:'Ollama',intro:'The optional adviser needs a compatible local model and at least two eligible saved routes.',steps:[
+ 'Check for an installed Ollama text model and a local service that reports cloud disabled. Installation and weight downloads are separate decisions.',
+ 'In Provider capabilities → Ollama, choose Refresh catalog only, then Check local model. Save compatible presets.',
+ 'Leave the planning request unsent. I’ll check the manual override and the local advice path separately.'],
+links:[['Ollama for Windows','https://ollama.com/download/windows'],['Cloud settings','https://docs.ollama.com/faq'],['Planner requirements','ide-models.md']]},
+{id:'windows',name:'Windows audio & gestures',tag:'Physical checks',intro:'Use a quiet moment at this PC with a microphone, headphones or speakers, and the physical keyboard.',steps:[
+ 'Check microphone access for desktop apps, select the intended input and output, and check Windows notifications. If a settings link is blocked, use Win + R with the address shown.',
+ 'In UCLI Voice, choose the input and enable the optional Ctrl+Win gesture only during the test. In Assistant delivery, opt in to a test cue and banner.',
+ 'You’ll need to confirm what you see and hear. I’ll check timing, reconnect, quiet hours and one catch-up, then help restore your preferences.'],
+links:[['Microphone','ms-settings:privacy-microphone'],['Sound','ms-settings:sound'],['Notifications','ms-settings:notifications'],['Windows settings help','https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app'],['Voice guide','ide-voice.md']]},
+{id:'phone',name:'Android phone & earbuds',tag:'Physical device',intro:'Use a test Android phone, a trusted USB connection and Bluetooth earbuds. The existing APKs are development builds.',steps:[
+ 'Review the Android guide. Use the paired Devices and separate Recorder builds on a test phone. Keep the older signed build for the update check.',
+ 'Use Devices in the editor and a private port forward. Compare the displayed pairing characters on both devices. Never send a pairing code here.',
+ 'Prepare a nonprivate recording for lock, unlock, reconnect and WAV transfer. Keep the phone available for notification, update and revocation checks.'],
+links:[['Pairing and recording','../companion/README.md'],['Connect Android','https://developer.android.com/studio/run/device'],['ADB guide','https://developer.android.com/tools/adb'],['Windows Bluetooth','ms-settings:bluetooth']],folder:'../.build/companion/',extra:'Background delivery and production signing remain open. Installing an APK or enabling debugging is optional and requires your review.'},
+{id:'github',name:'GitHub & settings sync',tag:'Editor identity',intro:'Use an authorized test identity in an editor that supports a Settings Sync store. The bundled VSCodium has no configured sync store.',steps:[
+ 'Sign in through the editor’s Accounts menu. A browser session alone cannot enable editor sync. Use an isolated test profile with nonsensitive settings.',
+ 'Under Devices → Identity and settings, pick the existing GitHub label. Check device revocation independently.',
+ 'Use a second authorized test profile for the preference round trip. Without a supported store, file import and export only cover the offline path.'],
+links:[['GitHub sign-in','https://github.com/login'],['Editor sync guide','https://code.visualstudio.com/docs/configure/settings-sync'],['Device controls','ide-devices.md']],extra:'The GitHub label grants no model access, pairing rights or cloud execution permission.'},
+{id:'worker',name:'Independent worker',tag:'Second computer',intro:'Use a separately powered machine you control. A second process on this PC cannot demonstrate PC-off execution.',steps:[
+ 'Choose an isolated workspace with a dedicated nonadministrator user on the second machine. Review host access and SSH identity locally.',
+ 'Start with a harmless text report. For actual agent work, use an authorized local model on that host. Review the job, output budget, schedule and missed-run window there.',
+ 'Arrange an offline interval and reconnect to compare receipts. I’ll need separate approval before any host changes or shutdown. Do not share private keys.'],
+links:[['Worker setup','../worker/README.md'],['Inspect a worker','ide-remote.md'],['Windows OpenSSH','https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse']]},
+{id:'more',name:'Antigravity & Muse Code',tag:'Experimental',intro:'Prepare only the runtimes you already have access to. Launcher discovery by itself does not establish integration.',steps:[
+ 'Use each vendor’s own setup guide and sign in to its test environment if available. Check the billing method before enabling anything.',
+ 'Tell me which runtime is available. I’ll evaluate discovery, account binding, execution, quota, resume and cancellation separately for each.',
+ 'Leave unsupported controls disabled. Additional adapter development may be required after the native checks.'],
+links:[['Antigravity CLI','https://antigravity.google/docs/install/?tab=cli'],['Muse Code authentication','https://dev.meta.ai/docs/muse-code/auth']]},
+{id:'api',name:'Anthropic direct API',tag:'Paid · optional',paid:true,intro:'Separate Anthropic API access is needed to test direct billing and the explicit paid fallback.',steps:[
+ 'Review the API workspace and billing. Decide whether to allow a paid test and choose a maximum spend before any request.',
+ 'If approved, use the API key field inside UCLI on this PC. Never paste a key in chat or in this checklist.',
+ 'Leave Send untouched. Creating a key does not authorize a paid test or fallback.'],
+links:[['API keys','https://platform.claude.com/keys/api-keys'],['Billing','https://platform.claude.com/spending/billing'],['Direct API guide','ide-models.md']]},
+{id:'realtime',name:'OpenAI Realtime voice',tag:'Paid · optional',paid:true,intro:'This route needs separate OpenAI API billing, a working microphone and explicit consent to transmit audio.',steps:[
+ 'Check the OpenAI API project and billing. Agree on a spending limit and short duration before connecting.',
+ 'In Voice → Spoken conversation → OpenAI Realtime, review the paid session. Enter credentials only in the editor’s password field at test time.',
+ 'Use a nonsensitive test phrase. We’ll check the microphone indicator, cost warning and disconnect back to offline input.'],
+links:[['OpenAI API keys','https://platform.openai.com/api-keys'],['Billing','https://platform.openai.com/settings/organization/billing/overview'],['Realtime steps','ide-voice.md']]}
+];
+const tasks=[
+[15,'codex','Resume the original account, folder, thread and latest turn. Reject mismatches and offer a reviewed handoff.'],
+[20,'windows','Observe a real banner and sound, event rules, quiet suppression and exactly one catch-up.'],
+[21,'claude','Match a genuine tool request to its agent, account, task and arguments. Decide once in the original terminal and check stale requests.'],
+[26,'codex','Check exact model IDs, effort, tools and permissions. Verify stale, unavailable and disabled entries.'],
+[27,'codex','Change each of the five pins separately. Keep compatible choices and explain conflicts before sending.'],
+[28,'codex','Review a harmless prompt and context. Verify one read-only request and confirm which account accepted it.'],
+[29,'codex','Check live text, code, tools, errors, copying, scroll position and drafting while streaming.'],
+[30,'codex','Restart during a request. Find the attempt with its timing, effective settings, native references and partial text.'],
+[31,'codex','Check steering on a running turn, context on follow-up, fresh starts and draft preservation.'],
+[32,'codex','Interrupt one owned request. Confirm its exact outcome or keep it unknown. Check native history before any retry.'],
+[34,'claude codex','Repeat the reviewed loop on a second provider and document which actions need the native client.'],
+[35,'api claude','Confirm credential source, billing and tool ownership. Reject an unapproved switch from subscription to paid API.'],
+[36,'accounts codex','Switch between two accounts of one provider without carrying sessions or settings across. Repeat for supported providers.'],
+[37,'codex','Compare live pool, reset and freshness readings. Confirm concurrent reservations and stale data handling.'],
+[39,'codex local','Compare eligible routes for quality, tools, cost, capacity and reset. Explain rejected options and preserve manual overrides.'],
+[40,'accounts codex local','Check wait, account change and approved fallback before acceptance. Keep accepted work on the original route.'],
+[41,'local','Check the adviser’s output cap, policy validation, tool restrictions and deterministic handling of simple tasks.'],
+[42,'more','Admit each additional runtime capability separately. Record unsupported and unavailable controls.'],
+[58,'windows','Hold, double-tap and triple-tap on the real keyboard. Check the assistant toggle only when enabled.'],
+[59,'windows','Test ordinary shortcuts, the 300 ms delay, 240 ms visual transition and actual listening indicator.'],
+[61,'windows','Select inputs, compete for capture, disconnect and retry. Preserve the take and prevent late restarts.'],
+[65,'realtime windows','Verify a short authorized paid conversation, cost and mic status, then disconnect to local input.'],
+[66,'phone windows','Pair, test phone and Bluetooth audio, locked-screen interruption, long takes, repeated gestures and recovery.'],
+[77,'github phone','Check linking, sync and revocation across devices without granting provider or execution access.'],
+[79,'worker','Run an approved job on an independently powered host. Reconnect to the same run and detect worker loss.'],
+[80,'worker','Check independent scheduling, missed claims, budgets, receipt matching and no replay after reconnect.'],
+[84,'phone','Install and update a signed build on hardware. Verify pairing, offline sync, notification controls and revocation.']
+];
+
+const $=id=>document.getElementById(id);
+const storageKey='ucli.setup.v1';
+const byId=id=>groups.find(g=>g.id===id);
+let states={},selected='codex',view='setup';
+const savedText='Setup choices stay in this browser on this device. No credentials are collected. Nothing is sent automatically.';
+const localWarning='Local saving unavailable. Keep this tab open or copy the handoff before leaving.';
+function restore(){
+  try{
+    const data=JSON.parse(localStorage.getItem(storageKey)||'{}');
+    if(byId(data.selected))selected=data.selected;
+    for(const {id} of groups)if(['ready','later'].includes(data.states?.[id]))states[id]=data.states[id];
+    $('save').textContent=savedText;
+  }catch{$('save').textContent=localWarning;}
+}
+function save(){
+  try{
+    const payload=JSON.stringify({states,selected});
+    localStorage.setItem(storageKey,payload);
+    if(localStorage.getItem(storageKey)!==payload)throw Error();
+    $('save').textContent=savedText;
+  }catch{$('save').textContent=localWarning;}
+}
+function element(tag,text,cls){
+  const item=document.createElement(tag);
+  if(text!=null)item.textContent=text;
+  if(cls)item.className=cls;
+  return item;
+}
+const status=id=>states[id]==='ready'?'Ready':states[id]==='later'?'Later':'';
+function counts(){
+  const n=Object.values(states).filter(s=>s==='ready').length;
+  const m=Object.values(states).filter(s=>s==='later').length;
+  $('progress').textContent=n+' of '+groups.length+' setups ready · '+m+' later';
+}
+function renderList(){
+  $('list').replaceChildren();$('mobile').replaceChildren();
+  groups.forEach((g,i)=>{
+    const b=element('button');
+    b.setAttribute('aria-current',g.id===selected);
+    const mark=element('span',states[g.id]==='ready'?'✓':states[g.id]==='later'?'–':'','mark '+(states[g.id]||''));
+    mark.setAttribute('aria-hidden','true');
+    b.append(mark,element('span',g.name),element('small',status(g.id)));
+    b.onclick=()=>showSetup(g.id);
+    $('list').append(b);
+    $('mobile').add(new Option((i+1)+'. '+g.name+(status(g.id)?' · '+status(g.id):''),g.id));
+  });
+  $('mobile').value=selected;
+  counts();
+}
+function renderTask([num,areas,check]){
+  const row=element('div',null,'task'),info=element('div');
+  row.append(element('b',num,'code'),info);
+  info.append(element('strong',titles[num]),element('p',check));
+  for(const id of areas.split(' ')){
+    const b=element('button',byId(id).name+(status(id)?' · '+status(id):'')+' →');
+    b.onclick=()=>showSetup(id);info.append(b);
+  }
+  return row;
+}
+function runner(name,path,folder){
+  const box=element('div',null,'box');
+  const preview=name==='00 UCLI Preview';
+  box.append(element('b',folder?'Local development APKs':preview?'Windows shortcut':name+' · Windows sign-in'));
+  const url=new URL(path,location.href);
+  if(url.protocol!=='file:'||url.hostname||!/^\/[a-z]:\//i.test(url.pathname)){
+    box.append(element('p','Open the local Windows copy of this checklist for shortcut paths.'));
+    return box;
+  }
+  const file=decodeURIComponent(url.pathname.slice(1)).replaceAll('/','\\');
+  box.append(element('p',folder?'Use Win + R to open the folder on the build PC.':preview?'Copy the path, press Win + R, paste and press Enter to build and open the preview.':'Copy the path, press Win + R, paste and press Enter. Sign-in starts only after you confirm in the console.'));
+  const b=element('button',folder?'Copy folder path':preview?'Copy preview path':'Copy sign-in path','primary');
+  const msg=element('span');msg.setAttribute('role','status');
+  const code=element('code',file);
+  const details=element('details');
+  details.append(element('summary','Show path'),code);
+  b.onclick=async()=>{
+    try{await navigator.clipboard.writeText('"'+file+'"');msg.textContent='Copied · paste into Win + R';}
+    catch{details.open=true;msg.textContent='Select the path below and copy it manually.';}
+  };
+  const line=element('div',null,'links');line.append(b,msg);box.append(line,details);
+  return box;
+}
+function renderDetail(){
+  const g=byId(selected);
+  $('tag').textContent=g.tag;$('tag').className='badge'+(g.paid?' paid':'');
+  $('index').textContent='Setup '+(groups.indexOf(g)+1)+' of '+groups.length;
+  $('heading').textContent=g.name;$('lead').textContent=g.intro;
+  $('steps').replaceChildren(...g.steps.map(s=>element('li',s)));
+  $('launch').replaceChildren();
+  for(const name of g.launch||[])$('launch').append(runner(name,'../.build/ide/setup/'+name+'.lnk',false));
+  if(g.folder)$('launch').append(runner('',g.folder,true));
+  $('links').replaceChildren();
+  for(const [label,url] of g.links){
+    const a=element('a',label+' ↗','link');a.href=url;a.rel='noopener noreferrer';
+    if(!url.startsWith('ms-settings:'))a.target='_blank';
+    $('links').append(a);
+    if(url.startsWith('ms-settings:'))a.title=url;
+  }
+  if(g.launch){
+    const help=element('details');
+    help.append(element('summary','Missing shortcut or need the profile folder?'),
+      element('p','In a trusted Windows checkout, run python tools/ide_setup.py prepare. It creates shortcuts without signing in. In UCLI use Choose a separate profile folder. The shortcut shows the app and folder paths. If your native client is elsewhere, follow its login guide with a separate test profile.'));
+    $('launch').append(help);
+  }
+  const settings=g.links.filter(([,u])=>u.startsWith('ms-settings:')).map(([,u])=>u);
+  $('extra').textContent=[g.extra,settings.length?'Win + R  ·  '+settings.join('  ·  '):''].filter(Boolean).join(' ');
+  $('ready').setAttribute('aria-pressed',states[g.id]==='ready');
+  $('later').setAttribute('aria-pressed',states[g.id]==='later');
+  $('ready').textContent=states[g.id]==='ready'?'✓ Ready · undo':'Mark ready';
+  $('later').textContent=states[g.id]==='later'?'Later · undo':'Later';
+  const related=tasks.filter(t=>t[1].split(' ').includes(selected));
+  $('relatedTitle').textContent='What I’ll test · '+related.length+' roadmap '+(related.length===1?'item':'items');
+  $('relatedRows').replaceChildren(...related.map(renderTask));
+  $('next').textContent=groups.at(-1)===g?'See roadmap →':'Next setup →';
+}
+function showView(next){
+  view=next;
+  $('board').hidden=next!=='setup';$('road').hidden=next!=='road';
+  for(const k of ['setup','road'])$(k+'Tab').setAttribute('aria-pressed',view===k);
+}
+function showSetup(id,focus=true){
+  selected=id;showView('setup');renderList();renderDetail();
+  if(focus){save();$('heading').focus();if(innerWidth<=760)$('mobile').scrollIntoView({block:'start'});}
+}
+function filter(){
+  const q=$('query').value.trim().toLowerCase(),v=$('filters').value;
+  let n=0;
+  tasks.forEach(([rank,areas,check],i)=>{
+    const ids=areas.split(' ');
+    const show=(!v||ids.includes(v))&&[rank,titles[rank],check,...ids.map(id=>byId(id).name)].join(' ').toLowerCase().includes(q);
+    $('items').children[i].hidden=!show;
+    if(show)n++;
+  });
+  $('count').textContent=n?n+' of '+tasks.length+' open items':'No matches. Try another term or clear the filters.';
+}
+function showRoad(){
+  showView('road');$('items').replaceChildren(...tasks.map(renderTask));filter();$('roadTitle').focus();
+}
+restore();
+$('filters').add(new Option('All setup areas',''));
+for(const g of groups)$('filters').add(new Option(g.name,g.id));
+$('mobile').onchange=e=>showSetup(e.target.value);
+for(const value of ['ready','later'])$(value).onclick=()=>{
+  if(states[selected]===value)delete states[selected];else states[selected]=value;
+  save();renderList();renderDetail();
+};
+$('next').onclick=()=>{
+  const g=groups[groups.indexOf(byId(selected))+1];if(g)showSetup(g.id);else showRoad();
+};
+$('setupTab').onclick=()=>showSetup(selected);$('roadTab').onclick=showRoad;
+$('query').oninput=filter;$('filters').onchange=filter;
+$('clear').onclick=()=>{$('query').value='';$('filters').value='';filter();$('query').focus();};
+$('print').onclick=()=>window.print();
+$('preview').onclick=()=>{
+  $('previewLaunch').replaceChildren(runner('00 UCLI Preview','../.build/ide/setup/00 UCLI Preview.lnk',false));
+  $('previewBox').showModal();
+};
+$('closePreview').onclick=()=>$('previewBox').close();
+$('share').onclick=()=>{
+  const names=s=>groups.filter(g=>states[g.id]===s).map(g=>g.name).join(', ')||'None';
+  $('summary').value='UCLI setup update\nReady for review — '+names('ready')+'\nLater — '+names('later')+
+    '\nThese are setup notes only. Check with me before using live accounts, spending money, recording audio or changing devices and hosts.';
+  $('message').textContent='';$('handoff').showModal();
+};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('summary').value);$('message').textContent='Summary copied.';}
+  catch{$('summary').select();$('message').textContent='Use Ctrl+C to copy the selected text.';}
+};
+$('close').onclick=()=>$('handoff').close();
+showSetup(selected,false);
+</script>
+</html>
