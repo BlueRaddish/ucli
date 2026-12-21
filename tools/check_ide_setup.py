@@ -61,7 +61,7 @@ def test_launcher():
 test_launcher()
 root=Path(__file__).resolve().parents[1]
 out=root/'.build/ide/setup-proof'
-out.mkdir(exist_ok=True)
+out.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as p:
     b=p.chromium.launch()
     page=b.new_page(viewport=dict(width=1240,height=1000))
